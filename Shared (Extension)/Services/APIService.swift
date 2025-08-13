@@ -1,0 +1,119 @@
+import Foundation
+
+class APIService: ObservableObject {
+    static let shared = APIService()
+    
+    private let baseURL = "https://api.perplexity.ai"
+    @Published var apiKey: String = UserDefaults.standard.string(forKey: "perplexityAPIKey") ?? ""
+    
+    private init() {}
+    
+    func search(_ query: String) async throws -> SearchResult {
+        guard !apiKey.isEmpty else {
+            throw APIError.missingAPIKey
+        }
+        
+        let url = URL(string: "\(baseURL)/chat/completions")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        
+        let body: [String: Any] = [
+            "model": "sonar",
+            "messages": [
+                ["role": "user", "content": query]
+            ],
+            "temperature": 0.2,
+            "top_p": 0.9,
+            "max_tokens": 1024
+        ]
+        
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        
+        guard let httpResponse = response as? HTTPURLResponse,
+              httpResponse.statusCode == 200 else {
+            throw APIError.invalidResponse
+        }
+        
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let choices = json?["choices"] as? [[String: Any]]
+        let message = choices?.first?["message"] as? [String: Any]
+        let content = message?["content"] as? String ?? ""
+        
+        let citations = json?["citations"] as? [String] ?? []
+        
+        return SearchResult(query: query, answer: content, sources: citations)
+    }
+    
+    func summarize(_ content: String, title: String, url: String) async throws -> PageSummary {
+        guard !apiKey.isEmpty else {
+            throw APIError.missingAPIKey
+        }
+        
+        let prompt = """
+        Please provide a concise summary of the following webpage content. 
+        Focus on the main points and key takeaways.
+        Keep it under 200 words.
+        
+        Title: \(title)
+        Content: \(content)
+        """
+        
+        let url = URL(string: "\(baseURL)/chat/completions")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        
+        let body: [String: Any] = [
+            "model": "sonar",
+            "messages": [
+                ["role": "system", "content": "You are a helpful assistant that summarizes web content concisely."],
+                ["role": "user", "content": prompt]
+            ],
+            "temperature": 0.2,
+            "max_tokens": 512
+        ]
+        
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        
+        guard let httpResponse = response as? HTTPURLResponse,
+              httpResponse.statusCode == 200 else {
+            throw APIError.invalidResponse
+        }
+        
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let choices = json?["choices"] as? [[String: Any]]
+        let message = choices?.first?["message"] as? [String: Any]
+        let summaryText = message?["content"] as? String ?? ""
+        
+        return PageSummary(url: url, title: title, summary: summaryText)
+    }
+    
+    func saveAPIKey(_ key: String) {
+        apiKey = key
+        UserDefaults.standard.set(key, forKey: "perplexityAPIKey")
+    }
+}
+
+enum APIError: LocalizedError {
+    case missingAPIKey
+    case invalidResponse
+    case networkError
+    
+    var errorDescription: String? {
+        switch self {
+        case .missingAPIKey:
+            return "Please set your Perplexity API key in settings"
+        case .invalidResponse:
+            return "Invalid response from server"
+        case .networkError:
+            return "Network connection error"
+        }
+    }
+}
