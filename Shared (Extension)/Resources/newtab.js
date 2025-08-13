@@ -1,13 +1,44 @@
-// Nova - AI-Powered New Tab
+// Nova - AI-Powered New Tab with Safari-style Interface
+
+/**
+ * @typedef {import('./nova-shared.js').SearchResult} SearchResult
+ * @typedef {import('./nova-shared.js').AISearchResult} AISearchResult
+ * @typedef {import('./nova-shared.js').Favorite} Favorite
+ * @typedef {import('./nova-shared.js').Collection} Collection
+ * @typedef {import('./nova-shared.js').VisitedSite} VisitedSite
+ */
+
+/** @class NovaApp - Main application class for the new tab page */
 class NovaApp {
     constructor() {
+        /** @type {string[]} Recent search queries */
         this.searchHistory = [];
+        /** @type {boolean} Loading state indicator */
         this.isLoading = false;
-        this.searchMode = 'smart'; // 'smart', 'ai', 'web'
+        /** @type {'smart'|'ai'|'web'} Current search mode */
+        this.searchMode = 'smart';
+        /** @type {Collection[]} User's collections */
         this.collections = [];
+        /** @type {Favorite[]} User's favorite sites */
+        this.favorites = [];
+        /** @type {VisitedSite[]} Frequently visited sites */
+        this.frequentlyVisited = [];
+        /** @type {number|null} Currently active collection ID */
+        this.currentCollection = null;
+        
+        // Initialize shared utilities
+        /** @type {NovaSearch} Search utility instance */
+        this.search = new NovaSearch();
+        /** @type {NovaStorage} Storage utility instance */
+        this.storage = new NovaStorage();
+        
         this.init();
     }
 
+    /**
+     * Initializes the application
+     * @returns {Promise<void>}
+     */
     async init() {
         await this.loadData();
         this.render();
@@ -15,27 +46,37 @@ class NovaApp {
         this.checkAPIKey();
     }
 
+    /**
+     * Loads data from browser storage
+     * @returns {Promise<void>}
+     */
     async loadData() {
         try {
-            const data = await browser.storage.local.get(['searchHistory', 'collections', 'searchMode']);
+            const data = await browser.storage.local.get([
+                'searchHistory', 
+                'searchMode',
+                'perplexityAPIKey'
+            ]);
+            
             this.searchHistory = data.searchHistory || [];
-            this.collections = data.collections || this.getDefaultCollections();
             this.searchMode = data.searchMode || 'smart';
+            this.apiKey = data.perplexityAPIKey;
+            
+            // Load from shared storage
+            this.collections = await this.storage.getCollections();
+            this.favorites = await this.storage.getFavorites();
+            this.frequentlyVisited = await this.storage.getFrequentlyVisited();
         } catch (error) {
-            console.log('Using default data');
-            this.collections = this.getDefaultCollections();
+            console.log('Using default data:', error);
+            this.collections = this.storage.getDefaultCollections();
+            this.favorites = this.storage.getDefaultFavorites();
         }
     }
 
-    getDefaultCollections() {
-        return [
-            { id: 1, name: 'Research', icon: '🔬', count: 0, queries: [] },
-            { id: 2, name: 'Work', icon: '💼', count: 0, queries: [] },
-            { id: 3, name: 'Learning', icon: '📚', count: 0, queries: [] },
-            { id: 4, name: 'Personal', icon: '🏠', count: 0, queries: [] }
-        ];
-    }
-
+    /**
+     * Renders the main application UI
+     * @returns {void}
+     */
     render() {
         const app = document.getElementById('nova-app');
         app.innerHTML = `
@@ -62,7 +103,7 @@ class NovaApp {
                                 type="text" 
                                 class="search-input" 
                                 id="searchInput" 
-                                placeholder="Search with AI or the web..."
+                                placeholder="Search or enter website name"
                                 autocomplete="off"
                                 autofocus
                             >
@@ -81,6 +122,8 @@ class NovaApp {
                 </div>
             </section>
 
+            ${this.renderFavorites()}
+            ${this.renderFrequentlyVisited()}
             ${this.renderCollections()}
 
             <div id="loadingContainer" class="loading-container" style="display: none;">
@@ -89,25 +132,96 @@ class NovaApp {
             </div>
             
             <div id="resultsSection" class="results-section"></div>
+            
+            <div id="collectionModal" class="modal" style="display: none;">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h2 id="collectionTitle">Collection</h2>
+                        <button class="modal-close" onclick="app.closeCollectionModal()">×</button>
+                    </div>
+                    <div id="collectionContent" class="modal-body"></div>
+                </div>
+            </div>
+        `;
+        
+        // Store reference for modal access
+        window.app = this;
+    }
+
+    /**
+     * Renders the favorites section
+     * @returns {string} HTML string for favorites
+     */
+    renderFavorites() {
+        if (this.favorites.length === 0) return '';
+        
+        return `
+            <section class="favorites-section">
+                <div class="section-header">
+                    <h2 class="section-title">Favorites</h2>
+                    <button class="section-action" id="editFavorites">Edit</button>
+                </div>
+                <div class="favorites-grid">
+                    ${this.favorites.slice(0, 12).map(fav => `
+                        <a href="${fav.url}" class="favorite-item" data-id="${fav.id}">
+                            <div class="favorite-icon">
+                                ${fav.icon ? 
+                                    `<span class="emoji-icon">${fav.icon}</span>` : 
+                                    `<img src="https://www.google.com/s2/favicons?domain=${this.extractDomain(fav.url)}&sz=64" alt="${fav.title}">`
+                                }
+                            </div>
+                            <div class="favorite-title">${this.escapeHtml(fav.title)}</div>
+                        </a>
+                    `).join('')}
+                    <button class="favorite-item add-favorite" id="addFavorite">
+                        <div class="favorite-icon">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.3">
+                                <path d="M12 4v16m8-8H4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                            </svg>
+                        </div>
+                        <div class="favorite-title">Add</div>
+                    </button>
+                </div>
+            </section>
         `;
     }
 
-    renderQuickActions() {
-        const recentSearches = this.searchHistory.slice(0, 5);
-        if (recentSearches.length === 0) {
-            return `
-                <button class="quick-action" data-query="What's the weather today?">Weather</button>
-                <button class="quick-action" data-query="Latest tech news">Tech News</button>
-                <button class="quick-action" data-query="Stock market today">Stocks</button>
-                <button class="quick-action" data-query="Top stories">Headlines</button>
-            `;
-        }
+    /**
+     * Renders the frequently visited section
+     * @returns {string} HTML string for frequently visited sites
+     */
+    renderFrequentlyVisited() {
+        if (this.frequentlyVisited.length === 0) return '';
         
-        return recentSearches.map(search => 
-            `<button class="quick-action" data-query="${this.escapeHtml(search)}">${this.escapeHtml(this.truncate(search, 20))}</button>`
-        ).join('');
+        const topSites = this.frequentlyVisited.slice(0, 6);
+        
+        return `
+            <section class="frequently-visited-section">
+                <div class="section-header">
+                    <h2 class="section-title">Frequently Visited</h2>
+                </div>
+                <div class="site-preview-grid">
+                    ${topSites.map(site => `
+                        <a href="${site.url}" class="site-preview" data-url="${site.url}">
+                            <div class="site-preview-image">
+                                <img src="https://www.google.com/s2/favicons?domain=${this.extractDomain(site.url)}&sz=128" 
+                                     alt="${site.title}" 
+                                     onerror="this.style.display='none'">
+                                <div class="site-preview-fallback">${site.title.charAt(0).toUpperCase()}</div>
+                            </div>
+                            <div class="site-preview-title">${this.escapeHtml(site.title)}</div>
+                            <div class="site-preview-url">${this.extractDomain(site.url)}</div>
+                        </a>
+                    `).join('')}
+                </div>
+            </section>
+        `;
     }
 
+    /**
+     * Renders the collections section
+     * @returns {string} HTML string for collections
+     */
     renderCollections() {
         if (this.collections.length === 0) return '';
         
@@ -115,7 +229,7 @@ class NovaApp {
             <section class="collections-section">
                 <div class="section-header">
                     <h2 class="section-title">Collections</h2>
-                    <a href="#" class="section-action" id="manageCollections">Manage</a>
+                    <button class="section-action" id="manageCollections">Manage</button>
                 </div>
                 <div class="collections-grid">
                     ${this.collections.map(collection => `
@@ -124,16 +238,49 @@ class NovaApp {
                                 <div class="collection-icon">${collection.icon}</div>
                                 <div class="collection-info">
                                     <div class="collection-name">${this.escapeHtml(collection.name)}</div>
-                                    <div class="collection-count">${collection.count} searches</div>
+                                    <div class="collection-count">${collection.count} items</div>
                                 </div>
                             </div>
                         </div>
                     `).join('')}
+                    <div class="collection-card add-collection" id="addCollection">
+                        <div class="collection-header">
+                            <div class="collection-icon">+</div>
+                            <div class="collection-info">
+                                <div class="collection-name">New Collection</div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </section>
         `;
     }
 
+    /**
+     * Renders quick action buttons
+     * @returns {string} HTML string for quick actions
+     */
+    renderQuickActions() {
+        const suggestions = [
+            "What's the weather today?",
+            "Latest tech news",
+            "Stock market update",
+            "Top headlines"
+        ];
+        
+        const recentOrSuggestions = this.searchHistory.length > 0 
+            ? this.searchHistory.slice(0, 4)
+            : suggestions;
+        
+        return recentOrSuggestions.map(item => 
+            `<button class="quick-action" data-query="${this.escapeHtml(item)}">${this.escapeHtml(this.truncate(item, 25))}</button>`
+        ).join('');
+    }
+
+    /**
+     * Attaches event listeners to DOM elements
+     * @returns {void}
+     */
     attachEventListeners() {
         const searchInput = document.getElementById('searchInput');
         const searchModeToggle = document.getElementById('searchModeToggle');
@@ -152,6 +299,7 @@ class NovaApp {
             this.toggleSearchMode();
         });
 
+        // Quick actions
         document.querySelectorAll('.quick-action').forEach(button => {
             button.addEventListener('click', (e) => {
                 const query = e.currentTarget.dataset.query;
@@ -160,14 +308,43 @@ class NovaApp {
             });
         });
 
-        document.querySelectorAll('.collection-card').forEach(card => {
+        // Collections
+        document.querySelectorAll('.collection-card:not(.add-collection)').forEach(card => {
             card.addEventListener('click', (e) => {
-                const collectionId = e.currentTarget.dataset.collectionId;
+                const collectionId = parseInt(e.currentTarget.dataset.collectionId);
                 this.openCollection(collectionId);
+            });
+        });
+
+        document.getElementById('addCollection')?.addEventListener('click', () => {
+            this.createNewCollection();
+        });
+
+        // Favorites
+        document.getElementById('editFavorites')?.addEventListener('click', () => {
+            this.toggleEditFavorites();
+        });
+
+        document.getElementById('addFavorite')?.addEventListener('click', () => {
+            this.addNewFavorite();
+        });
+
+        // Track site visits
+        document.querySelectorAll('a[href]').forEach(link => {
+            link.addEventListener('click', (e) => {
+                const url = e.currentTarget.href;
+                const title = e.currentTarget.querySelector('.favorite-title')?.textContent || 
+                            e.currentTarget.querySelector('.site-preview-title')?.textContent ||
+                            this.extractDomain(url);
+                this.storage.trackVisit(url, title);
             });
         });
     }
 
+    /**
+     * Toggles between search modes (smart/ai/web)
+     * @returns {void}
+     */
     toggleSearchMode() {
         const modes = ['smart', 'ai', 'web'];
         const currentIndex = modes.indexOf(this.searchMode);
@@ -183,6 +360,10 @@ class NovaApp {
         input.placeholder = this.getSearchPlaceholder();
     }
 
+    /**
+     * Gets the display label for current search mode
+     * @returns {string} The search mode label
+     */
     getSearchModeLabel() {
         switch(this.searchMode) {
             case 'ai': return 'AI';
@@ -191,21 +372,32 @@ class NovaApp {
         }
     }
 
+    /**
+     * Gets the placeholder text for search input
+     * @returns {string} The placeholder text
+     */
     getSearchPlaceholder() {
         switch(this.searchMode) {
             case 'ai': return 'Ask AI anything...';
             case 'web': return 'Search the web...';
-            default: return 'Search with AI or the web...';
+            default: return 'Search or enter website name';
         }
     }
 
+    /**
+     * Handles search input changes (for live suggestions)
+     * @param {string} query - The current search query
+     * @returns {void}
+     */
     handleSearchInput(query) {
         // Could implement live suggestions here
-        if (query.length > 2) {
-            // Show suggestions
-        }
     }
 
+    /**
+     * Performs a search based on the query
+     * @param {string} query - The search query
+     * @returns {Promise<void>}
+     */
     async performSearch(query) {
         if (!query.trim() || this.isLoading) return;
         
@@ -213,19 +405,24 @@ class NovaApp {
         this.showLoading();
         
         try {
-            // Determine search type
-            const searchType = this.determineSearchType(query);
+            const result = await this.search.performSearch(query, this.searchMode);
             
-            if (searchType === 'web') {
-                // Route to regular web search
-                this.performWebSearch(query);
-            } else {
-                // Use AI search
+            if (result.type === 'navigate') {
+                window.location.href = result.url;
+            } else if (result.type === 'search') {
+                window.location.href = result.url;
+            } else if (result.type === 'ai') {
                 await this.performAISearch(query);
             }
             
             // Save to history
             this.saveToHistory(query);
+            
+            // Optionally add to current collection
+            if (this.currentCollection) {
+                await this.storage.addToCollection(this.currentCollection, query);
+            }
+            
         } catch (error) {
             this.showError(error.message);
         } finally {
@@ -234,46 +431,11 @@ class NovaApp {
         }
     }
 
-    determineSearchType(query) {
-        // Smart routing logic
-        if (this.searchMode === 'web') return 'web';
-        if (this.searchMode === 'ai') return 'ai';
-        
-        // Smart mode: detect intent
-        const webIndicators = [
-            /^(http|https|www\.)/i,
-            /\.(com|org|net|edu|gov|io)/i,
-            /^go to /i,
-            /^navigate to /i,
-            /^open /i
-        ];
-        
-        const isWebQuery = webIndicators.some(pattern => pattern.test(query));
-        
-        // Check if it's a direct URL or navigation request
-        if (isWebQuery) {
-            return 'web';
-        }
-        
-        // Default to AI for questions and general queries
-        return 'ai';
-    }
-
-    performWebSearch(query) {
-        // Check if it's a URL
-        if (/^(https?:\/\/|www\.)/.test(query)) {
-            let url = query;
-            if (!url.startsWith('http')) {
-                url = 'https://' + url;
-            }
-            window.location.href = url;
-        } else {
-            // Use default search engine
-            const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-            window.location.href = searchUrl;
-        }
-    }
-
+    /**
+     * Performs an AI search using Perplexity API
+     * @param {string} query - The search query
+     * @returns {Promise<void>}
+     */
     async performAISearch(query) {
         const apiKey = await this.getAPIKey();
         if (!apiKey) {
@@ -282,53 +444,35 @@ class NovaApp {
         }
         
         try {
-            const response = await fetch('https://api.perplexity.ai/chat/completions', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${apiKey}`
-                },
-                body: JSON.stringify({
-                    model: 'sonar',
-                    messages: [
-                        { role: 'user', content: query }
-                    ],
-                    temperature: 0.2,
-                    top_p: 0.9,
-                    max_tokens: 1024
-                })
-            });
-            
-            if (!response.ok) {
-                const errorText = await response.text();
-                throw new Error(`API request failed: ${response.status}`);
-            }
-            
-            const data = await response.json();
-            
-            if (!data.choices || !data.choices[0] || !data.choices[0].message) {
-                throw new Error('Invalid API response format');
-            }
-            
-            const answer = data.choices[0].message.content;
-            const sources = data.citations || data.search_results || [];
-            
-            this.displayResults(query, answer, sources);
-            
-            // Generate follow-up suggestions
-            this.generateCopilotSuggestions(query, answer);
-            
+            const result = await this.search.performAISearch(query, apiKey);
+            this.displayResults(query, result.answer, result.sources);
+            this.generateCopilotSuggestions(query, result.answer);
         } catch (error) {
             console.error('AI Search error:', error);
             throw error;
         }
     }
 
+    /**
+     * Displays search results in the UI
+     * @param {string} query - The original query
+     * @param {string} answer - The AI-generated answer
+     * @param {Array<string|{url: string, title: string}>} sources - Source citations
+     * @returns {void}
+     */
     displayResults(query, answer, sources) {
         const resultsSection = document.getElementById('resultsSection');
         
         resultsSection.innerHTML = `
             <div class="result-card">
+                <div class="result-header">
+                    <h3>${this.escapeHtml(query)}</h3>
+                    <button class="add-to-collection" data-query="${this.escapeHtml(query)}" data-answer="${this.escapeHtml(answer)}">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                            <path d="M2 2v12h12V4H9V2H2zm7 0v2h5l-5-2z"/>
+                        </svg>
+                    </button>
+                </div>
                 <div class="result-content">${this.formatAnswer(answer)}</div>
                 
                 ${sources.length > 0 ? `
@@ -345,8 +489,18 @@ class NovaApp {
                 <div id="copilotSection"></div>
             </div>
         `;
+        
+        // Add to collection button
+        document.querySelector('.add-to-collection')?.addEventListener('click', (e) => {
+            this.showCollectionPicker(e.currentTarget.dataset.query, e.currentTarget.dataset.answer);
+        });
     }
 
+    /**
+     * Renders a source card for citations
+     * @param {string|{url: string, title?: string}} source - Source information
+     * @returns {string} HTML string for source card
+     */
     renderSourceCard(source) {
         if (typeof source === 'string') {
             const domain = this.extractDomain(source);
@@ -368,13 +522,20 @@ class NovaApp {
         `;
     }
 
+    /**
+     * Generates follow-up suggestions for a query
+     * @param {string} query - The original query
+     * @param {string} answer - The AI-generated answer
+     * @returns {void}
+     */
     generateCopilotSuggestions(query, answer) {
-        // Generate smart follow-up questions
         const suggestions = [
             "Tell me more",
             "Explain in simple terms",
             "What are the alternatives?",
-            "Show examples"
+            "Show examples",
+            "Compare with competitors",
+            "What are the pros and cons?"
         ];
         
         const copilotSection = document.getElementById('copilotSection');
@@ -388,7 +549,7 @@ class NovaApp {
                         <span class="copilot-label">Follow-up</span>
                     </div>
                     <div class="copilot-suggestions">
-                        ${suggestions.map(s => `
+                        ${suggestions.slice(0, 4).map(s => `
                             <button class="copilot-suggestion" data-suggestion="${this.escapeHtml(s)}">
                                 ${this.escapeHtml(s)}
                             </button>
@@ -397,7 +558,6 @@ class NovaApp {
                 </div>
             `;
             
-            // Attach listeners to suggestions
             document.querySelectorAll('.copilot-suggestion').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const suggestion = e.currentTarget.dataset.suggestion;
@@ -409,11 +569,159 @@ class NovaApp {
         }
     }
 
+    /**
+     * Opens a collection modal
+     * @param {number} collectionId - Collection ID to open
+     * @returns {Promise<void>}
+     */
+    async openCollection(collectionId) {
+        const collection = this.collections.find(c => c.id === collectionId);
+        if (!collection) return;
+        
+        this.currentCollection = collectionId;
+        
+        const modal = document.getElementById('collectionModal');
+        const title = document.getElementById('collectionTitle');
+        const content = document.getElementById('collectionContent');
+        
+        title.textContent = `${collection.icon} ${collection.name}`;
+        
+        if (collection.queries && collection.queries.length > 0) {
+            content.innerHTML = `
+                <div class="collection-queries">
+                    ${collection.queries.map(q => `
+                        <div class="query-item">
+                            <span class="query-text">${this.escapeHtml(q.text)}</span>
+                            <span class="query-date">${new Date(q.timestamp).toLocaleDateString()}</span>
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        } else {
+            content.innerHTML = `
+                <div class="empty-collection">
+                    <p>No items in this collection yet.</p>
+                    <p>Search queries will be saved here when this collection is active.</p>
+                </div>
+            `;
+        }
+        
+        modal.style.display = 'flex';
+    }
+
+    /**
+     * Closes the collection modal
+     * @returns {void}
+     */
+    closeCollectionModal() {
+        document.getElementById('collectionModal').style.display = 'none';
+        this.currentCollection = null;
+    }
+
+    /**
+     * Creates a new collection
+     * @returns {Promise<void>}
+     */
+    async createNewCollection() {
+        const name = prompt('Collection name:');
+        if (!name) return;
+        
+        const icon = prompt('Choose an emoji icon:', '📁') || '📁';
+        
+        await this.storage.createCollection(name, icon);
+        this.collections = await this.storage.getCollections();
+        this.render();
+        this.attachEventListeners();
+    }
+
+    /**
+     * Adds a new favorite site
+     * @returns {Promise<void>}
+     */
+    async addNewFavorite() {
+        const url = prompt('Website URL:');
+        if (!url) return;
+        
+        const title = prompt('Title:', this.extractDomain(url));
+        if (!title) return;
+        
+        await this.storage.addFavorite({ url, title });
+        this.favorites = await this.storage.getFavorites();
+        this.render();
+        this.attachEventListeners();
+    }
+
+    /**
+     * Toggles edit mode for favorites
+     * @returns {void}
+     */
+    toggleEditFavorites() {
+        const favSection = document.querySelector('.favorites-grid');
+        if (!favSection) return;
+        
+        favSection.classList.toggle('edit-mode');
+        
+        const editBtn = document.getElementById('editFavorites');
+        editBtn.textContent = favSection.classList.contains('edit-mode') ? 'Done' : 'Edit';
+        
+        // Add delete buttons if in edit mode
+        if (favSection.classList.contains('edit-mode')) {
+            document.querySelectorAll('.favorite-item[data-id]').forEach(item => {
+                if (!item.querySelector('.delete-favorite')) {
+                    const deleteBtn = document.createElement('button');
+                    deleteBtn.className = 'delete-favorite';
+                    deleteBtn.innerHTML = '×';
+                    deleteBtn.onclick = async (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const id = parseInt(item.dataset.id);
+                        await this.storage.removeFavorite(id);
+                        this.favorites = await this.storage.getFavorites();
+                        this.render();
+                        this.attachEventListeners();
+                    };
+                    item.appendChild(deleteBtn);
+                }
+            });
+        } else {
+            document.querySelectorAll('.delete-favorite').forEach(btn => btn.remove());
+        }
+    }
+
+    /**
+     * Shows a picker to add query to a collection
+     * @param {string} query - The query to save
+     * @param {string} answer - The answer to save
+     * @returns {Promise<void>}
+     */
+    async showCollectionPicker(query, answer) {
+        const collectionId = prompt(
+            'Add to collection:\n' + 
+            this.collections.map((c, i) => `${i+1}. ${c.icon} ${c.name}`).join('\n') +
+            '\n\nEnter number:'
+        );
+        
+        const index = parseInt(collectionId) - 1;
+        if (index >= 0 && index < this.collections.length) {
+            await this.storage.addToCollection(this.collections[index].id, query);
+            this.collections = await this.storage.getCollections();
+            alert(`Added to ${this.collections[index].name}`);
+        }
+    }
+
+    /**
+     * Gets the stored API key
+     * @returns {Promise<string|undefined>} The API key if exists
+     */
     async getAPIKey() {
         const result = await browser.storage.local.get(['perplexityAPIKey']);
         return result.perplexityAPIKey;
     }
 
+    /**
+     * Checks if API key exists and prompts if missing
+     * @returns {Promise<void>}
+     */
     async checkAPIKey() {
         const apiKey = await this.getAPIKey();
         if (!apiKey) {
@@ -421,6 +729,10 @@ class NovaApp {
         }
     }
 
+    /**
+     * Shows the API key setup prompt
+     * @returns {void}
+     */
     showAPIKeyPrompt() {
         const promptHTML = `
             <div class="api-key-prompt">
@@ -460,6 +772,11 @@ class NovaApp {
         });
     }
 
+    /**
+     * Saves a query to search history
+     * @param {string} query - The query to save
+     * @returns {void}
+     */
     saveToHistory(query) {
         const index = this.searchHistory.indexOf(query);
         if (index > -1) {
@@ -471,15 +788,28 @@ class NovaApp {
         browser.storage.local.set({ searchHistory: this.searchHistory });
     }
 
+    /**
+     * Shows the loading indicator
+     * @returns {void}
+     */
     showLoading() {
         document.getElementById('loadingContainer').style.display = 'block';
         document.getElementById('resultsSection').innerHTML = '';
     }
 
+    /**
+     * Hides the loading indicator
+     * @returns {void}
+     */
     hideLoading() {
         document.getElementById('loadingContainer').style.display = 'none';
     }
 
+    /**
+     * Shows an error message
+     * @param {string} message - The error message to display
+     * @returns {void}
+     */
     showError(message) {
         const resultsSection = document.getElementById('resultsSection');
         resultsSection.innerHTML = `
@@ -492,8 +822,12 @@ class NovaApp {
         `;
     }
 
+    /**
+     * Formats answer text with markdown-like syntax
+     * @param {string} text - The text to format
+     * @returns {string} HTML formatted text
+     */
     formatAnswer(text) {
-        // Convert markdown-style formatting to HTML
         return text
             .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
             .replace(/\*(.*?)\*/g, '<em>$1</em>')
@@ -502,6 +836,11 @@ class NovaApp {
             .replace(/$/, '</p>');
     }
 
+    /**
+     * Extracts domain from URL
+     * @param {string} url - The URL to parse
+     * @returns {string} The domain name
+     */
     extractDomain(url) {
         try {
             const u = new URL(url);
@@ -511,24 +850,36 @@ class NovaApp {
         }
     }
 
+    /**
+     * Truncates a string to specified length
+     * @param {string} str - The string to truncate
+     * @param {number} length - Maximum length
+     * @returns {string} Truncated string
+     */
     truncate(str, length) {
         if (str.length <= length) return str;
         return str.substring(0, length) + '...';
     }
 
+    /**
+     * Escapes HTML special characters
+     * @param {string} text - The text to escape
+     * @returns {string} Escaped HTML
+     */
     escapeHtml(text) {
         const div = document.createElement('div');
         div.textContent = text;
         return div.innerHTML;
     }
-
-    openCollection(collectionId) {
-        // Implementation for opening a collection
-        console.log('Opening collection:', collectionId);
-    }
 }
 
-// Initialize the app
+// Initialize the app when DOM is ready
+// The shared utilities need to be loaded via script tag in HTML
 document.addEventListener('DOMContentLoaded', () => {
+    // Check if shared utilities are loaded
+    if (typeof NovaSearch === 'undefined' || typeof NovaStorage === 'undefined') {
+        console.error('Nova shared utilities not loaded. Make sure nova-shared.js is included in newtab.html');
+        return;
+    }
     new NovaApp();
 });

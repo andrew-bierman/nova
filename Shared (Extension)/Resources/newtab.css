@@ -542,3 +542,325 @@ body {
 .get-key-link:hover {
     text-decoration: underline;
 }
+
+/* Favorites Section */
+.favorites-section {
+    margin-bottom: 40px;
+}
+
+.favorites-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+    gap: 16px;
+    max-width: 800px;
+    margin: 0 auto;
+    position: relative;
+}
+
+.favorite-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-decoration: none;
+    padding: 12px 8px;
+    border-radius: 12px;
+    transition: all 0.2s;
+    position: relative;
+    cursor: pointer;
+}
+
+.favorite-item:hover {
+    background: var(--bg-hover);
+    transform: translateY(-2px);
+}
+
+.favorite-icon {
+    width: 60px;
+    height: 60px;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-secondary);
+    border-radius: 16px;
+    overflow: hidden;
+}
+
+.favorite-icon img {
+    width: 32px;
+    height: 32px;
+}
+
+.favorite-icon .emoji-icon {
+    font-size: 28px;
+}
+
+.favorite-title {
+    font-size: 12px;
+    color: var(--text-primary);
+    text-align: center;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.add-favorite {
+    background: transparent;
+    border: 2px dashed var(--border-color);
+    opacity: 0.5;
+    transition: all 0.2s;
+}
+
+.add-favorite:hover {
+    opacity: 1;
+    border-color: var(--accent-color);
+}
+
+.delete-favorite {
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    width: 24px;
+    height: 24px;
+    background: var(--text-secondary);
+    color: white;
+    border: none;
+    border-radius: 50%;
+    font-size: 16px;
+    cursor: pointer;
+    display: none;
+    z-index: 10;
+}
+
+.favorites-grid.edit-mode .favorite-item {
+    animation: wiggle 0.3s ease-in-out infinite;
+}
+
+.favorites-grid.edit-mode .delete-favorite {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+@keyframes wiggle {
+    0%, 100% { transform: rotate(-1deg); }
+    50% { transform: rotate(1deg); }
+}
+
+/* Frequently Visited */
+.frequently-visited-section {
+    margin-bottom: 40px;
+}
+
+.site-preview-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 20px;
+    max-width: 1000px;
+    margin: 0 auto;
+}
+
+.site-preview {
+    display: flex;
+    flex-direction: column;
+    text-decoration: none;
+    background: var(--bg-card);
+    border: 1px solid var(--border-light);
+    border-radius: 12px;
+    overflow: hidden;
+    transition: all 0.2s;
+}
+
+.site-preview:hover {
+    box-shadow: var(--shadow-md);
+    transform: translateY(-2px);
+}
+
+.site-preview-image {
+    width: 100%;
+    height: 120px;
+    background: var(--bg-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+}
+
+.site-preview-image img {
+    width: 48px;
+    height: 48px;
+    object-fit: contain;
+}
+
+.site-preview-fallback {
+    position: absolute;
+    font-size: 48px;
+    font-weight: 300;
+    color: var(--text-secondary);
+}
+
+.site-preview-title {
+    padding: 12px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.site-preview-url {
+    padding: 0 12px 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: -8px;
+}
+
+/* Modal */
+.modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    backdrop-filter: blur(10px);
+}
+
+.modal-content {
+    background: var(--bg-card);
+    border-radius: 20px;
+    width: 90%;
+    max-width: 600px;
+    max-height: 80vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: var(--shadow-lg);
+}
+
+.modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px;
+    border-bottom: 1px solid var(--border-light);
+}
+
+.modal-header h2 {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.modal-close {
+    width: 32px;
+    height: 32px;
+    border: none;
+    background: var(--bg-hover);
+    border-radius: 50%;
+    font-size: 20px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.modal-close:hover {
+    background: var(--bg-active);
+    color: var(--text-primary);
+}
+
+.modal-body {
+    padding: 20px;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.collection-queries {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.query-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px;
+    background: var(--bg-secondary);
+    border-radius: 8px;
+    transition: all 0.2s;
+}
+
+.query-item:hover {
+    background: var(--bg-hover);
+}
+
+.query-text {
+    font-size: 14px;
+    color: var(--text-primary);
+    flex: 1;
+}
+
+.query-date {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.empty-collection {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--text-secondary);
+}
+
+.empty-collection p {
+    margin-bottom: 12px;
+}
+
+/* Result enhancements */
+.result-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 16px;
+}
+
+.result-header h3 {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text-primary);
+    flex: 1;
+}
+
+.add-to-collection {
+    padding: 8px;
+    background: var(--bg-secondary);
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s;
+    color: var(--text-secondary);
+}
+
+.add-to-collection:hover {
+    background: var(--accent-color);
+    color: white;
+}
+
+.add-collection {
+    border-style: dashed;
+    opacity: 0.6;
+}
+
+.add-collection:hover {
+    opacity: 1;
+    border-color: var(--accent-color);
+}

@@ -1,13 +1,36 @@
+/**
+ * @typedef {Object} PageContent
+ * @property {string} content - The page content
+ * @property {string} [title] - The page title
+ * @property {string} [url] - The page URL
+ */
+
+/**
+ * @typedef {Object} Tab
+ * @property {number} id - Tab ID
+ * @property {string} title - Tab title
+ * @property {string} url - Tab URL
+ * @property {boolean} active - Whether tab is active
+ */
+
 document.addEventListener('DOMContentLoaded', () => {
     initializePopup();
 });
 
+/**
+ * Initializes the popup interface
+ * @returns {void}
+ */
 function initializePopup() {
     loadCurrentPageInfo();
     setupEventListeners();
     loadAPIKey();
 }
 
+/**
+ * Sets up all event listeners for the popup
+ * @returns {void}
+ */
 function setupEventListeners() {
     document.getElementById('summarizeBtn').addEventListener('click', summarizePage);
     document.getElementById('settingsBtn').addEventListener('click', showSettings);
@@ -26,6 +49,10 @@ function setupEventListeners() {
     });
 }
 
+/**
+ * Loads and displays current page information
+ * @returns {Promise<void>}
+ */
 async function loadCurrentPageInfo() {
     try {
         const tabs = await browser.tabs.query({ active: true, currentWindow: true });
@@ -40,6 +67,10 @@ async function loadCurrentPageInfo() {
     }
 }
 
+/**
+ * Summarizes the current page using AI
+ * @returns {Promise<void>}
+ */
 async function summarizePage() {
     const summarizeBtn = document.getElementById('summarizeBtn');
     const loadingState = document.getElementById('loadingState');
@@ -84,6 +115,11 @@ async function summarizePage() {
     }
 }
 
+/**
+ * Displays the summary in the UI
+ * @param {string} summary - The summary text to display
+ * @returns {void}
+ */
 function displaySummary(summary) {
     const summaryContainer = document.getElementById('summaryContainer');
     const summaryText = document.getElementById('summaryText');
@@ -92,6 +128,11 @@ function displaySummary(summary) {
     summaryContainer.style.display = 'block';
 }
 
+/**
+ * Displays an error message in the UI
+ * @param {string} message - The error message to display
+ * @returns {void}
+ */
 function displayError(message) {
     const errorContainer = document.getElementById('errorContainer');
     const errorMessage = document.getElementById('errorMessage');
@@ -100,6 +141,10 @@ function displayError(message) {
     errorContainer.style.display = 'flex';
 }
 
+/**
+ * Copies the summary text to clipboard
+ * @returns {void}
+ */
 function copySummary() {
     const summaryText = document.getElementById('summaryText').textContent;
     const copyBtn = document.getElementById('copyBtn');
@@ -121,15 +166,27 @@ function copySummary() {
     });
 }
 
+/**
+ * Shows the settings modal
+ * @returns {void}
+ */
 function showSettings() {
     document.getElementById('settingsModal').style.display = 'flex';
     checkNewTabPermission();
 }
 
+/**
+ * Hides the settings modal
+ * @returns {void}
+ */
 function hideSettings() {
     document.getElementById('settingsModal').style.display = 'none';
 }
 
+/**
+ * Loads the API key from storage
+ * @returns {Promise<void>}
+ */
 async function loadAPIKey() {
     const response = await browser.runtime.sendMessage({ action: 'getAPIKey' });
     if (response.apiKey) {
@@ -137,6 +194,10 @@ async function loadAPIKey() {
     }
 }
 
+/**
+ * Saves the API key to storage
+ * @returns {Promise<void>}
+ */
 async function saveAPIKey() {
     const apiKey = document.getElementById('apiKey').value;
     if (!apiKey) {
@@ -160,6 +221,10 @@ async function saveAPIKey() {
     }, 2000);
 }
 
+/**
+ * Toggles the visibility of the API key input
+ * @returns {void}
+ */
 function toggleAPIKeyVisibility() {
     const apiKeyInput = document.getElementById('apiKey');
     const toggleBtn = document.getElementById('toggleApiKey');
@@ -183,6 +248,10 @@ function toggleAPIKeyVisibility() {
     }
 }
 
+/**
+ * Clears the search history from storage
+ * @returns {Promise<void>}
+ */
 async function clearSearchHistory() {
     await browser.storage.local.remove(['searchHistory']);
     
@@ -195,6 +264,10 @@ async function clearSearchHistory() {
     }, 2000);
 }
 
+/**
+ * Checks if new tab override permission is enabled
+ * @returns {Promise<void>}
+ */
 async function checkNewTabPermission() {
     try {
         // Check if we can access the new tab override
@@ -222,6 +295,10 @@ async function checkNewTabPermission() {
     }
 }
 
+/**
+ * Shows instructions for enabling new tab override
+ * @returns {Promise<void>}
+ */
 async function enableNewTab() {
     // Show instructions for enabling new tab
     const status = document.getElementById('newTabStatus');
@@ -234,6 +311,10 @@ async function enableNewTab() {
     browser.tabs.create({ url: 'about:blank' });
 }
 
+/**
+ * Shows instructions for opening Safari preferences
+ * @returns {void}
+ */
 function openSafariPreferences() {
     // This will guide users to open Safari preferences
     alert('To enable Nova:\n\n1. Open Safari Preferences (Safari → Settings on macOS 13+)\n2. Click on "Extensions" tab\n3. Select "Nova" from the list\n4. Check "Allow Nova to override new tab page"\n5. Open a new tab to use Nova!\n\nNote: You may need to refresh Safari after enabling.');

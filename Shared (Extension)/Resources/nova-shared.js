@@ -1,0 +1,478 @@
+// Nova Shared Utilities
+// Shared between popup and new tab for consistent functionality
+
+/**
+ * @typedef {Object} SearchResult
+ * @property {'navigate'|'search'|'ai'} type - The type of search result
+ * @property {string} [url] - The URL to navigate to (for navigate/search types)
+ * @property {string} [query] - The query string (for AI type)
+ */
+
+/**
+ * @typedef {Object} AISearchResult
+ * @property {string} answer - The AI-generated answer
+ * @property {Array<string|{url: string, title: string}>} sources - Source citations
+ */
+
+/** @class NovaSearch - Handles search logic and routing */
+class NovaSearch {
+    constructor() {
+        /** @type {Object.<string, string>} Map of site shortcuts to URLs */
+        this.commonSites = {
+            // Search engines
+            'google': 'https://www.google.com',
+            'bing': 'https://www.bing.com',
+            'duckduckgo': 'https://duckduckgo.com',
+            'ddg': 'https://duckduckgo.com',
+            
+            // Social media
+            'facebook': 'https://www.facebook.com',
+            'fb': 'https://www.facebook.com',
+            'twitter': 'https://twitter.com',
+            'x': 'https://x.com',
+            'instagram': 'https://www.instagram.com',
+            'ig': 'https://www.instagram.com',
+            'linkedin': 'https://www.linkedin.com',
+            'reddit': 'https://www.reddit.com',
+            'youtube': 'https://www.youtube.com',
+            'yt': 'https://www.youtube.com',
+            'tiktok': 'https://www.tiktok.com',
+            
+            // Developer
+            'github': 'https://github.com',
+            'gh': 'https://github.com',
+            'gitlab': 'https://gitlab.com',
+            'stackoverflow': 'https://stackoverflow.com',
+            'so': 'https://stackoverflow.com',
+            'npm': 'https://www.npmjs.com',
+            'mdn': 'https://developer.mozilla.org',
+            
+            // Productivity
+            'gmail': 'https://mail.google.com',
+            'drive': 'https://drive.google.com',
+            'notion': 'https://www.notion.so',
+            'slack': 'https://slack.com',
+            'figma': 'https://www.figma.com',
+            
+            // Shopping
+            'amazon': 'https://www.amazon.com',
+            'ebay': 'https://www.ebay.com',
+            'etsy': 'https://www.etsy.com',
+            
+            // News
+            'cnn': 'https://www.cnn.com',
+            'bbc': 'https://www.bbc.com',
+            'nytimes': 'https://www.nytimes.com',
+            'nyt': 'https://www.nytimes.com',
+            
+            // AI/Tech
+            'openai': 'https://openai.com',
+            'chatgpt': 'https://chat.openai.com',
+            'perplexity': 'https://www.perplexity.ai',
+            'anthropic': 'https://www.anthropic.com',
+            'claude': 'https://claude.ai',
+            
+            // Entertainment
+            'netflix': 'https://www.netflix.com',
+            'spotify': 'https://www.spotify.com',
+            'twitch': 'https://www.twitch.tv',
+            
+            // Apple
+            'apple': 'https://www.apple.com',
+            'icloud': 'https://www.icloud.com',
+            'appstore': 'https://apps.apple.com'
+        };
+    }
+
+    /**
+     * Determines the type of search to perform based on query
+     * @param {string} query - The search query
+     * @param {'smart'|'ai'|'web'} mode - The search mode
+     * @returns {'direct'|'web'|'ai'} The determined search type
+     */
+    determineSearchType(query, mode = 'smart') {
+        if (mode === 'web') return 'web';
+        if (mode === 'ai') return 'ai';
+        
+        const trimmedQuery = query.trim().toLowerCase();
+        
+        // Check if it's a known site shortcut
+        if (this.commonSites[trimmedQuery]) {
+            return 'direct';
+        }
+        
+        // Check for URL patterns
+        const urlPatterns = [
+            /^(https?:\/\/)/i,
+            /^www\./i,
+            /\.(com|org|net|edu|gov|io|co|uk|ca|de|fr|au|jp|cn|in|br|mx|ru|it|es|nl|se|no|dk|fi|pl|kr|tw|hk|sg|my|th|vn|id|ph|nz|za|eg|ng|ke|ma|tn|gh|et|ug|tz|zm|zw|bw|mz|na|sz|ls|mw|rw|bi|dj|so|er|sd|ss|ly|td|cf|cm|gq|ga|cg|cd|ao|zm|zw|bw|mz|na|sz|ls|mw|rw|bi|dj|so|er|sd|ss|ly|td|cf|cm|gq|ga|cg|cd|ao)$/i,
+            /^localhost/i,
+            /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/  // IP address
+        ];
+        
+        if (urlPatterns.some(pattern => pattern.test(trimmedQuery))) {
+            return 'web';
+        }
+        
+        // Navigation commands
+        const navigationPhrases = [
+            /^(go to|navigate to|open|visit|browse to)/i,
+            /^(www\.|https?:\/\/)/i
+        ];
+        
+        if (navigationPhrases.some(pattern => pattern.test(trimmedQuery))) {
+            return 'web';
+        }
+        
+        // Check for search operators (indicates web search intent)
+        const searchOperators = [
+            /site:/i,
+            /filetype:/i,
+            /inurl:/i,
+            /intitle:/i,
+            /".*"/  // Quoted search
+        ];
+        
+        if (searchOperators.some(pattern => pattern.test(query))) {
+            return 'web';
+        }
+        
+        // Question patterns - use AI
+        const questionPatterns = [
+            /^(what|when|where|who|why|how|is|are|can|could|should|would|will|do|does|did)/i,
+            /\?$/,  // Ends with question mark
+            /(explain|describe|tell me|help|guide|tutorial|definition|meaning)/i
+        ];
+        
+        if (questionPatterns.some(pattern => pattern.test(query))) {
+            return 'ai';
+        }
+        
+        // Single word that's not a domain - likely a web search
+        if (!query.includes(' ') && !query.includes('.')) {
+            return 'web';
+        }
+        
+        // Default to AI for complex queries
+        return 'ai';
+    }
+
+    /**
+     * Performs a search based on the query and mode
+     * @param {string} query - The search query
+     * @param {'smart'|'ai'|'web'} mode - The search mode
+     * @returns {Promise<SearchResult>} The search result
+     */
+    async performSearch(query, mode = 'smart') {
+        const searchType = this.determineSearchType(query, mode);
+        
+        switch (searchType) {
+            case 'direct':
+                const url = this.commonSites[query.trim().toLowerCase()];
+                return { type: 'navigate', url };
+                
+            case 'web':
+                if (/^(https?:\/\/|www\.)/.test(query)) {
+                    let url = query;
+                    if (!url.startsWith('http')) {
+                        url = 'https://' + url;
+                    }
+                    return { type: 'navigate', url };
+                }
+                return { 
+                    type: 'search', 
+                    url: `https://www.google.com/search?q=${encodeURIComponent(query)}` 
+                };
+                
+            case 'ai':
+                return { type: 'ai', query };
+                
+            default:
+                return { type: 'ai', query };
+        }
+    }
+
+    /**
+     * Performs an AI search using Perplexity API
+     * @param {string} query - The search query
+     * @param {string} apiKey - The Perplexity API key
+     * @returns {Promise<AISearchResult>} The AI search result
+     * @throws {Error} If API key is missing or request fails
+     */
+    async performAISearch(query, apiKey) {
+        if (!apiKey) {
+            throw new Error('API key required for AI search');
+        }
+        
+        const response = await fetch('https://api.perplexity.ai/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${apiKey}`
+            },
+            body: JSON.stringify({
+                model: 'sonar',
+                messages: [
+                    { role: 'user', content: query }
+                ],
+                temperature: 0.2,
+                top_p: 0.9,
+                max_tokens: 1024
+            })
+        });
+        
+        if (!response.ok) {
+            const errorText = await response.text();
+            throw new Error(`API request failed: ${response.status}`);
+        }
+        
+        const data = await response.json();
+        
+        if (!data.choices || !data.choices[0] || !data.choices[0].message) {
+            throw new Error('Invalid API response format');
+        }
+        
+        return {
+            answer: data.choices[0].message.content,
+            sources: data.citations || data.search_results || []
+        };
+    }
+}
+
+/**
+ * @typedef {Object} Favorite
+ * @property {number} id - Unique identifier
+ * @property {string} title - Display title
+ * @property {string} url - Website URL
+ * @property {string} [icon] - Optional emoji icon
+ * @property {string} [addedAt] - ISO timestamp when added
+ */
+
+/**
+ * @typedef {Object} Collection
+ * @property {number} id - Unique identifier
+ * @property {string} name - Collection name
+ * @property {string} icon - Emoji icon
+ * @property {number} count - Number of items
+ * @property {Array<{text: string, timestamp: string}>} queries - Saved queries
+ * @property {string} [createdAt] - ISO timestamp when created
+ */
+
+/**
+ * @typedef {Object} VisitedSite
+ * @property {string} url - Website URL
+ * @property {string} title - Website title
+ * @property {number} visits - Visit count
+ * @property {string} firstVisit - ISO timestamp of first visit
+ * @property {string} lastVisit - ISO timestamp of last visit
+ */
+
+/** @class NovaStorage - Handles data persistence */
+class NovaStorage {
+    /**
+     * Gets all favorites from storage
+     * @returns {Promise<Favorite[]>} Array of favorites
+     */
+    async getFavorites() {
+        const result = await browser.storage.local.get(['favorites']);
+        return result.favorites || this.getDefaultFavorites();
+    }
+
+    /**
+     * Saves favorites to storage
+     * @param {Favorite[]} favorites - Array of favorites to save
+     * @returns {Promise<void>}
+     */
+    async saveFavorites(favorites) {
+        await browser.storage.local.set({ favorites });
+    }
+
+    /**
+     * Adds a new favorite
+     * @param {{url: string, title: string, icon?: string}} site - Site to add
+     * @returns {Promise<Favorite[]>} Updated favorites array
+     */
+    async addFavorite(site) {
+        const favorites = await this.getFavorites();
+        if (!favorites.find(f => f.url === site.url)) {
+            favorites.push({
+                id: Date.now(),
+                ...site,
+                addedAt: new Date().toISOString()
+            });
+            await this.saveFavorites(favorites);
+        }
+        return favorites;
+    }
+
+    /**
+     * Removes a favorite by ID
+     * @param {number} id - Favorite ID to remove
+     * @returns {Promise<Favorite[]>} Updated favorites array
+     */
+    async removeFavorite(id) {
+        const favorites = await this.getFavorites();
+        const filtered = favorites.filter(f => f.id !== id);
+        await this.saveFavorites(filtered);
+        return filtered;
+    }
+
+    /**
+     * Gets default favorites for new users
+     * @returns {Favorite[]} Default favorites array
+     */
+    getDefaultFavorites() {
+        return [
+            { id: 1, title: '9to5Mac', url: 'https://9to5mac.com', icon: '🍎' },
+            { id: 2, title: '9to5Google', url: 'https://9to5google.com', icon: '🤖' },
+            { id: 3, title: '9to5Toys', url: 'https://9to5toys.com', icon: '🎮' },
+            { id: 4, title: 'WordPress', url: 'https://wordpress.com', icon: '📝' },
+            { id: 5, title: 'DroneDJ', url: 'https://dronedj.com', icon: '🚁' },
+            { id: 6, title: 'Electrek', url: 'https://electrek.co', icon: '⚡' }
+        ];
+    }
+
+    /**
+     * Gets all collections from storage
+     * @returns {Promise<Collection[]>} Array of collections
+     */
+    async getCollections() {
+        const result = await browser.storage.local.get(['collections']);
+        return result.collections || this.getDefaultCollections();
+    }
+
+    /**
+     * Saves collections to storage
+     * @param {Collection[]} collections - Array of collections to save
+     * @returns {Promise<void>}
+     */
+    async saveCollections(collections) {
+        await browser.storage.local.set({ collections });
+    }
+
+    /**
+     * Adds a query to a collection
+     * @param {number} collectionId - Collection ID
+     * @param {string} query - Query to add
+     * @returns {Promise<Collection[]>} Updated collections array
+     */
+    async addToCollection(collectionId, query) {
+        const collections = await this.getCollections();
+        const collection = collections.find(c => c.id === collectionId);
+        if (collection) {
+            if (!collection.queries) collection.queries = [];
+            collection.queries.unshift({
+                text: query,
+                timestamp: new Date().toISOString()
+            });
+            collection.count = collection.queries.length;
+            await this.saveCollections(collections);
+        }
+        return collections;
+    }
+
+    /**
+     * Creates a new collection
+     * @param {string} name - Collection name
+     * @param {string} [icon='📁'] - Emoji icon
+     * @returns {Promise<Collection[]>} Updated collections array
+     */
+    async createCollection(name, icon) {
+        const collections = await this.getCollections();
+        const newCollection = {
+            id: Date.now(),
+            name,
+            icon: icon || '📁',
+            count: 0,
+            queries: [],
+            createdAt: new Date().toISOString()
+        };
+        collections.push(newCollection);
+        await this.saveCollections(collections);
+        return collections;
+    }
+
+    /**
+     * Deletes a collection by ID
+     * @param {number} id - Collection ID to delete
+     * @returns {Promise<Collection[]>} Updated collections array
+     */
+    async deleteCollection(id) {
+        const collections = await this.getCollections();
+        const filtered = collections.filter(c => c.id !== id);
+        await this.saveCollections(filtered);
+        return filtered;
+    }
+
+    /**
+     * Gets default collections for new users
+     * @returns {Collection[]} Default collections array
+     */
+    getDefaultCollections() {
+        return [
+            { id: 1, name: 'Research', icon: '🔬', count: 0, queries: [] },
+            { id: 2, name: 'Work', icon: '💼', count: 0, queries: [] },
+            { id: 3, name: 'Learning', icon: '📚', count: 0, queries: [] },
+            { id: 4, name: 'Personal', icon: '🏠', count: 0, queries: [] }
+        ];
+    }
+
+    /**
+     * Gets frequently visited sites
+     * @returns {Promise<VisitedSite[]>} Array of visited sites
+     */
+    async getFrequentlyVisited() {
+        const result = await browser.storage.local.get(['frequentlyVisited']);
+        return result.frequentlyVisited || [];
+    }
+
+    /**
+     * Tracks a site visit
+     * @param {string} url - Website URL
+     * @param {string} [title] - Website title
+     * @returns {Promise<VisitedSite[]>} Updated visited sites array
+     */
+    async trackVisit(url, title) {
+        const visited = await this.getFrequentlyVisited();
+        const existing = visited.find(v => v.url === url);
+        
+        if (existing) {
+            existing.visits = (existing.visits || 0) + 1;
+            existing.lastVisit = new Date().toISOString();
+        } else {
+            visited.push({
+                url,
+                title: title || this.extractDomain(url),
+                visits: 1,
+                firstVisit: new Date().toISOString(),
+                lastVisit: new Date().toISOString()
+            });
+        }
+        
+        // Keep only top 20 most visited
+        visited.sort((a, b) => b.visits - a.visits);
+        const topVisited = visited.slice(0, 20);
+        
+        await browser.storage.local.set({ frequentlyVisited: topVisited });
+        return topVisited;
+    }
+
+    /**
+     * Extracts domain from URL
+     * @param {string} url - Full URL
+     * @returns {string} Domain name
+     */
+    extractDomain(url) {
+        try {
+            const u = new URL(url);
+            return u.hostname.replace('www.', '');
+        } catch {
+            return url;
+        }
+    }
+}
+
+// Export for use in other files
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { NovaSearch, NovaStorage };
+}
