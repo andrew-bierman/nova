@@ -33,6 +33,17 @@ function initializePopup() {
  */
 function setupEventListeners() {
     document.getElementById('summarizeBtn').addEventListener('click', summarizePage);
+    
+    // Update button text based on input
+    const aiQuery = document.getElementById('aiQuery');
+    if (aiQuery) {
+        aiQuery.addEventListener('input', (e) => {
+            const buttonText = document.getElementById('buttonText');
+            if (buttonText) {
+                buttonText.textContent = e.target.value.trim() ? 'Ask Question' : 'Summarize Page';
+            }
+        });
+    }
     document.getElementById('settingsBtn').addEventListener('click', showSettings);
     document.getElementById('closeSettings').addEventListener('click', hideSettings);
     document.getElementById('saveApiKey').addEventListener('click', saveAPIKey);
@@ -68,7 +79,7 @@ async function loadCurrentPageInfo() {
 }
 
 /**
- * Summarizes the current page using AI
+ * Summarizes the current page using AI or answers a question
  * @returns {Promise<void>}
  */
 async function summarizePage() {
@@ -76,11 +87,19 @@ async function summarizePage() {
     const loadingState = document.getElementById('loadingState');
     const summaryContainer = document.getElementById('summaryContainer');
     const errorContainer = document.getElementById('errorContainer');
+    const aiQuery = document.getElementById('aiQuery');
+    const userQuery = aiQuery ? aiQuery.value.trim() : '';
     
     summarizeBtn.disabled = true;
     loadingState.style.display = 'block';
     summaryContainer.style.display = 'none';
     errorContainer.style.display = 'none';
+    
+    // Update loading text based on action
+    const loadingText = loadingState.querySelector('p');
+    if (loadingText) {
+        loadingText.textContent = userQuery ? 'Processing your question...' : 'Analyzing page content...';
+    }
     
     try {
         const tabs = await browser.tabs.query({ active: true, currentWindow: true });
@@ -88,24 +107,54 @@ async function summarizePage() {
             throw new Error('No active tab found');
         }
         
-        const pageContent = await browser.tabs.sendMessage(tabs[0].id, { 
-            action: 'getPageContent' 
-        });
+        let finalQuery = userQuery;
         
-        if (!pageContent || !pageContent.content) {
-            throw new Error('Could not extract page content');
+        // If user has a question, include page context if relevant
+        if (userQuery) {
+            // Check if the question seems related to the page
+            const pageRelatedKeywords = ['this', 'page', 'article', 'site', 'here', 'above', 'below'];
+            const isPageRelated = pageRelatedKeywords.some(keyword => 
+                userQuery.toLowerCase().includes(keyword)
+            );
+            
+            if (isPageRelated) {
+                try {
+                    const pageContent = await browser.tabs.sendMessage(tabs[0].id, { 
+                        action: 'getPageContent' 
+                    });
+                    
+                    if (pageContent && pageContent.content) {
+                        finalQuery = `${userQuery}\n\nContext from page "${tabs[0].title}":\n${pageContent.content.substring(0, 2000)}`;
+                    }
+                } catch (e) {
+                    // If we can't get page content, just use the query as-is
+                    console.log('Could not get page content for context');
+                }
+            }
+        } else {
+            // Default summarization
+            const pageContent = await browser.tabs.sendMessage(tabs[0].id, { 
+                action: 'getPageContent' 
+            });
+            
+            if (!pageContent || !pageContent.content) {
+                throw new Error('Could not extract page content');
+            }
+            
+            finalQuery = `Please provide a concise summary of this webpage:\n\nTitle: ${tabs[0].title}\nURL: ${tabs[0].url}\n\nContent:\n${pageContent.content.substring(0, 3000)}`;
         }
         
+        // Send to background script for processing
         const response = await browser.runtime.sendMessage({
-            action: 'summarize',
-            data: pageContent
+            action: 'askAI',
+            query: finalQuery
         });
         
         if (response.error) {
             throw new Error(response.error);
         }
         
-        displaySummary(response.summary);
+        displaySummary(response.answer || response.summary);
         
     } catch (error) {
         displayError(error.message);

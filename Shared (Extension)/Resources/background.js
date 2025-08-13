@@ -17,7 +17,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     }
     
-    if (request.action === "search") {
+    if (request.action === "search" || request.action === "askAI") {
         handleSearch(request.query).then(sendResponse);
         return true;
     }

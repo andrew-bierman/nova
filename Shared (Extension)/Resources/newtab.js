@@ -137,7 +137,7 @@ class NovaApp {
                 <div class="modal-content">
                     <div class="modal-header">
                         <h2 id="collectionTitle">Collection</h2>
-                        <button class="modal-close" onclick="app.closeCollectionModal()">×</button>
+                        <button class="modal-close" id="closeCollectionBtn">×</button>
                     </div>
                     <div id="collectionContent" class="modal-body"></div>
                 </div>
@@ -327,6 +327,23 @@ class NovaApp {
 
         document.getElementById('addFavorite')?.addEventListener('click', () => {
             this.addNewFavorite();
+        });
+
+        // Collection management
+        document.getElementById('manageCollections')?.addEventListener('click', () => {
+            this.manageCollections();
+        });
+
+        // Modal close handlers
+        document.getElementById('closeCollectionBtn')?.addEventListener('click', () => {
+            this.closeCollectionModal();
+        });
+
+        // Close modal on backdrop click
+        document.getElementById('collectionModal')?.addEventListener('click', (e) => {
+            if (e.target.id === 'collectionModal') {
+                this.closeCollectionModal();
+            }
         });
 
         // Track site visits
@@ -685,6 +702,67 @@ class NovaApp {
             });
         } else {
             document.querySelectorAll('.delete-favorite').forEach(btn => btn.remove());
+        }
+    }
+
+    /**
+     * Manages collections (shows delete interface)
+     * @returns {void}
+     */
+    manageCollections() {
+        const modal = document.getElementById('collectionModal');
+        const title = document.getElementById('collectionTitle');
+        const content = document.getElementById('collectionContent');
+        
+        title.textContent = 'Manage Collections';
+        
+        if (this.collections.length === 0) {
+            content.innerHTML = `
+                <div class="empty-collection">
+                    <p>No collections yet.</p>
+                    <button class="quick-action" onclick="app.createNewCollection()">Create First Collection</button>
+                </div>
+            `;
+        } else {
+            content.innerHTML = `
+                <div class="collection-queries">
+                    ${this.collections.map(c => `
+                        <div class="query-item">
+                            <div class="collection-header">
+                                <div class="collection-icon">${c.icon}</div>
+                                <div class="collection-info">
+                                    <div class="collection-name">${this.escapeHtml(c.name)}</div>
+                                    <div class="collection-count">${c.count} items</div>
+                                </div>
+                            </div>
+                            <button class="quick-action" style="background: #ff3b30; color: white;" 
+                                    onclick="app.deleteCollection(${c.id})">
+                                Delete
+                            </button>
+                        </div>
+                    `).join('')}
+                </div>
+                <div style="margin-top: 20px;">
+                    <button class="quick-action" onclick="app.createNewCollection()">+ Add New Collection</button>
+                </div>
+            `;
+        }
+        
+        modal.style.display = 'flex';
+    }
+
+    /**
+     * Deletes a collection
+     * @param {number} id - Collection ID to delete
+     * @returns {Promise<void>}
+     */
+    async deleteCollection(id) {
+        if (confirm('Are you sure you want to delete this collection?')) {
+            await this.storage.deleteCollection(id);
+            this.collections = await this.storage.getCollections();
+            this.manageCollections(); // Refresh the modal
+            this.render();
+            this.attachEventListeners();
         }
     }
 

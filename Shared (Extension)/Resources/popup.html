@@ -31,12 +31,16 @@
                 </div>
             </div>
             
+            <div class="search-section">
+                <label for="aiQuery" class="search-label">Ask about this page or any topic:</label>
+                <textarea id="aiQuery" class="search-input" placeholder="e.g., 'What are the key points?' or 'Explain quantum computing' or leave empty to summarize..." rows="3"></textarea>
+            </div>
+            
             <button id="summarizeBtn" class="primary-button">
                 <svg viewBox="0 0 20 20" fill="currentColor">
-                    <path fill-rule="evenodd" d="M9 2a1 1 0 000 2h2a1 1 0 100-2H9z" clip-rule="evenodd"/>
-                    <path fill-rule="evenodd" d="M4 5a2 2 0 012-2 1 1 0 000 2H6a2 2 0 00-2 2v6a2 2 0 002 2h2a1 1 0 100-2H6V5z"/>
+                    <path d="M12 2L13.5 7.5L19 9L13.5 10.5L12 16L10.5 10.5L5 9L10.5 7.5L12 2Z" fill="currentColor"/>
                 </svg>
-                <span>Summarize Page</span>
+                <span id="buttonText">Summarize Page</span>
             </button>
             
             <div id="loadingState" class="loading-state" style="display: none;">
