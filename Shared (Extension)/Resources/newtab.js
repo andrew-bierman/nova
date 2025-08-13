@@ -122,16 +122,16 @@ class NovaApp {
                 </div>
             </section>
 
-            ${this.renderFavorites()}
-            ${this.renderFrequentlyVisited()}
-            ${this.renderCollections()}
-
             <div id="loadingContainer" class="loading-container" style="display: none;">
                 <div class="loading-spinner"></div>
                 <p class="loading-text">Searching...</p>
             </div>
             
             <div id="resultsSection" class="results-section"></div>
+
+            ${this.renderFavorites()}
+            ${this.renderFrequentlyVisited()}
+            ${this.renderCollections()}
             
             <div id="collectionModal" class="modal" style="display: none;">
                 <div class="modal-content">
@@ -872,7 +872,7 @@ class NovaApp {
      */
     showLoading() {
         document.getElementById('loadingContainer').style.display = 'block';
-        document.getElementById('resultsSection').innerHTML = '';
+        document.getElementById('resultsSection').style.display = 'none';
     }
 
     /**
@@ -881,6 +881,7 @@ class NovaApp {
      */
     hideLoading() {
         document.getElementById('loadingContainer').style.display = 'none';
+        document.getElementById('resultsSection').style.display = 'block';
     }
 
     /**

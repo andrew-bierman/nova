@@ -8,6 +8,17 @@
     color-scheme: light dark;
 
     --spacing: 20px;
+    --nova-blue: #007AFF;
+    --text-primary: #1d1d1f;
+    --text-secondary: #86868b;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --text-primary: #ffffff;
+        --text-secondary: #8e8e93;
+        --nova-blue: #0a84ff;
+    }
 }
 
 html {
@@ -24,8 +35,27 @@ body {
     margin: 0 calc(var(--spacing) * 2);
     height: 100%;
 
-    font: -apple-system-short-body;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
     text-align: center;
+    color: var(--text-primary);
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+}
+
+@media (prefers-color-scheme: dark) {
+    body {
+        background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+    }
+}
+
+h1 {
+    color: var(--text-primary);
+    font-weight: 600;
+    margin: 20px 0 10px;
+}
+
+p {
+    color: var(--text-secondary);
+    line-height: 1.6;
 }
 
 body:not(.platform-mac, .platform-ios) :is(.platform-mac, .platform-ios) {
@@ -58,4 +88,31 @@ body.state-off :is(.state-on, .state-unknown) {
 
 button {
     font-size: 1em;
+    padding: 12px 24px;
+    background: var(--nova-blue);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 122, 255, 0.3);
+}
+
+button:active {
+    transform: translateY(0);
+}
+
+img {
+    filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.1));
+}
+
+@media (prefers-color-scheme: dark) {
+    img {
+        filter: drop-shadow(0 4px 12px rgba(255, 255, 255, 0.1));
+    }
 }

@@ -8,13 +8,32 @@
 
     <link rel="stylesheet" href="../Style.css">
     <script src="../Script.js" defer></script>
+    <style>
+        body {
+            background: linear-gradient(135deg, rgba(255,255,255,0.95) 0%, rgba(240,240,245,0.95) 100%);
+        }
+        @media (prefers-color-scheme: dark) {
+            body {
+                background: linear-gradient(135deg, rgba(28,28,30,0.98) 0%, rgba(44,44,46,0.98) 100%);
+            }
+        }
+        .nova-icon {
+            animation: float 3s ease-in-out infinite;
+        }
+        @keyframes float {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+    </style>
 </head>
 <body>
-    <img src="../Icon.png" width="128" height="128" alt="NovaExtension Icon">
-    <p class="platform-ios">You can turn on NovaExtension’s Safari extension in Settings.</p>
-    <p class="platform-mac state-unknown">You can turn on NovaExtension’s extension in Safari Extensions preferences.</p>
-    <p class="platform-mac state-on">NovaExtension’s extension is currently on. You can turn it off in Safari Extensions preferences.</p>
-    <p class="platform-mac state-off">NovaExtension’s extension is currently off. You can turn it on in Safari Extensions preferences.</p>
+    <img src="../Icon.png" width="128" height="128" alt="Nova Icon" class="nova-icon">
+    <h1 style="font-size: 32px; margin: 20px 0 10px; font-weight: 600;">Nova</h1>
+    <p style="color: #666; margin-bottom: 30px;">AI-powered search for Safari</p>
+    <p class="platform-ios">You can turn on Nova's Safari extension in Settings.</p>
+    <p class="platform-mac state-unknown">You can turn on Nova's extension in Safari Extensions preferences.</p>
+    <p class="platform-mac state-on">Nova's extension is currently on. You can turn it off in Safari Extensions preferences.</p>
+    <p class="platform-mac state-off">Nova's extension is currently off. You can turn it on in Safari Extensions preferences.</p>
     <button class="platform-mac open-preferences">Quit and Open Safari Extensions Preferences…</button>
 </body>
 </html>
