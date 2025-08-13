@@ -109,11 +109,20 @@
 		8FA98FB92E4C219F0011A58A /* Exceptions for "Shared (Extension)" folder in "NovaExtension Extension (iOS)" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				Resources/_locales,
+				Resources/_locales/en/messages.json,
 				Resources/background.js,
 				Resources/content.js,
-				Resources/images,
+				"Resources/images/icon-48.png",
+				"Resources/images/icon-64.png",
+				"Resources/images/icon-96.png",
+				"Resources/images/icon-128.png",
+				"Resources/images/icon-256.png",
+				"Resources/images/icon-512.png",
+				"Resources/images/toolbar-icon.svg",
 				Resources/manifest.json,
+				Resources/newtab.css,
+				Resources/newtab.html,
+				Resources/newtab.js,
 				Resources/popup.css,
 				Resources/popup.html,
 				Resources/popup.js,
@@ -124,11 +133,20 @@
 		8FA98FBA2E4C219F0011A58A /* Exceptions for "Shared (Extension)" folder in "NovaExtension Extension (macOS)" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				Resources/_locales,
+				Resources/_locales/en/messages.json,
 				Resources/background.js,
 				Resources/content.js,
-				Resources/images,
+				"Resources/images/icon-48.png",
+				"Resources/images/icon-64.png",
+				"Resources/images/icon-96.png",
+				"Resources/images/icon-128.png",
+				"Resources/images/icon-256.png",
+				"Resources/images/icon-512.png",
+				"Resources/images/toolbar-icon.svg",
 				Resources/manifest.json,
+				Resources/newtab.css,
+				Resources/newtab.html,
+				Resources/newtab.js,
 				Resources/popup.css,
 				Resources/popup.html,
 				Resources/popup.js,
@@ -153,10 +171,6 @@
 			exceptions = (
 				8FA98FB92E4C219F0011A58A /* Exceptions for "Shared (Extension)" folder in "NovaExtension Extension (iOS)" target */,
 				8FA98FBA2E4C219F0011A58A /* Exceptions for "Shared (Extension)" folder in "NovaExtension Extension (macOS)" target */,
-			);
-			explicitFolders = (
-				Resources/_locales,
-				Resources/images,
 			);
 			path = "Shared (Extension)";
 			sourceTree = "<group>";
