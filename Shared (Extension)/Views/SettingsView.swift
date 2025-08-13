@@ -6,7 +6,7 @@ struct SettingsView: View {
     @State private var showAPIKey = false
     @State private var keySaved = false
     @AppStorage("appTheme") private var isDarkMode = true
-    @Environment(\.dismiss) var dismiss
+    @Environment(\.presentationMode) var presentationMode
     
     var body: some View {
         VStack(spacing: 0) {
@@ -43,7 +43,7 @@ struct SettingsView: View {
             Spacer()
             
             Button("Done") {
-                dismiss()
+                presentationMode.wrappedValue.dismiss()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -163,7 +163,7 @@ struct SettingsView: View {
                     Button("Clear") {
                         clearSearchHistory()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                 }
                 
@@ -183,7 +183,7 @@ struct SettingsView: View {
                     Button("Export") {
                         exportSummaries()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                 }
             }

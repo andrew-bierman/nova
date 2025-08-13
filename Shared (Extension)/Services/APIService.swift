@@ -45,7 +45,24 @@ class APIService: ObservableObject {
         
         let citations = json?["citations"] as? [String] ?? []
         
-        return SearchResult(query: query, answer: content, sources: citations)
+        // Convert string citations to SearchSource objects
+        let sources = citations.compactMap { citation -> SearchSource? in
+            if let url = URL(string: citation) {
+                return SearchSource(title: url.host ?? citation, url: url)
+            }
+            return nil
+        }
+        
+        return SearchResult(
+            query: query,
+            answer: content,
+            sources: sources,
+            suggestions: [],
+            keyPoints: nil,
+            confidence: nil,
+            category: nil,
+            entities: nil
+        )
     }
     
     func summarize(_ content: String, title: String, url: String) async throws -> PageSummary {
@@ -92,7 +109,7 @@ class APIService: ObservableObject {
         let message = choices?.first?["message"] as? [String: Any]
         let summaryText = message?["content"] as? String ?? ""
         
-        return PageSummary(url: url, title: title, summary: summaryText)
+        return PageSummary(url: url.absoluteString, title: title, summary: summaryText)
     }
     
     func saveAPIKey(_ key: String) {

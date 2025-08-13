@@ -200,12 +200,12 @@ struct SearchResultsView: View {
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundColor(.secondary)
                                 
-                                ForEach(result.sources, id: \.self) { source in
-                                    Link(destination: URL(string: source) ?? URL(string: "https://nova.ai")!) {
+                                ForEach(result.sources) { source in
+                                    Link(destination: source.url) {
                                         HStack {
                                             Image(systemName: "link.circle.fill")
                                                 .font(.system(size: 12))
-                                            Text(source)
+                                            Text(source.title)
                                                 .font(.system(size: 12))
                                                 .lineLimit(1)
                                         }
