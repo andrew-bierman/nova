@@ -30,13 +30,40 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         os_log(.default, "Received message from browser.runtime.sendNativeMessage: %@ (profile: %@)", String(describing: message), profile?.uuidString ?? "none")
 
         let response = NSExtensionItem()
-        if #available(iOS 15.0, macOS 11.0, *) {
-            response.userInfo = [ SFExtensionMessageKey: [ "echo": message ] ]
+        
+        if let messageDict = message as? [String: Any] {
+            let responseData = handleMessage(messageDict)
+            if #available(iOS 15.0, macOS 11.0, *) {
+                response.userInfo = [ SFExtensionMessageKey: responseData ]
+            } else {
+                response.userInfo = [ "message": responseData ]
+            }
         } else {
-            response.userInfo = [ "message": [ "echo": message ] ]
+            if #available(iOS 15.0, macOS 11.0, *) {
+                response.userInfo = [ SFExtensionMessageKey: [ "echo": message ] ]
+            } else {
+                response.userInfo = [ "message": [ "echo": message ] ]
+            }
         }
 
         context.completeRequest(returningItems: [ response ], completionHandler: nil)
+    }
+    
+    private func handleMessage(_ message: [String: Any]) -> [String: Any] {
+        guard let action = message["action"] as? String else {
+            return ["error": "No action specified"]
+        }
+        
+        switch action {
+        case "getPageContent":
+            return ["status": "ready", "message": "Content script ready"]
+            
+        case "ping":
+            return ["status": "pong"]
+            
+        default:
+            return ["status": "unknown action: \(action)"]
+        }
     }
 
 }
