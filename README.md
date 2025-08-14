@@ -115,9 +115,9 @@ Copyright © 2025 Nova. All rights reserved.
 
 ## Support
 
-- **Issues**: [GitHub Issues](https://github.com/yourusername/nova/issues)
-- **Email**: support@your-email.com
-- **Website**: [nova-app.com](#)
+- **Issues**: [GitHub Issues](https://github.com/andrew-bierman/nova/issues)
+- **Email**: admin@biermancollective.com
+- **Website**: [biermancollective.com](https://biermancollective.com)
 
 ## Acknowledgments
 
