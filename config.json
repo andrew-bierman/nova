@@ -1,0 +1,137 @@
+{
+  "app": {
+    "name": "Nova",
+    "version": "1.0.0",
+    "tagline": "AI-Powered Safari Extension",
+    "bundle_id": "andrewbierman.nova",
+    "developer_team": "666HGMV2LU"
+  },
+  
+  "urls": {
+    "github": "https://github.com/yourusername/nova",
+    "support": "https://github.com/yourusername/nova/issues",
+    "privacy_policy": "https://nova-app.com/privacy",
+    "website": "https://nova-app.com",
+    "api_key_signup": "https://www.perplexity.ai/settings/api"
+  },
+  
+  "app_store": {
+    "category": "Productivity",
+    "age_rating": "4+",
+    "keywords": "safari, extension, ai, search, perplexity, productivity, browser",
+    
+    "title": "Nova - AI Search Assistant",
+    
+    "subtitle": "Smart search for Safari",
+    
+    "description": "Nova brings AI-powered search directly to Safari with a beautiful, native experience.\n\nKey Features:\n• Smart AI search using advanced language models\n• Beautiful new tab page with instant search\n• Quick access to favorites and collections\n• Three search modes: Smart, AI, and Web\n• Privacy-focused - your data stays on device\n• Native macOS app with full system integration\n\nNova seamlessly integrates with Safari to enhance your browsing experience with intelligent search capabilities. Whether you need quick answers, in-depth research, or simple web navigation, Nova adapts to your needs.\n\nPerfect for students, researchers, professionals, and anyone who wants a smarter way to search the web.",
+    
+    "whats_new": "• Initial release\n• AI-powered search\n• Beautiful new tab experience\n• Favorites and collections\n• Privacy-focused design",
+    
+    "promotional_text": "Transform Safari with AI-powered search"
+  },
+  
+  "screenshots": {
+    "required_sizes": {
+      "mac": ["1280x800", "1440x900", "2560x1600", "2880x1800"],
+      "iphone": ["1290x2796", "1170x2532"],
+      "ipad": ["2048x2732"]
+    },
+    "suggestions": [
+      "New tab page with search bar",
+      "AI search results example",
+      "Favorites and collections view",
+      "Settings and API configuration",
+      "Safari extension enabled"
+    ]
+  },
+  
+  "privacy": {
+    "data_collection": "Nova collects minimal data to provide its services. Search queries in AI mode are sent to Perplexity AI for processing. All preferences, favorites, and collections are stored locally on your device.",
+    "data_usage": "Search queries are used solely to provide search results. No personal information is collected or shared.",
+    "third_party_services": [
+      {
+        "name": "Perplexity AI",
+        "purpose": "AI-powered search results",
+        "data_shared": "Search queries only"
+      },
+      {
+        "name": "DuckDuckGo",
+        "purpose": "Web search fallback",
+        "data_shared": "Search queries only"
+      }
+    ]
+  },
+  
+  "testing_checklist": [
+    "Extension installs and enables in Safari",
+    "New tab page loads correctly",
+    "Search works in all three modes (Smart, AI, Web)",
+    "Favorites can be added and removed",
+    "Collections can be created and managed",
+    "Settings persist after restart",
+    "No console errors in Safari",
+    "Works on macOS 13.0 and later",
+    "API key configuration works",
+    "Graceful handling when API key is missing"
+  ],
+  
+  "submission_checklist": [
+    "App icons in all required sizes",
+    "Screenshots for Mac App Store",
+    "Privacy policy hosted online",
+    "Support URL active",
+    "Version numbers match across app and extension",
+    "Developer certificates valid",
+    "App Sandbox enabled",
+    "Hardened Runtime enabled"
+  ],
+  
+  "instructions": {
+    "enable_extension": [
+      {
+        "step": 1,
+        "title": "Open Safari Preferences",
+        "detail": "Safari → Settings (⌘,)"
+      },
+      {
+        "step": 2,
+        "title": "Go to Extensions tab",
+        "detail": "Click the Extensions icon"
+      },
+      {
+        "step": 3,
+        "title": "Enable Nova",
+        "detail": "Check the box next to Nova"
+      },
+      {
+        "step": 4,
+        "title": "Open a new tab",
+        "detail": "Your AI search awaits!"
+      }
+    ]
+  },
+  
+  "support": {
+    "email": "support@nova-app.com",
+    "common_issues": [
+      {
+        "issue": "Extension not appearing in Safari",
+        "solution": "Make sure Nova app is in /Applications folder and run it once"
+      },
+      {
+        "issue": "Search not working",
+        "solution": "Check your API key in settings and ensure you have internet connection"
+      },
+      {
+        "issue": "New tab page not loading",
+        "solution": "Disable and re-enable the extension in Safari preferences"
+      }
+    ]
+  },
+  
+  "developer": {
+    "secret_gesture": "Tap logo 7 times to toggle developer mode",
+    "test_api_key": "pplx-test-key-here-for-development"
+  }
+}

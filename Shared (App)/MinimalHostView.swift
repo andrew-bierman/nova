@@ -40,11 +40,11 @@ struct MinimalHostView: View {
                         }
                     }
                 
-                Text("Nova")
+                Text(AppConfig.shared.app.name)
                     .font(.largeTitle)
                     .fontWeight(.semibold)
                 
-                Text("AI-Powered Safari Extension")
+                Text(AppConfig.shared.app.tagline)
                     .font(.title3)
                     .foregroundColor(.secondary)
             }
@@ -70,29 +70,13 @@ struct MinimalHostView: View {
             
             // Instructions
             VStack(alignment: .leading, spacing: 20) {
-                InstructionRow(
-                    number: "1",
-                    text: "Open Safari Preferences",
-                    detail: "Safari → Settings (⌘,)"
-                )
-                
-                InstructionRow(
-                    number: "2",
-                    text: "Go to Extensions tab",
-                    detail: "Click the Extensions icon"
-                )
-                
-                InstructionRow(
-                    number: "3",
-                    text: "Enable Nova",
-                    detail: "Check the box next to Nova"
-                )
-                
-                InstructionRow(
-                    number: "4",
-                    text: "Open a new tab",
-                    detail: "Your AI search awaits!"
-                )
+                ForEach(AppConfig.shared.instructions.enableExtension, id: \.step) { step in
+                    InstructionRow(
+                        number: "\(step.step)",
+                        text: step.title,
+                        detail: step.detail
+                    )
+                }
             }
             .frame(maxWidth: 450)
             
@@ -104,7 +88,7 @@ struct MinimalHostView: View {
                 .controlSize(.large)
                 
                 Button("View Instructions") {
-                    if let url = URL(string: "https://github.com/yourusername/nova#installation") {
+                    if let url = URL(string: AppConfig.shared.urls.github) {
                         NSWorkspace.shared.open(url)
                     }
                 }
@@ -116,13 +100,13 @@ struct MinimalHostView: View {
             
             // Footer
             VStack(spacing: 8) {
-                Text("Version 1.0.0")
+                Text("Version \(AppConfig.shared.app.version)")
                     .font(.caption)
                     .foregroundColor(.secondary.opacity(0.6))
                 
                 HStack(spacing: 16) {
-                    Link("Privacy Policy", destination: URL(string: "https://nova-app.com/privacy")!)
-                    Link("Support", destination: URL(string: "https://github.com/yourusername/nova/issues")!)
+                    Link("Privacy Policy", destination: URL(string: AppConfig.shared.urls.privacyPolicy)!)
+                    Link("Support", destination: URL(string: AppConfig.shared.urls.support)!)
                 }
                 .font(.caption)
             }
