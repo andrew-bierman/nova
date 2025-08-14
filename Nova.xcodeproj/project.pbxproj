@@ -61,16 +61,6 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		8FA98FA62E4C219F0011A58A /* Exceptions for "Shared (App)" folder in "Nova (iOS)" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				"/Localized: Resources/Main.html",
-				Resources/Icon.png,
-				Resources/Script.js,
-				Resources/Style.css,
-			);
-			target = 8FA98F582E4C219F0011A58A /* Nova (iOS) */;
-		};
 		8FA98FAA2E4C219F0011A58A /* Exceptions for "iOS (Extension)" folder in "Nova Extension (iOS)" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -84,16 +74,6 @@
 				Info.plist,
 			);
 			target = 8FA98F582E4C219F0011A58A /* Nova (iOS) */;
-		};
-		8FA98FB02E4C219F0011A58A /* Exceptions for "Shared (App)" folder in "Nova (macOS)" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				"/Localized: Resources/Main.html",
-				Resources/Icon.png,
-				Resources/Script.js,
-				Resources/Style.css,
-			);
-			target = 8FA98F6A2E4C219F0011A58A /* Nova (macOS) */;
 		};
 		8FA98FB42E4C219F0011A58A /* Exceptions for "macOS (Extension)" folder in "Nova Extension (macOS)" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -157,10 +137,6 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		8FA98F412E4C219E0011A58A /* Shared (App) */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				8FA98FA62E4C219F0011A58A /* Exceptions for "Shared (App)" folder in "Nova (iOS)" target */,
-				8FA98FB02E4C219F0011A58A /* Exceptions for "Shared (App)" folder in "Nova (macOS)" target */,
-			);
 			path = "Shared (App)";
 			sourceTree = "<group>";
 		};
