@@ -61,10 +61,32 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		8FA98FAA2E4C219F0011A58A /* Exceptions for "iOS (Extension)" folder in "Nova Extension (iOS)" target */ = {
+		8F99A4E02E4D9A9400C5F83E /* Exceptions for "macOS (App)" folder in "Nova (macOS)" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				Info.plist,
+				"/Localized: Main.storyboard",
+			);
+			target = 8FA98F6A2E4C219F0011A58A /* Nova (macOS) */;
+		};
+		8F99A70A2E4D9C0B00C5F83E /* Exceptions for "Shared (App)" folder in "Nova Extension (macOS)" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				"/Localized: Resources/Main.html",
+				Resources/Icon.png,
+				"Resources/nova-icon.svg",
+				Resources/Script.js,
+				Resources/Style.css,
+			);
+			target = 8FA98F802E4C219F0011A58A /* Nova Extension (macOS) */;
+		};
+		8F99A7262E4D9C8700C5F83E /* Exceptions for "Shared (App)" folder in "Nova Extension (iOS)" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				"/Localized: Resources/Main.html",
+				Resources/Icon.png,
+				"Resources/nova-icon.svg",
+				Resources/Script.js,
+				Resources/Style.css,
 			);
 			target = 8FA98F762E4C219F0011A58A /* Nova Extension (iOS) */;
 		};
@@ -75,77 +97,20 @@
 			);
 			target = 8FA98F582E4C219F0011A58A /* Nova (iOS) */;
 		};
-		8FA98FB42E4C219F0011A58A /* Exceptions for "macOS (Extension)" folder in "Nova Extension (macOS)" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Info.plist,
-			);
-			target = 8FA98F802E4C219F0011A58A /* Nova Extension (macOS) */;
-		};
-		8FA98FB92E4C219F0011A58A /* Exceptions for "Shared (Extension)" folder in "Nova Extension (iOS)" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Resources/_locales/en/messages.json,
-				Resources/background.js,
-				Resources/content.js,
-				"Resources/images/icon-48.png",
-				"Resources/images/icon-64.png",
-				"Resources/images/icon-96.png",
-				"Resources/images/icon-128.png",
-				"Resources/images/icon-256.png",
-				"Resources/images/icon-512.png",
-				"Resources/images/toolbar-icon.svg",
-				Resources/manifest.json,
-				Resources/newtab.css,
-				Resources/newtab.html,
-				Resources/newtab.js,
-				"Resources/nova-shared.js",
-				Resources/popup.css,
-				Resources/popup.html,
-				Resources/popup.js,
-				SafariWebExtensionHandler.swift,
-			);
-			target = 8FA98F762E4C219F0011A58A /* Nova Extension (iOS) */;
-		};
-		8FA98FBA2E4C219F0011A58A /* Exceptions for "Shared (Extension)" folder in "Nova Extension (macOS)" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Resources/_locales/en/messages.json,
-				Resources/background.js,
-				Resources/content.js,
-				"Resources/images/icon-48.png",
-				"Resources/images/icon-64.png",
-				"Resources/images/icon-96.png",
-				"Resources/images/icon-128.png",
-				"Resources/images/icon-256.png",
-				"Resources/images/icon-512.png",
-				"Resources/images/toolbar-icon.svg",
-				Resources/manifest.json,
-				Resources/newtab.css,
-				Resources/newtab.html,
-				Resources/newtab.js,
-				"Resources/nova-shared.js",
-				Resources/popup.css,
-				Resources/popup.html,
-				Resources/popup.js,
-				SafariWebExtensionHandler.swift,
-			);
-			target = 8FA98F802E4C219F0011A58A /* Nova Extension (macOS) */;
-		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		8FA98F412E4C219E0011A58A /* Shared (App) */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				8F99A7262E4D9C8700C5F83E /* Exceptions for "Shared (App)" folder in "Nova Extension (iOS)" target */,
+				8F99A70A2E4D9C0B00C5F83E /* Exceptions for "Shared (App)" folder in "Nova Extension (macOS)" target */,
+			);
 			path = "Shared (App)";
 			sourceTree = "<group>";
 		};
 		8FA98F4A2E4C219F0011A58A /* Shared (Extension) */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				8FA98FB92E4C219F0011A58A /* Exceptions for "Shared (Extension)" folder in "Nova Extension (iOS)" target */,
-				8FA98FBA2E4C219F0011A58A /* Exceptions for "Shared (Extension)" folder in "Nova Extension (macOS)" target */,
-			);
 			path = "Shared (Extension)";
 			sourceTree = "<group>";
 		};
@@ -159,22 +124,19 @@
 		};
 		8FA98F6C2E4C219F0011A58A /* macOS (App) */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				8F99A4E02E4D9A9400C5F83E /* Exceptions for "macOS (App)" folder in "Nova (macOS)" target */,
+			);
 			path = "macOS (App)";
 			sourceTree = "<group>";
 		};
 		8FA98F7B2E4C219F0011A58A /* iOS (Extension) */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				8FA98FAA2E4C219F0011A58A /* Exceptions for "iOS (Extension)" folder in "Nova Extension (iOS)" target */,
-			);
 			path = "iOS (Extension)";
 			sourceTree = "<group>";
 		};
 		8FA98F852E4C219F0011A58A /* macOS (Extension) */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				8FA98FB42E4C219F0011A58A /* Exceptions for "macOS (Extension)" folder in "Nova Extension (macOS)" target */,
-			);
 			path = "macOS (Extension)";
 			sourceTree = "<group>";
 		};
@@ -270,8 +232,8 @@
 			buildPhases = (
 				8FA98F672E4C219F0011A58A /* Sources */,
 				8FA98F682E4C219F0011A58A /* Frameworks */,
-				8FA98F692E4C219F0011A58A /* Resources */,
 				8FA98FB52E4C219F0011A58A /* Embed Foundation Extensions */,
+				8F99A4DE2E4D9A9400C5F83E /* Resources */,
 			);
 			buildRules = (
 			);
@@ -295,13 +257,14 @@
 			buildPhases = (
 				8FA98F732E4C219F0011A58A /* Sources */,
 				8FA98F742E4C219F0011A58A /* Frameworks */,
-				8FA98F752E4C219F0011A58A /* Resources */,
+				8F99A7022E4D9BEE00C5F83E /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
+				8FA98F4A2E4C219F0011A58A /* Shared (Extension) */,
 				8FA98F7B2E4C219F0011A58A /* iOS (Extension) */,
 			);
 			name = "Nova Extension (iOS)";
@@ -324,6 +287,7 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
+				8FA98F4A2E4C219F0011A58A /* Shared (Extension) */,
 				8FA98F852E4C219F0011A58A /* macOS (Extension) */,
 			);
 			name = "Nova Extension (macOS)";
@@ -380,21 +344,21 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		8F99A4DE2E4D9A9400C5F83E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8F99A7022E4D9BEE00C5F83E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8FA98F572E4C219F0011A58A /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		8FA98F692E4C219F0011A58A /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		8FA98F752E4C219F0011A58A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -463,7 +427,7 @@
 				DEVELOPMENT_TEAM = 666HGMV2LU;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Extension)/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Nova Extension";
+				INFOPLIST_KEY_CFBundleDisplayName = Nova;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -494,7 +458,7 @@
 				DEVELOPMENT_TEAM = 666HGMV2LU;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (Extension)/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Nova Extension";
+				INFOPLIST_KEY_CFBundleDisplayName = Nova;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -529,7 +493,8 @@
 				DEVELOPMENT_TEAM = 666HGMV2LU;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (App)/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Nova;
+				INFOPLIST_KEY_CFBundleDisplayName = "Nova AI Search";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UIMainStoryboardFile = Main;
@@ -567,7 +532,8 @@
 				DEVELOPMENT_TEAM = 666HGMV2LU;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS (App)/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Nova;
+				INFOPLIST_KEY_CFBundleDisplayName = "Nova AI Search";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UIMainStoryboardFile = Main;
@@ -605,7 +571,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "macOS (Extension)/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Nova Extension";
+				INFOPLIST_KEY_CFBundleDisplayName = Nova;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -637,7 +603,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "macOS (Extension)/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Nova Extension";
+				INFOPLIST_KEY_CFBundleDisplayName = Nova;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -672,6 +638,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Nova;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSMainStoryboardFile = Main;
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -708,6 +675,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Nova;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSMainStoryboardFile = Main;
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				LD_RUNPATH_SEARCH_PATHS = (

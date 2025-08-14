@@ -9,7 +9,7 @@ import Foundation
 
 struct AppConfig {
     struct AppInfo {
-        let name = "Nova"
+        let name = "Nova AI Search"
         let version = "1.0.0"
         let tagline = "AI-Powered Safari Extension"
         let bundleId = "andrewbierman.nova"
@@ -28,7 +28,7 @@ struct AppConfig {
         let category = "Productivity"
         let ageRating = "4+"
         let keywords = "safari, extension, ai, search, perplexity, productivity, browser"
-        let title = "Nova - AI Search Assistant"
+        let title = "Nova AI Search"
         let subtitle = "Smart search for Safari"
         let description = """
         Nova brings AI-powered search directly to Safari with a beautiful, native experience.

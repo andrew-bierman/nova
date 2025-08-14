@@ -57,11 +57,7 @@ class APIService: ObservableObject {
             query: query,
             answer: content,
             sources: sources,
-            suggestions: [],
-            keyPoints: nil,
-            confidence: nil,
-            category: nil,
-            entities: nil
+            suggestions: []
         )
     }
     
