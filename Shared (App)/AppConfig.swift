@@ -9,9 +9,9 @@ import Foundation
 
 struct AppConfig {
     struct AppInfo {
-        let name = "Nova Wave Search"
+        let name = BrandConfig.appName
         let version = "1.0.0"
-        let tagline = "AI-Powered Safari Extension"
+        let tagline = BrandConfig.tagline
         let bundleId = "andrewbierman.nova"
         let developerTeam = "666HGMV2LU"
     }
@@ -28,8 +28,8 @@ struct AppConfig {
         let category = "Productivity"
         let ageRating = "4+"
         let keywords = "safari, extension, ai, search, perplexity, productivity, browser"
-        let title = "Nova Wave Search"
-        let subtitle = "Smart search for Safari"
+        let title = BrandConfig.appName
+        let subtitle = BrandConfig.subtitle
         let description = """
         Nova brings AI-powered search directly to Safari with a beautiful, native experience.
 
