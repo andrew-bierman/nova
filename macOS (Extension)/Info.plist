@@ -14,5 +14,7 @@
 			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 		</dict>
 	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>
