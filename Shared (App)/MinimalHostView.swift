@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct MinimalHostView: View {
     @AppStorage("nova_developer_mode") private var developerMode = false
@@ -65,7 +66,7 @@ struct MinimalHostView: View {
             }
             .padding()
             .frame(maxWidth: 400)
-            .background(Color(NSColor.controlBackgroundColor))
+            .background(Color(uiColor: .secondarySystemBackground))
             .cornerRadius(12)
             
             // Instructions
@@ -89,7 +90,11 @@ struct MinimalHostView: View {
                 
                 Button("View Instructions") {
                     if let url = URL(string: AppConfig.shared.urls.github) {
+                        #if os(iOS)
+                        UIApplication.shared.open(url)
+                        #else
                         NSWorkspace.shared.open(url)
+                        #endif
                     }
                 }
                 .controlSize(.large)
@@ -120,7 +125,11 @@ struct MinimalHostView: View {
                 developerMode.toggle()
                 // Force app restart to load correct view
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    #if os(iOS)
+                    exit(0)
+                    #else
                     NSApplication.shared.terminate(nil)
+                    #endif
                 }
             }
         } message: {
@@ -132,6 +141,14 @@ struct MinimalHostView: View {
     
     private func openSafariExtensionPreferences() {
         // Try to open Safari extension preferences directly
+        #if os(iOS)
+        // For iOS, we can't directly open Safari extension preferences
+        // Fallback to opening Safari app
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Safari") {
+            UIApplication.shared.open(url)
+        }
+        #else
+        // macOS implementation
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Extensions") {
             NSWorkspace.shared.open(url)
         } else {
@@ -140,6 +157,7 @@ struct MinimalHostView: View {
                 NSWorkspace.shared.openApplication(at: safariURL, configuration: NSWorkspace.OpenConfiguration())
             }
         }
+        #endif
     }
 }
 

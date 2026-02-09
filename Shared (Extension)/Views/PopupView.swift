@@ -1,5 +1,6 @@
 import SwiftUI
 import SafariServices
+import UIKit
 
 struct PopupView: View {
     @StateObject private var apiService = APIService.shared
@@ -39,7 +40,7 @@ struct PopupView: View {
             }
         }
         .frame(width: 350, height: 500)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(Color(uiColor: .systemBackground))
         .sheet(isPresented: $showSettings) {
             SettingsView()
         }
@@ -69,7 +70,7 @@ struct PopupView: View {
             .help("Settings")
         }
         .padding()
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(Color(uiColor: .secondarySystemBackground))
     }
     
     var pageInfoView: some View {
@@ -91,7 +92,7 @@ struct PopupView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(Color(uiColor: .secondarySystemBackground))
         .cornerRadius(8)
     }
     
@@ -149,7 +150,7 @@ struct PopupView: View {
                 .lineSpacing(4)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(NSColor.textBackgroundColor))
+                .background(Color(uiColor: .secondarySystemBackground))
                 .cornerRadius(8)
                 .textSelection(.enabled)
         }
@@ -171,6 +172,15 @@ struct PopupView: View {
     }
     
     func getCurrentPageInfo() {
+        #if os(iOS)
+        // For iOS extensions, we need to use a different approach
+        // In a real implementation, this would communicate with the Safari extension context
+        DispatchQueue.main.async {
+            self.currentPageTitle = "iOS Extension Active"
+            self.currentPageURL = "Running on iOS"
+        }
+        #else
+        // macOS implementation
         SFSafariApplication.getActiveWindow { window in
             window?.getActiveTab { tab in
                 tab?.getActivePage { page in
@@ -183,6 +193,7 @@ struct PopupView: View {
                 }
             }
         }
+        #endif
     }
     
     func summarizePage() {
@@ -192,6 +203,14 @@ struct PopupView: View {
         errorMessage = nil
         summary = ""
         
+        #if os(iOS)
+        // For iOS extensions, provide a placeholder implementation
+        DispatchQueue.main.async {
+            self.summary = "Summary generation on iOS. In a full implementation, this would communicate with the extension context."
+            self.isLoading = false
+        }
+        #else
+        // macOS implementation
         SFSafariApplication.getActiveWindow { window in
             window?.getActiveTab { tab in
                 tab?.getActivePage { page in
@@ -239,11 +258,16 @@ struct PopupView: View {
                 }
             }
         }
+        #endif
     }
     
     func copySummary() {
+        #if os(iOS)
+        UIPasteboard.general.string = summary
+        #else
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(summary, forType: .string)
+        #endif
         
         withAnimation {
             copiedToClipboard = true

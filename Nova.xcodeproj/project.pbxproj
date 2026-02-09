@@ -90,6 +90,13 @@
 			);
 			target = 8FA98F762E4C219F0011A58A /* Nova Extension (iOS) */;
 		};
+		8FA98F7C2E4C219F0011A58A /* Exceptions for "iOS (Extension)" folder in "Nova Extension (iOS)" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 8FA98F762E4C219F0011A58A /* Nova Extension (iOS) */;
+		};
 		8FA98FAF2E4C219F0011A58A /* Exceptions for "iOS (App)" folder in "Nova (iOS)" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -132,6 +139,9 @@
 		};
 		8FA98F7B2E4C219F0011A58A /* iOS (Extension) */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				8FA98F7C2E4C219F0011A58A /* Exceptions for "iOS (Extension)" folder in "Nova Extension (iOS)" target */,
+			);
 			path = "iOS (Extension)";
 			sourceTree = "<group>";
 		};

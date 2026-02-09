@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @StateObject private var apiService = APIService.shared
@@ -24,7 +25,7 @@ struct SettingsView: View {
             }
         }
         .frame(width: 400, height: 450)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(Color(uiColor: .systemBackground))
         .onAppear {
             apiKey = apiService.apiKey
         }
@@ -49,7 +50,7 @@ struct SettingsView: View {
             .controlSize(.small)
         }
         .padding()
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(Color(uiColor: .secondarySystemBackground))
     }
     
     var apiKeySection: some View {
@@ -106,7 +107,7 @@ struct SettingsView: View {
                     .foregroundColor(.accentColor)
             }
             .padding()
-            .background(Color(NSColor.controlBackgroundColor))
+            .background(Color(uiColor: .secondarySystemBackground))
             .cornerRadius(8)
         }
     }
@@ -138,7 +139,7 @@ struct SettingsView: View {
                 }
             }
             .padding()
-            .background(Color(NSColor.controlBackgroundColor))
+            .background(Color(uiColor: .secondarySystemBackground))
             .cornerRadius(8)
         }
     }
@@ -188,7 +189,7 @@ struct SettingsView: View {
                 }
             }
             .padding()
-            .background(Color(NSColor.controlBackgroundColor))
+            .background(Color(uiColor: .secondarySystemBackground))
             .cornerRadius(8)
         }
     }
@@ -224,6 +225,12 @@ struct SettingsView: View {
             """
         }.joined(separator: "\n\n")
         
+        #if os(iOS)
+        // For iOS, we'll use a simpler approach - copy to clipboard or show share sheet
+        UIPasteboard.general.string = exportText
+        // In a real implementation, you would use a UIActivityViewController here
+        #else
+        // macOS implementation
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.plainText]
         savePanel.nameFieldStringValue = "nova-summaries.txt"
@@ -233,5 +240,6 @@ struct SettingsView: View {
                 try? exportText.write(to: url, atomically: true, encoding: .utf8)
             }
         }
+        #endif
     }
 }

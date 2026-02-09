@@ -231,6 +231,11 @@ struct SearchResultsView: View {
 
 extension View {
     func hoverEffect() -> some View {
+        #if os(iOS)
+        // iOS doesn't support NSCursor, so we use a scale effect instead for feedback
+        self.scaleEffect(1.02)
+        #else
+        // macOS implementation
         self.onHover { isHovered in
             if isHovered {
                 NSCursor.pointingHand.push()
@@ -238,5 +243,6 @@ extension View {
                 NSCursor.pop()
             }
         }
+        #endif
     }
 }
