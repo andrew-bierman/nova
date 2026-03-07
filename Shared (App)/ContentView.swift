@@ -423,7 +423,7 @@ struct NewCollectionView: View {
 
 // MARK: - Settings View
 struct SettingsView: View {
-    @AppStorage("nova_api_key") private var apiKey = ""
+    @AppStorage("perplexityAPIKey") private var apiKey = ""
     @AppStorage("nova_default_mode") private var defaultMode = SearchMode.smart.rawValue
     @State private var showAPIKey = false
     @State private var tempAPIKey = ""
