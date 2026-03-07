@@ -53,14 +53,14 @@ class NovaApp {
     async loadData() {
         try {
             const data = await browser.storage.local.get([
-                'searchHistory', 
-                'searchMode',
-                'perplexityAPIKey'
+                'searchHistory',
+                'searchMode'
             ]);
-            
+            const sessionData = await browser.storage.session.get(['perplexityAPIKey']);
+
             this.searchHistory = data.searchHistory || [];
             this.searchMode = data.searchMode || 'smart';
-            this.apiKey = data.perplexityAPIKey;
+            this.apiKey = sessionData.perplexityAPIKey;
             
             // Load from shared storage
             this.collections = await this.storage.getCollections();
@@ -529,7 +529,7 @@ class NovaApp {
                 </a>
             `;
         }
-        
+
         return `
             <a href="${this.sanitizeUrl(source.url || '')}" target="_blank" class="source-card">
                 <img src="https://www.google.com/s2/favicons?domain=${this.extractDomain(source.url)}&sz=32" class="source-icon" alt="">
@@ -792,7 +792,7 @@ class NovaApp {
      * @returns {Promise<string|undefined>} The API key if exists
      */
     async getAPIKey() {
-        const result = await browser.storage.local.get(['perplexityAPIKey']);
+        const result = await browser.storage.session.get(['perplexityAPIKey']);
         return result.perplexityAPIKey;
     }
 
@@ -838,7 +838,7 @@ class NovaApp {
         document.getElementById('saveApiKeyBtn').addEventListener('click', async () => {
             const apiKey = document.getElementById('apiKeyInput').value;
             if (apiKey) {
-                await browser.storage.local.set({ perplexityAPIKey: apiKey });
+                await browser.storage.session.set({ perplexityAPIKey: apiKey });
                 location.reload();
             }
         });
