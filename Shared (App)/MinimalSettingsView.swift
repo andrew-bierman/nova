@@ -34,10 +34,10 @@ struct MinimalSettingsView: View {
                         .foregroundColor(.green)
                 }
                 
-                Link("Privacy Policy", destination: URL(string: "https://nova-app.com/privacy")!)
+                Link("Privacy Policy", destination: URL(string: "https://biermancollective.com/privacy")!)
                     .foregroundColor(.accentColor)
                 
-                Link("Support", destination: URL(string: "https://github.com/yourusername/nova/issues")!)
+                Link("Support", destination: URL(string: "https://github.com/andrew-bierman/nova/issues")!)
                     .foregroundColor(.accentColor)
             }
         }
