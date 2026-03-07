@@ -163,7 +163,7 @@ class NovaApp {
                 </div>
                 <div class="favorites-grid">
                     ${this.favorites.slice(0, 12).map(fav => `
-                        <a href="${fav.url}" class="favorite-item" data-id="${fav.id}">
+                        <a href="${this.sanitizeUrl(fav.url)}" class="favorite-item" data-id="${fav.id}">
                             <div class="favorite-icon">
                                 ${fav.icon ? 
                                     `<span class="emoji-icon">${fav.icon}</span>` : 
@@ -202,7 +202,7 @@ class NovaApp {
                 </div>
                 <div class="site-preview-grid">
                     ${topSites.map(site => `
-                        <a href="${site.url}" class="site-preview" data-url="${site.url}">
+                        <a href="${this.sanitizeUrl(site.url)}" class="site-preview" data-url="${site.url}">
                             <div class="site-preview-image">
                                 <img src="https://www.google.com/s2/favicons?domain=${this.extractDomain(site.url)}&sz=128" 
                                      alt="${site.title}" 
@@ -522,7 +522,7 @@ class NovaApp {
         if (typeof source === 'string') {
             const domain = this.extractDomain(source);
             return `
-                <a href="${source}" target="_blank" class="source-card">
+                <a href="${this.sanitizeUrl(source)}" target="_blank" class="source-card">
                     <img src="https://www.google.com/s2/favicons?domain=${domain}&sz=32" class="source-icon" alt="">
                     <div class="source-title">${domain}</div>
                     <div class="source-domain">${this.truncate(source, 30)}</div>
@@ -531,7 +531,7 @@ class NovaApp {
         }
         
         return `
-            <a href="${source.url || '#'}" target="_blank" class="source-card">
+            <a href="${this.sanitizeUrl(source.url || '')}" target="_blank" class="source-card">
                 <img src="https://www.google.com/s2/favicons?domain=${this.extractDomain(source.url)}&sz=32" class="source-icon" alt="">
                 <div class="source-title">${this.escapeHtml(source.title || 'Source')}</div>
                 <div class="source-domain">${this.extractDomain(source.url)}</div>
@@ -907,7 +907,7 @@ class NovaApp {
      * @returns {string} HTML formatted text
      */
     formatAnswer(text) {
-        return text
+        return this.escapeHtml(text)
             .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
             .replace(/\*(.*?)\*/g, '<em>$1</em>')
             .replace(/\n\n/g, '</p><p>')
@@ -949,6 +949,18 @@ class NovaApp {
         const div = document.createElement('div');
         div.textContent = text;
         return div.innerHTML;
+    }
+
+    sanitizeUrl(url) {
+        try {
+            const parsed = new URL(url);
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                return url;
+            }
+            return '#';
+        } catch {
+            return '#';
+        }
     }
 }
 
