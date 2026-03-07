@@ -64,7 +64,7 @@ async function handleSummarization(data) {
             return { error: 'API key not configured' };
         }
         
-        console.log('Summarizing with API key:', perplexityAPIKey.substring(0, 10) + '...');
+        console.log('API key configured:', !!perplexityAPIKey);
         
         const response = await fetch('https://api.perplexity.ai/chat/completions', {
             method: 'POST',
@@ -122,7 +122,7 @@ async function handleSearch(query) {
             return { error: 'API key not configured' };
         }
         
-        console.log('Searching with API key:', perplexityAPIKey.substring(0, 10) + '...');
+        console.log('API key configured:', !!perplexityAPIKey);
         
         const response = await fetch('https://api.perplexity.ai/chat/completions', {
             method: 'POST',
