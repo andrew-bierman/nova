@@ -61,26 +61,27 @@ class APIService: ObservableObject {
         )
     }
     
-    func summarize(_ content: String, title: String, url: String) async throws -> PageSummary {
+    func summarize(_ content: String, title: String, url pageURL: String) async throws -> PageSummary {
         guard !apiKey.isEmpty else {
             throw APIError.missingAPIKey
         }
-        
+
         let prompt = """
-        Please provide a concise summary of the following webpage content. 
-        Focus on the main points and key takeaways.
+        Please provide a concise summary of the following webpage content. \
+        Focus on the main points and key takeaways. \
         Keep it under 200 words.
-        
+
         Title: \(title)
+        URL: \(pageURL)
         Content: \(content)
         """
-        
-        let url = URL(string: "\(baseURL)/chat/completions")!
-        var request = URLRequest(url: url)
+
+        let endpoint = URL(string: "\(baseURL)/chat/completions")!
+        var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        
+
         let body: [String: Any] = [
             "model": "sonar",
             "messages": [
@@ -90,22 +91,22 @@ class APIService: ObservableObject {
             "temperature": 0.2,
             "max_tokens": 512
         ]
-        
+
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        
+
         let (data, response) = try await URLSession.shared.data(for: request)
-        
+
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {
             throw APIError.invalidResponse
         }
-        
+
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let choices = json?["choices"] as? [[String: Any]]
         let message = choices?.first?["message"] as? [String: Any]
         let summaryText = message?["content"] as? String ?? ""
-        
-        return PageSummary(url: url.absoluteString, title: title, summary: summaryText)
+
+        return PageSummary(url: pageURL, title: title, summary: summaryText)
     }
     
     func saveAPIKey(_ key: String) {
