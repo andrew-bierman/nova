@@ -75,12 +75,12 @@ class APIService: ObservableObject {
         Content: \(content)
         """
         
-        let url = URL(string: "\(baseURL)/chat/completions")!
-        var request = URLRequest(url: url)
+        let requestURL = URL(string: "\(baseURL)/chat/completions")!
+        var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        
+
         let body: [String: Any] = [
             "model": "sonar",
             "messages": [
@@ -90,22 +90,22 @@ class APIService: ObservableObject {
             "temperature": 0.2,
             "max_tokens": 512
         ]
-        
+
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        
+
         let (data, response) = try await URLSession.shared.data(for: request)
-        
+
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {
             throw APIError.invalidResponse
         }
-        
+
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let choices = json?["choices"] as? [[String: Any]]
         let message = choices?.first?["message"] as? [String: Any]
         let summaryText = message?["content"] as? String ?? ""
-        
-        return PageSummary(url: url.absoluteString, title: title, summary: summaryText)
+
+        return PageSummary(url: url, title: title, summary: summaryText)
     }
     
     func saveAPIKey(_ key: String) {
