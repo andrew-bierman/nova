@@ -1,0 +1,124 @@
+//
+//  StorageServiceTests.swift
+//  NovaTests
+//
+//  Unit tests for StorageService
+//
+
+import XCTest
+@testable import Nova
+
+final class StorageServiceTests: XCTestCase {
+
+    let service = StorageService.shared
+
+    override func setUp() {
+        super.setUp()
+        // Clear test state
+        service.clearSearchHistory()
+        UserDefaults.standard.removeObject(forKey: "savedSummaries")
+    }
+
+    override func tearDown() {
+        // Clean up test state
+        service.clearSearchHistory()
+        UserDefaults.standard.removeObject(forKey: "savedSummaries")
+        super.tearDown()
+    }
+
+    // MARK: - Singleton
+
+    func testSharedInstance() {
+        let s1 = StorageService.shared
+        let s2 = StorageService.shared
+        XCTAssertTrue(s1 === s2)
+    }
+
+    // MARK: - Search History Tests
+
+    func testSaveAndRetrieveSearch() {
+        service.saveSearch("swift tutorial")
+        let history = service.getSearchHistory()
+
+        XCTAssertEqual(history.count, 1)
+        XCTAssertEqual(history.first, "swift tutorial")
+    }
+
+    func testSearchHistoryOrder() {
+        service.saveSearch("first")
+        service.saveSearch("second")
+        service.saveSearch("third")
+
+        let history = service.getSearchHistory()
+        XCTAssertEqual(history, ["third", "second", "first"])
+    }
+
+    func testSearchHistoryDeduplication() {
+        service.saveSearch("query")
+        service.saveSearch("other")
+        service.saveSearch("query") // Duplicate - should move to front
+
+        let history = service.getSearchHistory()
+        XCTAssertEqual(history.count, 2)
+        XCTAssertEqual(history.first, "query")
+    }
+
+    func testSearchHistoryMaxLimit() {
+        // StorageService limits to 5 items
+        for i in 1...10 {
+            service.saveSearch("query \(i)")
+        }
+
+        let history = service.getSearchHistory()
+        XCTAssertEqual(history.count, 5)
+        // Most recent should be first
+        XCTAssertEqual(history.first, "query 10")
+    }
+
+    func testClearSearchHistory() {
+        service.saveSearch("test")
+        XCTAssertFalse(service.getSearchHistory().isEmpty)
+
+        service.clearSearchHistory()
+        XCTAssertTrue(service.getSearchHistory().isEmpty)
+    }
+
+    func testEmptySearchHistory() {
+        let history = service.getSearchHistory()
+        XCTAssertTrue(history.isEmpty)
+    }
+
+    // MARK: - Summary Storage Tests
+
+    func testSaveAndRetrieveSummary() {
+        let summary = PageSummary(
+            url: "https://example.com",
+            title: "Example",
+            summary: "A test summary"
+        )
+
+        service.saveSummary(summary)
+        let summaries = service.getSummaries()
+
+        XCTAssertEqual(summaries.count, 1)
+        XCTAssertEqual(summaries.first?.url, "https://example.com")
+        XCTAssertEqual(summaries.first?.title, "Example")
+        XCTAssertEqual(summaries.first?.summary, "A test summary")
+    }
+
+    func testSaveMultipleSummaries() {
+        let s1 = PageSummary(url: "https://a.com", title: "A", summary: "Summary A")
+        let s2 = PageSummary(url: "https://b.com", title: "B", summary: "Summary B")
+
+        service.saveSummary(s1)
+        service.saveSummary(s2)
+
+        let summaries = service.getSummaries()
+        XCTAssertEqual(summaries.count, 2)
+    }
+
+    func testGetSummariesWhenEmpty() {
+        let summaries = service.getSummaries()
+        XCTAssertTrue(summaries.isEmpty)
+    }
+}
