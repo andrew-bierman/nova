@@ -8,6 +8,7 @@
 import XCTest
 @testable import Nova
 
+
 final class NovaModelsTests: XCTestCase {
 
     // MARK: - SearchMode Tests

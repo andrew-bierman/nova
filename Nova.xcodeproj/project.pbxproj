@@ -26,6 +26,13 @@
 			remoteGlobalIDString = 8FA98F802E4C219F0011A58A;
 			remoteInfo = "NovaExtension Extension (macOS)";
 		};
+		5C4CFF0A2E4C219F0011A58A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8FA98F3D2E4C219D0011A58A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8FA98F6A2E4C219F0011A58A;
+			remoteInfo = "Nova (macOS)";
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -58,6 +65,7 @@
 		8FA98F6B2E4C219F0011A58A /* Nova.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nova.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8FA98F772E4C219F0011A58A /* Nova Extension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Nova Extension.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 		8FA98F812E4C219F0011A58A /* Nova Extension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Nova Extension.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		5C4CFF012E4C219F0011A58A /* NovaTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NovaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -103,6 +111,16 @@
 				Info.plist,
 			);
 			target = 8FA98F582E4C219F0011A58A /* Nova (iOS) */;
+		};
+		5C4CFF0C2E4C219F0011A58A /* Exceptions for "NovaTests" folder in "NovaTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				APIServiceTests.swift,
+				PageSummaryTests.swift,
+				SafariWebExtensionHandlerTests.swift,
+				StorageServiceTests.swift,
+			);
+			target = 5C4CFF062E4C219F0011A58A /* NovaTests */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -150,6 +168,14 @@
 			path = "macOS (Extension)";
 			sourceTree = "<group>";
 		};
+		5C4CFF022E4C219F0011A58A /* NovaTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				5C4CFF0C2E4C219F0011A58A /* Exceptions for "NovaTests" folder in "NovaTests" target */,
+			);
+			path = NovaTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -181,6 +207,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5C4CFF042E4C219F0011A58A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -193,6 +226,7 @@
 				8FA98F6C2E4C219F0011A58A /* macOS (App) */,
 				8FA98F7B2E4C219F0011A58A /* iOS (Extension) */,
 				8FA98F852E4C219F0011A58A /* macOS (Extension) */,
+				5C4CFF022E4C219F0011A58A /* NovaTests */,
 				8FA98F5A2E4C219F0011A58A /* Products */,
 			);
 			sourceTree = "<group>";
@@ -204,6 +238,7 @@
 				8FA98F6B2E4C219F0011A58A /* Nova.app */,
 				8FA98F772E4C219F0011A58A /* Nova Extension.appex */,
 				8FA98F812E4C219F0011A58A /* Nova Extension.appex */,
+				5C4CFF012E4C219F0011A58A /* NovaTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -307,6 +342,29 @@
 			productReference = 8FA98F812E4C219F0011A58A /* Nova Extension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		5C4CFF062E4C219F0011A58A /* NovaTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5C4CFF0D2E4C219F0011A58A /* Build configuration list for PBXNativeTarget "NovaTests" */;
+			buildPhases = (
+				5C4CFF032E4C219F0011A58A /* Sources */,
+				5C4CFF042E4C219F0011A58A /* Frameworks */,
+				5C4CFF052E4C219F0011A58A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5C4CFF0B2E4C219F0011A58A /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				5C4CFF022E4C219F0011A58A /* NovaTests */,
+			);
+			name = NovaTests;
+			packageProductDependencies = (
+			);
+			productName = NovaTests;
+			productReference = 5C4CFF012E4C219F0011A58A /* NovaTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -329,6 +387,10 @@
 					8FA98F802E4C219F0011A58A = {
 						CreatedOnToolsVersion = 16.4;
 					};
+					5C4CFF062E4C219F0011A58A = {
+						CreatedOnToolsVersion = 16.4;
+						TestTargetID = 8FA98F6A2E4C219F0011A58A;
+					};
 				};
 			};
 			buildConfigurationList = 8FA98F402E4C219D0011A58A /* Build configuration list for PBXProject "Nova" */;
@@ -349,6 +411,7 @@
 				8FA98F6A2E4C219F0011A58A /* Nova (macOS) */,
 				8FA98F762E4C219F0011A58A /* Nova Extension (iOS) */,
 				8FA98F802E4C219F0011A58A /* Nova Extension (macOS) */,
+				5C4CFF062E4C219F0011A58A /* NovaTests */,
 			);
 		};
 /* End PBXProject section */
@@ -376,6 +439,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		8FA98F7F2E4C219F0011A58A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5C4CFF052E4C219F0011A58A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -413,6 +483,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5C4CFF032E4C219F0011A58A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -425,6 +502,11 @@
 			isa = PBXTargetDependency;
 			target = 8FA98F802E4C219F0011A58A /* Nova Extension (macOS) */;
 			targetProxy = 8FA98F832E4C219F0011A58A /* PBXContainerItemProxy */;
+		};
+		5C4CFF0B2E4C219F0011A58A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8FA98F6A2E4C219F0011A58A /* Nova (macOS) */;
+			targetProxy = 5C4CFF0A2E4C219F0011A58A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -825,6 +907,46 @@
 			};
 			name = Release;
 		};
+		5C4CFF0E2E4C219F0011A58A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 666HGMV2LU;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NovaTests/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 1.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = andrewbierman.nova.NovaTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nova.app/Contents/MacOS/Nova";
+			};
+			name = Debug;
+		};
+		5C4CFF0F2E4C219F0011A58A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 666HGMV2LU;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NovaTests/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 1.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = andrewbierman.nova.NovaTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nova.app/Contents/MacOS/Nova";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -869,6 +991,15 @@
 			buildConfigurations = (
 				8FA98FB72E4C219F0011A58A /* Debug */,
 				8FA98FB82E4C219F0011A58A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5C4CFF0D2E4C219F0011A58A /* Build configuration list for PBXNativeTarget "NovaTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5C4CFF0E2E4C219F0011A58A /* Debug */,
+				5C4CFF0F2E4C219F0011A58A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
