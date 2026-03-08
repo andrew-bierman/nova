@@ -17,7 +17,8 @@ class SearchService {
         case noAPIKey
         case invalidURL
         case networkError(String)
-        
+        case httpError(statusCode: Int)
+
         var errorDescription: String? {
             switch self {
             case .noAPIKey:
@@ -26,6 +27,19 @@ class SearchService {
                 return "Invalid URL format"
             case .networkError(let message):
                 return "Network error: \(message)"
+            case .httpError(let statusCode):
+                switch statusCode {
+                case 401:
+                    return "Invalid API key (401 Unauthorized)"
+                case 403:
+                    return "Access denied (403 Forbidden)"
+                case 429:
+                    return "Rate limit exceeded — please try again later"
+                case 500...599:
+                    return "Server error (\(statusCode)) — please try again later"
+                default:
+                    return "Request failed with status code \(statusCode)"
+                }
             }
         }
     }
@@ -83,9 +97,13 @@ class SearchService {
         ]
         
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        
-        let (data, _) = try await URLSession.shared.data(for: request)
-        
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+
+        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+            throw SearchError.httpError(statusCode: httpResponse.statusCode)
+        }
+
         if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
            let choices = json["choices"] as? [[String: Any]],
            let message = choices.first?["message"] as? [String: Any],
@@ -119,8 +137,12 @@ class SearchService {
             throw SearchError.invalidURL
         }
         
-        let (data, _) = try await URLSession.shared.data(from: url)
-        
+        let (data, response) = try await URLSession.shared.data(from: url)
+
+        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+            throw SearchError.httpError(statusCode: httpResponse.statusCode)
+        }
+
         if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let abstract = json["AbstractText"] as? String ?? ""
             let abstractURL = json["AbstractURL"] as? String ?? ""
