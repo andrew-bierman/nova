@@ -1,5 +1,9 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 struct SettingsView: View {
     @StateObject private var apiService = APIService.shared
@@ -25,7 +29,7 @@ struct SettingsView: View {
             }
         }
         .frame(width: 400, height: 450)
-        .background(Color(uiColor: .systemBackground))
+        .background(settingsBackgroundColor)
         .onAppear {
             apiKey = apiService.apiKey
         }
@@ -50,7 +54,7 @@ struct SettingsView: View {
             .controlSize(.small)
         }
         .padding()
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(settingsSecondaryBackgroundColor)
     }
     
     var apiKeySection: some View {
@@ -107,7 +111,7 @@ struct SettingsView: View {
                     .foregroundColor(.accentColor)
             }
             .padding()
-            .background(Color(uiColor: .secondarySystemBackground))
+            .background(settingsSecondaryBackgroundColor)
             .cornerRadius(8)
         }
     }
@@ -139,7 +143,7 @@ struct SettingsView: View {
                 }
             }
             .padding()
-            .background(Color(uiColor: .secondarySystemBackground))
+            .background(settingsSecondaryBackgroundColor)
             .cornerRadius(8)
         }
     }
@@ -189,7 +193,7 @@ struct SettingsView: View {
                 }
             }
             .padding()
-            .background(Color(uiColor: .secondarySystemBackground))
+            .background(settingsSecondaryBackgroundColor)
             .cornerRadius(8)
         }
     }
@@ -229,12 +233,12 @@ struct SettingsView: View {
         // For iOS, we'll use a simpler approach - copy to clipboard or show share sheet
         UIPasteboard.general.string = exportText
         // In a real implementation, you would use a UIActivityViewController here
-        #else
+        #elseif os(macOS)
         // macOS implementation
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.plainText]
         savePanel.nameFieldStringValue = "nova-summaries.txt"
-        
+
         savePanel.begin { response in
             if response == .OK, let url = savePanel.url {
                 try? exportText.write(to: url, atomically: true, encoding: .utf8)
@@ -242,4 +246,21 @@ struct SettingsView: View {
         }
         #endif
     }
+}
+
+// MARK: - Platform Colors
+private var settingsBackgroundColor: Color {
+    #if os(macOS)
+    Color(nsColor: .windowBackgroundColor)
+    #else
+    Color(uiColor: .systemBackground)
+    #endif
+}
+
+private var settingsSecondaryBackgroundColor: Color {
+    #if os(macOS)
+    Color(nsColor: .controlBackgroundColor)
+    #else
+    Color(uiColor: .secondarySystemBackground)
+    #endif
 }
