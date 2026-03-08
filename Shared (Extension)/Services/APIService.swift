@@ -61,20 +61,21 @@ class APIService: ObservableObject {
         )
     }
     
-    func summarize(_ content: String, title: String, url: String) async throws -> PageSummary {
+    func summarize(_ content: String, title: String, url pageURL: String) async throws -> PageSummary {
         guard !apiKey.isEmpty else {
             throw APIError.missingAPIKey
         }
-        
+
         let prompt = """
-        Please provide a concise summary of the following webpage content. 
-        Focus on the main points and key takeaways.
+        Please provide a concise summary of the following webpage content. \
+        Focus on the main points and key takeaways. \
         Keep it under 200 words.
-        
+
         Title: \(title)
+        URL: \(pageURL)
         Content: \(content)
         """
-        
+
         let requestURL = URL(string: "\(baseURL)/chat/completions")!
         var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
@@ -105,7 +106,7 @@ class APIService: ObservableObject {
         let message = choices?.first?["message"] as? [String: Any]
         let summaryText = message?["content"] as? String ?? ""
 
-        return PageSummary(url: url, title: title, summary: summaryText)
+        return PageSummary(url: pageURL, title: title, summary: summaryText)
     }
     
     func saveAPIKey(_ key: String) {

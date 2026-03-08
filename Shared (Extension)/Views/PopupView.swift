@@ -187,55 +187,32 @@ struct PopupView: View {
     
     func summarizePage() {
         guard !currentPageURL.isEmpty else { return }
-        
+
         isLoading = true
         errorMessage = nil
         summary = ""
-        
-        SFSafariApplication.getActiveWindow { window in
-            window?.getActiveTab { tab in
-                tab?.getActivePage { page in
-                    page?.dispatchMessageToScript(withName: "getPageContent", userInfo: nil)
-                    
-                    // For now, since we can't get the response directly, just show a message
-                    DispatchQueue.main.async {
-                        self.summary = "Summary generation started. The content will be processed."
-                        self.isLoading = false
-                    }
-                    
-                    /*
-                    // Original code that needs updating for new Safari extension API
-                    guard let content = response as? [String: Any],
-                              let pageContent = content["content"] as? String else {
-                            DispatchQueue.main.async {
-                                self.errorMessage = "Could not extract page content"
-                                self.isLoading = false
-                            }
-                            return
-                        }
-                        
-                        Task {
-                            do {
-                                let pageSummary = try await apiService.summarize(
-                                    pageContent,
-                                    title: currentPageTitle,
-                                    url: currentPageURL
-                                )
-                                
-                                await MainActor.run {
-                                    self.summary = pageSummary.summary
-                                    self.isLoading = false
-                                    StorageService.shared.saveSummary(pageSummary)
-                                }
-                            } catch {
-                                await MainActor.run {
-                                    self.errorMessage = error.localizedDescription
-                                    self.isLoading = false
-                                }
-                            }
-                        }
-                    }
-                    */
+
+        Task {
+            do {
+                // Use the page URL and title to request a summary from Perplexity.
+                // Perplexity has built-in web access, so it can fetch and summarize
+                // the page content directly from the URL without needing to extract
+                // content via the content script.
+                let pageSummary = try await apiService.summarize(
+                    "Please visit and summarize the content at this URL.",
+                    title: currentPageTitle,
+                    url: currentPageURL
+                )
+
+                await MainActor.run {
+                    self.summary = pageSummary.summary
+                    self.isLoading = false
+                    StorageService.shared.saveSummary(pageSummary)
+                }
+            } catch {
+                await MainActor.run {
+                    self.errorMessage = error.localizedDescription
+                    self.isLoading = false
                 }
             }
         }
