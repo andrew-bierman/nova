@@ -35,8 +35,13 @@ function renderMarkdown(text) {
         return '<ul>' + match + '</ul>';
     });
     
-    // Links
-    html = html.replace(/\[([^\]]+)\]\(([^\)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    // Links — only allow safe URL schemes (http, https, mailto)
+    html = html.replace(/\[([^\]]+)\]\(([^\)]+)\)/g, function(match, text, url) {
+        if (isSafeURL(url)) {
+            return '<a href="' + url + '" target="_blank" rel="noopener">' + text + '</a>';
+        }
+        return text; // render as plain text if scheme is disallowed
+    });
     
     // Line breaks
     html = html.replace(/\n\n/g, '</p><p>');
@@ -57,6 +62,18 @@ function renderMarkdown(text) {
     html = html.replace(/(<\/pre>)<\/p>/g, '$1');
     
     return html;
+}
+
+function isSafeURL(url) {
+    var trimmed = url.trim().toLowerCase();
+    // Allow only http:, https:, and mailto: schemes.
+    // Also allow relative URLs (starting with / or #) and bare paths.
+    if (/^https?:\/\//i.test(trimmed)) return true;
+    if (/^mailto:/i.test(trimmed)) return true;
+    // Block any other scheme (javascript:, data:, vbscript:, etc.)
+    if (/^[a-z][a-z0-9+\-.]*:/i.test(trimmed)) return false;
+    // Relative URL / anchor — safe
+    return true;
 }
 
 function escapeHtml(text) {
