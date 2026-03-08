@@ -67,18 +67,34 @@ struct SearchSource: Identifiable, Codable {
 
 // MARK: - Collection
 struct Collection: Identifiable, Codable {
-    let id = UUID()
+    let id: UUID
     var name: String
     var emoji: String
     var queries: [String]
-    var createdAt = Date()
+    var createdAt: Date
+
+    init(name: String, emoji: String, queries: [String] = [], createdAt: Date = Date()) {
+        self.id = UUID()
+        self.name = name
+        self.emoji = emoji
+        self.queries = queries
+        self.createdAt = createdAt
+    }
 }
 
 // MARK: - Favorite
 struct Favorite: Identifiable, Codable {
-    let id = UUID()
+    let id: UUID
     var title: String
     var url: URL
     var emoji: String?
-    var addedAt = Date()
+    var addedAt: Date
+
+    init(title: String, url: URL, emoji: String? = nil, addedAt: Date = Date()) {
+        self.id = UUID()
+        self.title = title
+        self.url = url
+        self.emoji = emoji
+        self.addedAt = addedAt
+    }
 }
