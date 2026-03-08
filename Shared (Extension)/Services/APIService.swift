@@ -76,8 +76,8 @@ class APIService: ObservableObject {
         Content: \(content)
         """
 
-        let endpoint = URL(string: "\(baseURL)/chat/completions")!
-        var request = URLRequest(url: endpoint)
+        let requestURL = URL(string: "\(baseURL)/chat/completions")!
+        var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
