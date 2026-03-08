@@ -56,6 +56,27 @@ final class SearchServiceTests: XCTestCase {
         XCTAssertEqual(result.query, "https://example.com")
     }
 
+    func testBareWordIsNotTreatedAsURL() async throws {
+        // "weather" should NOT be treated as URL navigation (issue #20)
+        let result = try await SearchService.shared.search(
+            query: "weather",
+            mode: .smart
+        )
+        XCTAssertFalse(
+            result.answer.starts(with: "Navigating to"),
+            "Bare word 'weather' should not be treated as a URL"
+        )
+    }
+
+    func testDomainWithTLDIsTreatedAsURL() async throws {
+        let result = try await SearchService.shared.search(
+            query: "example.com",
+            mode: .smart
+        )
+        XCTAssertTrue(result.answer.starts(with: "Navigating to"))
+        XCTAssertEqual(result.sources.first?.url.absoluteString, "https://example.com")
+    }
+
     // MARK: - Search Error Tests
 
     func testSearchErrorDescriptions() {
