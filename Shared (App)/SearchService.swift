@@ -9,7 +9,7 @@ import Foundation
 
 class SearchService {
     static let shared = SearchService()
-    private let apiKey = UserDefaults.standard.string(forKey: "nova_api_key") ?? ""
+    private var apiKey: String { UserDefaults.standard.string(forKey: "perplexityAPIKey") ?? "" }
     
     private init() {}
     
