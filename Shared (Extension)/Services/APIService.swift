@@ -2,11 +2,21 @@ import Foundation
 
 class APIService: ObservableObject {
     static let shared = APIService()
-    
+
+    private static let keychainKey = "perplexityAPIKey"
     private let baseURL = "https://api.perplexity.ai"
-    @Published var apiKey: String = UserDefaults.standard.string(forKey: "perplexityAPIKey") ?? ""
-    
-    private init() {}
+    @Published var apiKey: String
+
+    private init() {
+        // Migrate any key previously stored in UserDefaults to the Keychain.
+        if let legacyKey = UserDefaults.standard.string(forKey: APIService.keychainKey), !legacyKey.isEmpty {
+            KeychainHelper.save(legacyKey, forKey: APIService.keychainKey)
+            UserDefaults.standard.removeObject(forKey: APIService.keychainKey)
+            self.apiKey = legacyKey
+        } else {
+            self.apiKey = KeychainHelper.load(forKey: APIService.keychainKey) ?? ""
+        }
+    }
     
     func search(_ query: String) async throws -> SearchResult {
         guard !apiKey.isEmpty else {
@@ -111,7 +121,7 @@ class APIService: ObservableObject {
     
     func saveAPIKey(_ key: String) {
         apiKey = key
-        UserDefaults.standard.set(key, forKey: "perplexityAPIKey")
+        KeychainHelper.save(key, forKey: APIService.keychainKey)
     }
 }
 

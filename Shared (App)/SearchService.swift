@@ -9,7 +9,7 @@ import Foundation
 
 class SearchService {
     static let shared = SearchService()
-    private var apiKey: String { UserDefaults.standard.string(forKey: "perplexityAPIKey") ?? "" }
+    private var apiKey: String { KeychainHelper.load(forKey: "perplexityAPIKey") ?? "" }
     
     private init() {}
     

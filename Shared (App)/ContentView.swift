@@ -423,7 +423,6 @@ struct NewCollectionView: View {
 
 // MARK: - Settings View
 struct SettingsView: View {
-    @AppStorage("perplexityAPIKey") private var apiKey = ""
     @AppStorage("nova_default_mode") private var defaultMode = SearchMode.smart.rawValue
     @State private var showAPIKey = false
     @State private var tempAPIKey = ""
@@ -437,11 +436,11 @@ struct SettingsView: View {
                     if showAPIKey {
                         TextField("Enter API key", text: $tempAPIKey)
                             .textFieldStyle(.roundedBorder)
-                            .onAppear { tempAPIKey = apiKey }
+                            .onAppear { tempAPIKey = KeychainHelper.load(forKey: "perplexityAPIKey") ?? "" }
                     } else {
                         SecureField("Enter API key", text: $tempAPIKey)
                             .textFieldStyle(.roundedBorder)
-                            .onAppear { tempAPIKey = apiKey }
+                            .onAppear { tempAPIKey = KeychainHelper.load(forKey: "perplexityAPIKey") ?? "" }
                     }
                     Button(action: { showAPIKey.toggle() }) {
                         Image(systemName: showAPIKey ? "eye.slash" : "eye")
@@ -474,7 +473,7 @@ struct SettingsView: View {
         #endif
         .navigationTitle("Settings")
         .onChange(of: tempAPIKey) { newValue in
-            apiKey = newValue
+            KeychainHelper.save(newValue, forKey: "perplexityAPIKey")
         }
     }
 }
