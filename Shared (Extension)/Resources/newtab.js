@@ -490,7 +490,7 @@ class NovaApp {
                         </svg>
                     </button>
                 </div>
-                <div class="result-content">${this.formatAnswer(answer)}</div>
+                <div class="result-content">${renderMarkdown(answer)}</div>
                 
                 ${sources.length > 0 ? `
                     <div class="sources-section">
@@ -899,20 +899,6 @@ class NovaApp {
                 </div>
             </div>
         `;
-    }
-
-    /**
-     * Formats answer text with markdown-like syntax
-     * @param {string} text - The text to format
-     * @returns {string} HTML formatted text
-     */
-    formatAnswer(text) {
-        return this.escapeHtml(text)
-            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-            .replace(/\*(.*?)\*/g, '<em>$1</em>')
-            .replace(/\n\n/g, '</p><p>')
-            .replace(/^/, '<p>')
-            .replace(/$/, '</p>');
     }
 
     /**
