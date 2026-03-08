@@ -118,8 +118,12 @@ struct MinimalHostView: View {
                     .foregroundColor(.secondary.opacity(0.6))
                 
                 HStack(spacing: 16) {
-                    Link("Privacy Policy", destination: URL(string: AppConfig.shared.urls.privacyPolicy)!)
-                    Link("Support", destination: URL(string: AppConfig.shared.urls.support)!)
+                    if let privacyURL = URL(string: AppConfig.shared.urls.privacyPolicy) {
+                        Link("Privacy Policy", destination: privacyURL)
+                    }
+                    if let supportURL = URL(string: AppConfig.shared.urls.support) {
+                        Link("Support", destination: supportURL)
+                    }
                 }
                 .font(.caption)
             }

@@ -8,6 +8,7 @@
 import XCTest
 @testable import Nova
 
+
 final class SearchServiceTests: XCTestCase {
 
     private let apiKeyName = "nova_api_key"

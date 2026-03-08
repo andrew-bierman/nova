@@ -23,12 +23,14 @@ class APIService: ObservableObject {
             throw APIError.missingAPIKey
         }
         
-        let url = URL(string: "\(baseURL)/chat/completions")!
+        guard let url = URL(string: "\(baseURL)/chat/completions") else {
+            throw APIError.invalidResponse
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        
+
         let body: [String: Any] = [
             "model": "sonar",
             "messages": [
@@ -86,7 +88,9 @@ class APIService: ObservableObject {
         Content: \(content)
         """
 
-        let requestURL = URL(string: "\(baseURL)/chat/completions")!
+        guard let requestURL = URL(string: "\(baseURL)/chat/completions") else {
+            throw APIError.invalidResponse
+        }
         var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
