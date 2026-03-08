@@ -123,15 +123,19 @@ class NovaViewModel: ObservableObject {
     }
     
     private func loadSearchHistory() {
-        // Load last 50 searches
-        // In production, this would be from a database
+        if let data = UserDefaults.standard.data(forKey: "nova_search_history"),
+           let decoded = try? JSONDecoder().decode([SearchResult].self, from: data) {
+            searchHistory = decoded
+        }
     }
-    
+
     private func saveSearchHistory() {
-        // Save search history
         // Limit to last 50 items
         if searchHistory.count > 50 {
             searchHistory = Array(searchHistory.prefix(50))
+        }
+        if let encoded = try? JSONEncoder().encode(searchHistory) {
+            UserDefaults.standard.set(encoded, forKey: "nova_search_history")
         }
     }
     
