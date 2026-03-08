@@ -173,7 +173,7 @@ function displaySummary(summary) {
     const summaryContainer = document.getElementById('summaryContainer');
     const summaryText = document.getElementById('summaryText');
     
-    summaryText.textContent = summary;
+    summaryText.innerHTML = renderMarkdown(summary);
     summaryContainer.style.display = 'block';
 }
 

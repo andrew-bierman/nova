@@ -3,7 +3,7 @@
  * Supports basic markdown formatting
  */
 
-export function renderMarkdown(text) {
+function renderMarkdown(text) {
     if (!text) return '';
     
     // Escape HTML first to prevent XSS
