@@ -1,6 +1,27 @@
 import SwiftUI
 import SafariServices
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+// Platform-aware background color helpers
+private var popupBackgroundColor: Color {
+    #if canImport(UIKit)
+    popupBackgroundColor
+    #else
+    Color(nsColor: .windowBackgroundColor)
+    #endif
+}
+
+private var popupSecondaryBackgroundColor: Color {
+    #if canImport(UIKit)
+    popupSecondaryBackgroundColor
+    #else
+    Color(nsColor: .controlBackgroundColor)
+    #endif
+}
 
 struct PopupView: View {
     @StateObject private var apiService = APIService.shared
@@ -40,7 +61,7 @@ struct PopupView: View {
             }
         }
         .frame(width: 350, height: 500)
-        .background(Color(uiColor: .systemBackground))
+        .background(popupBackgroundColor)
         .sheet(isPresented: $showSettings) {
             SettingsView()
         }
@@ -70,7 +91,7 @@ struct PopupView: View {
             .help("Settings")
         }
         .padding()
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(popupSecondaryBackgroundColor)
     }
     
     var pageInfoView: some View {
@@ -92,7 +113,7 @@ struct PopupView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(popupSecondaryBackgroundColor)
         .cornerRadius(8)
     }
     
@@ -150,7 +171,7 @@ struct PopupView: View {
                 .lineSpacing(4)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(uiColor: .secondarySystemBackground))
+                .background(popupSecondaryBackgroundColor)
                 .cornerRadius(8)
                 .textSelection(.enabled)
         }

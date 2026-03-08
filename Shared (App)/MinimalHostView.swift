@@ -6,7 +6,11 @@
 //
 
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 struct MinimalHostView: View {
     @AppStorage("nova_developer_mode") private var developerMode = false
@@ -66,7 +70,11 @@ struct MinimalHostView: View {
             }
             .padding()
             .frame(maxWidth: 400)
-            .background(Color(uiColor: .secondarySystemBackground))
+            #if canImport(UIKit)
+        .background(Color(uiColor: .secondarySystemBackground))
+        #else
+        .background(Color(nsColor: .controlBackgroundColor))
+        #endif
             .cornerRadius(12)
             
             // Instructions
