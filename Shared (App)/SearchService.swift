@@ -9,7 +9,7 @@ import Foundation
 
 class SearchService {
     static let shared = SearchService()
-    private let apiKey = UserDefaults.standard.string(forKey: "nova_api_key") ?? ""
+    private var apiKey: String { UserDefaults.standard.string(forKey: "perplexityAPIKey") ?? "" }
     
     private init() {}
     
@@ -165,19 +165,32 @@ class SearchService {
     
     private func detectURL(from query: String) -> URL? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        // Check if it's already a valid URL
-        if let url = URL(string: trimmed), url.host != nil {
-            return url
-        }
-        
-        // Check if adding https:// makes it valid
-        if !trimmed.contains("://") {
-            if let url = URL(string: "https://\(trimmed)"), url.host != nil {
+
+        // Must have a protocol prefix OR contain a dot to be considered a URL.
+        // This prevents bare words like "weather" or "news" from being treated as URLs.
+
+        // If it already has a protocol, validate it directly
+        if trimmed.range(of: "^(https?|ftp)://", options: .regularExpression, range: nil, locale: nil) != nil {
+            if let url = URL(string: trimmed), url.host != nil {
                 return url
             }
         }
-        
+
+        // If it contains a dot (e.g. "example.com", "192.168.1.1"), try adding https://
+        if trimmed.contains(".") && !trimmed.contains(" ") {
+            let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+            if let url = URL(string: candidate), url.host != nil {
+                return url
+            }
+        }
+
+        // Check for localhost with optional port
+        if trimmed.range(of: "^localhost(:\\d+)?(/|$)", options: .regularExpression, range: nil, locale: nil) != nil {
+            if let url = URL(string: "http://\(trimmed)") {
+                return url
+            }
+        }
+
         return nil
     }
     

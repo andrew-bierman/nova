@@ -23,13 +23,13 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
     
     if (request.action === "saveAPIKey") {
-        browser.storage.local.set({ perplexityAPIKey: request.apiKey })
+        browser.storage.session.set({ perplexityAPIKey: request.apiKey })
             .then(() => sendResponse({ success: true }));
         return true;
     }
     
     if (request.action === "getAPIKey") {
-        browser.storage.local.get(['perplexityAPIKey'])
+        browser.storage.session.get(['perplexityAPIKey'])
             .then(result => sendResponse({ apiKey: result.perplexityAPIKey }));
         return true;
     }
@@ -59,13 +59,13 @@ async function checkNewTabOverride() {
 
 async function handleSummarization(data) {
     try {
-        const { perplexityAPIKey } = await browser.storage.local.get(['perplexityAPIKey']);
+        const { perplexityAPIKey } = await browser.storage.session.get(['perplexityAPIKey']);
         if (!perplexityAPIKey) {
             return { error: 'API key not configured' };
         }
-        
-        console.log('Summarizing with API key:', perplexityAPIKey.substring(0, 10) + '...');
-        
+
+        console.log('API key configured:', !!perplexityAPIKey);
+
         const response = await fetch('https://api.perplexity.ai/chat/completions', {
             method: 'POST',
             headers: {
@@ -117,13 +117,13 @@ async function handleSummarization(data) {
 
 async function handleSearch(query) {
     try {
-        const { perplexityAPIKey } = await browser.storage.local.get(['perplexityAPIKey']);
+        const { perplexityAPIKey } = await browser.storage.session.get(['perplexityAPIKey']);
         if (!perplexityAPIKey) {
             return { error: 'API key not configured' };
         }
-        
-        console.log('Searching with API key:', perplexityAPIKey.substring(0, 10) + '...');
-        
+
+        console.log('API key configured:', !!perplexityAPIKey);
+
         const response = await fetch('https://api.perplexity.ai/chat/completions', {
             method: 'POST',
             headers: {

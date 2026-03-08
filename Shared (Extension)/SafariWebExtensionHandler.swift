@@ -49,7 +49,7 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         context.completeRequest(returningItems: [ response ], completionHandler: nil)
     }
     
-    private func handleMessage(_ message: [String: Any]) -> [String: Any] {
+    func handleMessage(_ message: [String: Any]) -> [String: Any] {
         guard let action = message["action"] as? String else {
             return ["error": "No action specified"]
         }
