@@ -10,19 +10,21 @@ import XCTest
 
 final class StorageServiceTests: XCTestCase {
 
-    let service = StorageService.shared
+    private static let testSuiteName = "com.nova.tests.StorageServiceTests"
+    var service: StorageService!
+    var testDefaults: UserDefaults!
 
     override func setUp() {
         super.setUp()
-        // Clear test state
-        service.clearSearchHistory()
-        UserDefaults.standard.removeObject(forKey: "savedSummaries")
+        testDefaults = UserDefaults(suiteName: StorageServiceTests.testSuiteName)!
+        testDefaults.removePersistentDomain(forName: StorageServiceTests.testSuiteName)
+        service = StorageService(defaults: testDefaults)
     }
 
     override func tearDown() {
-        // Clean up test state
-        service.clearSearchHistory()
-        UserDefaults.standard.removeObject(forKey: "savedSummaries")
+        testDefaults.removePersistentDomain(forName: StorageServiceTests.testSuiteName)
+        testDefaults = nil
+        service = nil
         super.tearDown()
     }
 

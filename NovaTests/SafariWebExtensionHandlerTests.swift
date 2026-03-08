@@ -22,10 +22,7 @@ final class SafariWebExtensionHandlerTests: XCTestCase {
         super.tearDown()
     }
 
-    // MARK: - Message Handling Tests
-    // Note: handleMessage is private, so we test it indirectly through
-    // the extension handler's behavior. These tests validate the expected
-    // response structure for known message types.
+    // MARK: - Type Conformance Tests
 
     func testHandlerIsNSObject() {
         XCTAssertTrue(handler is NSObject)
@@ -35,45 +32,26 @@ final class SafariWebExtensionHandlerTests: XCTestCase {
         XCTAssertTrue(handler is NSExtensionRequestHandling)
     }
 
-    // The following tests document expected behavior of handleMessage.
-    // Since handleMessage is private, these serve as specification tests
-    // that can be validated once the test target has access to internals
-    // or the method is made internal for testing.
+    // MARK: - handleMessage Tests
 
-    func testExpectedResponseForPingAction() {
-        // Document expected behavior: {"action": "ping"} -> {"status": "pong"}
-        // This serves as a specification test
-        let expectedInput: [String: Any] = ["action": "ping"]
-        let expectedOutput: [String: Any] = ["status": "pong"]
-
-        XCTAssertEqual(expectedInput["action"] as? String, "ping")
-        XCTAssertEqual(expectedOutput["status"] as? String, "pong")
+    func testPingActionReturnsPong() {
+        let response = handler.handleMessage(["action": "ping"])
+        XCTAssertEqual(response["status"] as? String, "pong")
     }
 
-    func testExpectedResponseForGetPageContent() {
-        // Document expected behavior:
-        // {"action": "getPageContent"} -> {"status": "ready", "message": "Content script ready"}
-        let expectedOutput: [String: String] = [
-            "status": "ready",
-            "message": "Content script ready"
-        ]
-
-        XCTAssertEqual(expectedOutput["status"], "ready")
-        XCTAssertEqual(expectedOutput["message"], "Content script ready")
+    func testGetPageContentReturnsReady() {
+        let response = handler.handleMessage(["action": "getPageContent"])
+        XCTAssertEqual(response["status"] as? String, "ready")
+        XCTAssertEqual(response["message"] as? String, "Content script ready")
     }
 
-    func testExpectedResponseForUnknownAction() {
-        // Document expected behavior:
-        // {"action": "foobar"} -> {"status": "unknown action: foobar"}
-        let action = "foobar"
-        let expectedStatus = "unknown action: \(action)"
-        XCTAssertEqual(expectedStatus, "unknown action: foobar")
+    func testUnknownActionReturnsStatus() {
+        let response = handler.handleMessage(["action": "foobar"])
+        XCTAssertEqual(response["status"] as? String, "unknown action: foobar")
     }
 
-    func testExpectedResponseForMissingAction() {
-        // Document expected behavior:
-        // {} (no action key) -> {"error": "No action specified"}
-        let message: [String: Any] = [:]
-        XCTAssertNil(message["action"] as? String)
+    func testMissingActionReturnsError() {
+        let response = handler.handleMessage([:])
+        XCTAssertEqual(response["error"] as? String, "No action specified")
     }
 }

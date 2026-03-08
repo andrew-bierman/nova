@@ -10,11 +10,22 @@ import XCTest
 
 final class SearchServiceTests: XCTestCase {
 
+    private let apiKeyName = "nova_api_key"
+
+    override func setUp() {
+        super.setUp()
+        // Ensure no API key is set so AI-mode tests get predictable errors
+        UserDefaults.standard.removeObject(forKey: apiKeyName)
+    }
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: apiKeyName)
+        super.tearDown()
+    }
+
     // MARK: - URL Detection Tests
 
-    /// Tests that detectURL is correctly identifying URLs.
-    /// We test via the public `search` method behavior since detectURL is private.
-    /// These tests validate the URL detection logic by checking the search result.
+    /// URL inputs should be handled locally (no network call) by returning a navigation result.
 
     func testSearchWithFullURL() async throws {
         let result = try await SearchService.shared.search(
@@ -37,102 +48,6 @@ final class SearchServiceTests: XCTestCase {
         XCTAssertEqual(result.sources.count, 1)
     }
 
-    // MARK: - Search Error Tests
-
-    func testSearchErrorDescriptions() {
-        let noKey = SearchService.SearchError.noAPIKey
-        XCTAssertEqual(noKey.errorDescription, "Please configure your API key in settings")
-
-        let invalidURL = SearchService.SearchError.invalidURL
-        XCTAssertEqual(invalidURL.errorDescription, "Invalid URL format")
-
-        let network = SearchService.SearchError.networkError("timeout")
-        XCTAssertEqual(network.errorDescription, "Network error: timeout")
-    }
-
-    func testSearchErrorLocalizedDescription() {
-        let error: Error = SearchService.SearchError.noAPIKey
-        XCTAssertFalse(error.localizedDescription.isEmpty)
-    }
-
-    // MARK: - Smart Search Mode Routing Tests
-
-    func testSmartModeRoutesQuestionToAI() async {
-        // Questions (containing "?") should route to AI search which requires an API key.
-        // Without an API key set, this should throw noAPIKey error.
-        do {
-            _ = try await SearchService.shared.search(query: "what is Swift?", mode: .smart)
-            // If no error, it means an API key was set — that's fine too
-        } catch let error as SearchService.SearchError {
-            // Smart mode should route "what..." queries to AI, which needs an API key
-            XCTAssertEqual(error, .noAPIKey)
-        } catch {
-            // Network errors are also acceptable in a test environment
-        }
-    }
-
-    func testSmartModeRoutesHowQueryToAI() async {
-        do {
-            _ = try await SearchService.shared.search(query: "how to build iOS apps", mode: .smart)
-        } catch let error as SearchService.SearchError {
-            XCTAssertEqual(error, .noAPIKey)
-        } catch {
-            // Other errors acceptable
-        }
-    }
-
-    func testSmartModeRoutesWhyQueryToAI() async {
-        do {
-            _ = try await SearchService.shared.search(query: "why is the sky blue", mode: .smart)
-        } catch let error as SearchService.SearchError {
-            XCTAssertEqual(error, .noAPIKey)
-        } catch {
-            // Other errors acceptable
-        }
-    }
-
-    // MARK: - AI Search Without API Key
-
-    func testAISearchWithoutAPIKeyThrows() async {
-        // Clear any stored API key for this test
-        let savedKey = UserDefaults.standard.string(forKey: "perplexityAPIKey")
-        UserDefaults.standard.removeObject(forKey: "perplexityAPIKey")
-
-        do {
-            _ = try await SearchService.shared.search(query: "test", mode: .ai)
-            XCTFail("Expected noAPIKey error")
-        } catch let error as SearchService.SearchError {
-            XCTAssertEqual(error, .noAPIKey)
-        } catch {
-            XCTFail("Unexpected error type: \(error)")
-        }
-
-        // Restore
-        if let key = savedKey {
-            UserDefaults.standard.set(key, forKey: "perplexityAPIKey")
-        }
-    }
-
-    // MARK: - Suggestion Generation Tests
-
-    func testSearchResultContainsSuggestions() async throws {
-        // Web search mode doesn't require API key (uses DuckDuckGo)
-        // We test that suggestions are generated for non-URL queries
-        do {
-            let result = try await SearchService.shared.search(query: "swift programming", mode: .web)
-            XCTAssertFalse(result.suggestions.isEmpty, "Web search should include suggestions")
-            XCTAssertTrue(result.suggestions.contains("swift programming tutorial"))
-            XCTAssertTrue(result.suggestions.contains("swift programming examples"))
-            XCTAssertTrue(result.suggestions.contains("How does swift programming work?"))
-            XCTAssertTrue(result.suggestions.contains("swift programming best practices"))
-            XCTAssertTrue(result.suggestions.contains("swift programming alternatives"))
-        } catch {
-            // Network errors are acceptable in test environments without connectivity
-        }
-    }
-
-    // MARK: - Empty Query Tests
-
     func testSearchResultQueryIsPreserved() async throws {
         let result = try await SearchService.shared.search(
             query: "https://example.com",
@@ -140,20 +55,104 @@ final class SearchServiceTests: XCTestCase {
         )
         XCTAssertEqual(result.query, "https://example.com")
     }
-}
 
-// MARK: - SearchError Equatable conformance for testing
-extension SearchService.SearchError: Equatable {
-    static func == (lhs: SearchService.SearchError, rhs: SearchService.SearchError) -> Bool {
-        switch (lhs, rhs) {
-        case (.noAPIKey, .noAPIKey):
-            return true
-        case (.invalidURL, .invalidURL):
-            return true
-        case (.networkError(let a), .networkError(let b)):
-            return a == b
-        default:
-            return false
+    // MARK: - Search Error Tests
+
+    func testSearchErrorDescriptions() {
+        XCTAssertEqual(
+            SearchService.SearchError.noAPIKey.errorDescription,
+            "Please configure your API key in settings"
+        )
+        XCTAssertEqual(
+            SearchService.SearchError.invalidURL.errorDescription,
+            "Invalid URL format"
+        )
+        XCTAssertEqual(
+            SearchService.SearchError.networkError("timeout").errorDescription,
+            "Network error: timeout"
+        )
+    }
+
+    func testSearchErrorLocalizedDescription() {
+        let error: Error = SearchService.SearchError.noAPIKey
+        XCTAssertFalse(error.localizedDescription.isEmpty)
+    }
+
+    // MARK: - AI Search Without API Key
+
+    func testAISearchWithoutAPIKeyThrows() async {
+        UserDefaults.standard.removeObject(forKey: apiKeyName)
+
+        do {
+            _ = try await SearchService.shared.search(query: "test", mode: .ai)
+            XCTFail("Expected noAPIKey error")
+        } catch let error as SearchService.SearchError {
+            switch error {
+            case .noAPIKey:
+                break // Expected
+            default:
+                XCTFail("Expected .noAPIKey, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error type: \(error)")
+        }
+    }
+
+    // MARK: - Smart Search Mode Routing Tests
+    // Without an API key, queries that route to AI search must throw .noAPIKey.
+    // This validates the routing logic without making network calls.
+
+    func testSmartModeRoutesQuestionToAI() async {
+        UserDefaults.standard.removeObject(forKey: apiKeyName)
+
+        do {
+            _ = try await SearchService.shared.search(query: "what is Swift?", mode: .smart)
+            XCTFail("Expected noAPIKey error for question query in smart mode")
+        } catch let error as SearchService.SearchError {
+            switch error {
+            case .noAPIKey:
+                break // Correct: question was routed to AI
+            default:
+                XCTFail("Expected .noAPIKey, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error type: \(error)")
+        }
+    }
+
+    func testSmartModeRoutesHowQueryToAI() async {
+        UserDefaults.standard.removeObject(forKey: apiKeyName)
+
+        do {
+            _ = try await SearchService.shared.search(query: "how to build iOS apps", mode: .smart)
+            XCTFail("Expected noAPIKey error for 'how' query in smart mode")
+        } catch let error as SearchService.SearchError {
+            switch error {
+            case .noAPIKey:
+                break
+            default:
+                XCTFail("Expected .noAPIKey, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error type: \(error)")
+        }
+    }
+
+    func testSmartModeRoutesWhyQueryToAI() async {
+        UserDefaults.standard.removeObject(forKey: apiKeyName)
+
+        do {
+            _ = try await SearchService.shared.search(query: "why is the sky blue", mode: .smart)
+            XCTFail("Expected noAPIKey error for 'why' query in smart mode")
+        } catch let error as SearchService.SearchError {
+            switch error {
+            case .noAPIKey:
+                break
+            default:
+                XCTFail("Expected .noAPIKey, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error type: \(error)")
         }
     }
 }

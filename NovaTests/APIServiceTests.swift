@@ -74,7 +74,7 @@ final class APIServiceTests: XCTestCase {
 
     // MARK: - Search Without API Key
 
-    func testSearchWithoutAPIKeyThrows() async {
+    func testSearchWithoutAPIKeyThrowsMissingAPIKey() async {
         let service = APIService.shared
         let originalKey = service.apiKey
 
@@ -84,16 +84,15 @@ final class APIServiceTests: XCTestCase {
         do {
             _ = try await service.search("test query")
             XCTFail("Expected missingAPIKey error")
-        } catch {
-            XCTAssertTrue(error is APIError)
-            if let apiError = error as? APIError {
-                switch apiError {
-                case .missingAPIKey:
-                    break // Expected
-                default:
-                    XCTFail("Expected missingAPIKey, got \(apiError)")
-                }
+        } catch let error as APIError {
+            switch error {
+            case .missingAPIKey:
+                break // Expected
+            default:
+                XCTFail("Expected .missingAPIKey, got \(error)")
             }
+        } catch {
+            XCTFail("Expected APIError.missingAPIKey, got \(type(of: error)): \(error)")
         }
 
         // Restore
@@ -102,7 +101,7 @@ final class APIServiceTests: XCTestCase {
         }
     }
 
-    func testSummarizeWithoutAPIKeyThrows() async {
+    func testSummarizeWithoutAPIKeyThrowsMissingAPIKey() async {
         let service = APIService.shared
         let originalKey = service.apiKey
 
@@ -112,8 +111,15 @@ final class APIServiceTests: XCTestCase {
         do {
             _ = try await service.summarize("content", title: "title", url: "https://example.com")
             XCTFail("Expected missingAPIKey error")
+        } catch let error as APIError {
+            switch error {
+            case .missingAPIKey:
+                break // Expected
+            default:
+                XCTFail("Expected .missingAPIKey, got \(error)")
+            }
         } catch {
-            XCTAssertTrue(error is APIError)
+            XCTFail("Expected APIError.missingAPIKey, got \(type(of: error)): \(error)")
         }
 
         // Restore
