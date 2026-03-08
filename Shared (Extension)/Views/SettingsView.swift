@@ -1,5 +1,9 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 struct SettingsView: View {
     @StateObject private var apiService = APIService.shared
@@ -25,7 +29,7 @@ struct SettingsView: View {
             }
         }
         .frame(width: 400, height: 450)
-        .background(Color(uiColor: .systemBackground))
+        .background(Color(NSColor.windowBackgroundColor))
         .onAppear {
             apiKey = apiService.apiKey
         }
@@ -50,7 +54,7 @@ struct SettingsView: View {
             .controlSize(.small)
         }
         .padding()
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(Color(NSColor.controlBackgroundColor))
     }
     
     var apiKeySection: some View {
@@ -107,7 +111,7 @@ struct SettingsView: View {
                     .foregroundColor(.accentColor)
             }
             .padding()
-            .background(Color(uiColor: .secondarySystemBackground))
+            .background(Color(NSColor.controlBackgroundColor))
             .cornerRadius(8)
         }
     }
@@ -139,7 +143,7 @@ struct SettingsView: View {
                 }
             }
             .padding()
-            .background(Color(uiColor: .secondarySystemBackground))
+            .background(Color(NSColor.controlBackgroundColor))
             .cornerRadius(8)
         }
     }
@@ -189,7 +193,7 @@ struct SettingsView: View {
                 }
             }
             .padding()
-            .background(Color(uiColor: .secondarySystemBackground))
+            .background(Color(NSColor.controlBackgroundColor))
             .cornerRadius(8)
         }
     }

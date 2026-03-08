@@ -1,6 +1,10 @@
 import SwiftUI
 import SafariServices
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 struct PopupView: View {
     @StateObject private var apiService = APIService.shared
@@ -40,7 +44,7 @@ struct PopupView: View {
             }
         }
         .frame(width: 350, height: 500)
-        .background(Color(uiColor: .systemBackground))
+        .background(Color(NSColor.windowBackgroundColor))
         .sheet(isPresented: $showSettings) {
             SettingsView()
         }
@@ -70,7 +74,7 @@ struct PopupView: View {
             .help("Settings")
         }
         .padding()
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(Color(NSColor.controlBackgroundColor))
     }
     
     var pageInfoView: some View {
@@ -92,7 +96,7 @@ struct PopupView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(Color(NSColor.controlBackgroundColor))
         .cornerRadius(8)
     }
     
@@ -150,7 +154,7 @@ struct PopupView: View {
                 .lineSpacing(4)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(uiColor: .secondarySystemBackground))
+.background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(8)
                 .textSelection(.enabled)
         }
