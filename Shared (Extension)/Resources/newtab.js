@@ -479,64 +479,104 @@ class NovaApp {
      */
     displayResults(query, answer, sources) {
         const resultsSection = document.getElementById('resultsSection');
-        
-        resultsSection.innerHTML = `
-            <div class="result-card">
-                <div class="result-header">
-                    <h3>${this.escapeHtml(query)}</h3>
-                    <button class="add-to-collection" data-query="${this.escapeHtml(query)}" data-answer="${this.escapeHtml(answer)}">
-                        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-                            <path d="M2 2v12h12V4H9V2H2zm7 0v2h5l-5-2z"/>
-                        </svg>
-                    </button>
-                </div>
-                <div class="result-content">${this.formatAnswer(answer)}</div>
-                
-                ${sources.length > 0 ? `
-                    <div class="sources-section">
-                        <div class="sources-header">
-                            <span class="sources-label">Sources</span>
-                        </div>
-                        <div class="source-cards">
-                            ${sources.map(source => this.renderSourceCard(source)).join('')}
-                        </div>
-                    </div>
-                ` : ''}
-                
-                <div id="copilotSection"></div>
-            </div>
+        const resultCard = document.createElement('div');
+        resultCard.className = 'result-card';
+
+        const header = document.createElement('div');
+        header.className = 'result-header';
+
+        const title = document.createElement('h3');
+        title.textContent = query;
+        header.appendChild(title);
+
+        const addButton = document.createElement('button');
+        addButton.className = 'add-to-collection';
+        addButton.dataset.query = query;
+        addButton.dataset.answer = answer;
+        addButton.innerHTML = `
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M2 2v12h12V4H9V2H2zm7 0v2h5l-5-2z"/>
+            </svg>
         `;
-        
-        // Add to collection button
-        document.querySelector('.add-to-collection')?.addEventListener('click', (e) => {
-            this.showCollectionPicker(e.currentTarget.dataset.query, e.currentTarget.dataset.answer);
+        addButton.addEventListener('click', () => {
+            this.showCollectionPicker(query, answer);
         });
+        header.appendChild(addButton);
+        resultCard.appendChild(header);
+
+        const content = document.createElement('div');
+        content.className = 'result-content';
+        this.formatAnswerToElement(content, answer);
+        resultCard.appendChild(content);
+
+        if (sources.length > 0) {
+            const sourcesSection = document.createElement('div');
+            sourcesSection.className = 'sources-section';
+
+            const sourcesHeader = document.createElement('div');
+            sourcesHeader.className = 'sources-header';
+
+            const sourcesLabel = document.createElement('span');
+            sourcesLabel.className = 'sources-label';
+            sourcesLabel.textContent = 'Sources';
+            sourcesHeader.appendChild(sourcesLabel);
+            sourcesSection.appendChild(sourcesHeader);
+
+            const sourceCards = document.createElement('div');
+            sourceCards.className = 'source-cards';
+            sources.forEach(source => {
+                sourceCards.appendChild(this.createSourceCardElement(source));
+            });
+            sourcesSection.appendChild(sourceCards);
+            resultCard.appendChild(sourcesSection);
+        }
+
+        const copilotSection = document.createElement('div');
+        copilotSection.id = 'copilotSection';
+        resultCard.appendChild(copilotSection);
+
+        resultsSection.innerHTML = '';
+        resultsSection.appendChild(resultCard);
     }
 
     /**
-     * Renders a source card for citations
+     * Creates a source card element for citations using safe DOM methods
      * @param {string|{url: string, title?: string}} source - Source information
-     * @returns {string} HTML string for source card
+     * @returns {HTMLElement} Source card element
      */
-    renderSourceCard(source) {
+    createSourceCardElement(source) {
+        const link = document.createElement('a');
+        link.target = '_blank';
+        link.className = 'source-card';
+
+        let url, title;
         if (typeof source === 'string') {
-            const domain = this.extractDomain(source);
-            return `
-                <a href="${source}" target="_blank" class="source-card">
-                    <img src="https://www.google.com/s2/favicons?domain=${domain}&sz=32" class="source-icon" alt="">
-                    <div class="source-title">${domain}</div>
-                    <div class="source-domain">${this.truncate(source, 30)}</div>
-                </a>
-            `;
+            url = source;
+            title = this.extractDomain(source);
+        } else {
+            url = source.url || '#';
+            title = source.title || 'Source';
         }
-        
-        return `
-            <a href="${source.url || '#'}" target="_blank" class="source-card">
-                <img src="https://www.google.com/s2/favicons?domain=${this.extractDomain(source.url)}&sz=32" class="source-icon" alt="">
-                <div class="source-title">${this.escapeHtml(source.title || 'Source')}</div>
-                <div class="source-domain">${this.extractDomain(source.url)}</div>
-            </a>
-        `;
+
+        link.href = url;
+
+        const img = document.createElement('img');
+        img.src = `https://www.google.com/s2/favicons?domain=${this.extractDomain(url)}&sz=32`;
+        img.className = 'source-icon';
+        img.alt = '';
+        link.appendChild(img);
+
+        const titleDiv = document.createElement('div');
+        titleDiv.className = 'source-title';
+        titleDiv.textContent = title;
+        link.appendChild(titleDiv);
+
+        const domainDiv = document.createElement('div');
+        domainDiv.className = 'source-domain';
+        domainDiv.textContent = this.truncate(url, 30);
+        link.appendChild(domainDiv);
+
+        return link;
     }
 
     /**
@@ -902,17 +942,32 @@ class NovaApp {
     }
 
     /**
-     * Formats answer text with markdown-like syntax
+     * Formats answer text with markdown-like syntax using safe DOM methods
+     * @param {HTMLElement} container - The container element to populate
      * @param {string} text - The text to format
-     * @returns {string} HTML formatted text
+     * @returns {void}
      */
-    formatAnswer(text) {
-        return text
-            .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-            .replace(/\*(.*?)\*/g, '<em>$1</em>')
-            .replace(/\n\n/g, '</p><p>')
-            .replace(/^/, '<p>')
-            .replace(/$/, '</p>');
+    formatAnswerToElement(container, text) {
+        const paragraphs = text.split(/\n\n+/);
+        paragraphs.forEach(paragraphText => {
+            if (!paragraphText.trim()) return;
+            const p = document.createElement('p');
+            const parts = paragraphText.split(/(\*\*.*?\*\*|\*.*?\*)/);
+            parts.forEach(part => {
+                if (part.startsWith('**') && part.endsWith('**')) {
+                    const strong = document.createElement('strong');
+                    strong.textContent = part.slice(2, -2);
+                    p.appendChild(strong);
+                } else if (part.startsWith('*') && part.endsWith('*') && !part.startsWith('**')) {
+                    const em = document.createElement('em');
+                    em.textContent = part.slice(1, -1);
+                    p.appendChild(em);
+                } else {
+                    p.appendChild(document.createTextNode(part));
+                }
+            });
+            container.appendChild(p);
+        });
     }
 
     /**
