@@ -92,13 +92,18 @@ Nova/
 2. Select the "Nova (macOS)" scheme
 3. Build and run (⌘R)
 
-### Testing
-```bash
-# Run the preparation script
-./prepare_submission.sh
+Build the Release configuration from the command line:
 
-# Build for release
+```bash
 xcodebuild -scheme "Nova (macOS)" -configuration Release build
+```
+
+### Testing
+
+Run the `NovaTests` target on macOS:
+
+```bash
+xcodebuild -scheme "Nova (macOS)" -destination "platform=macOS" -only-testing:NovaTests test
 ```
 
 ## Contributing
