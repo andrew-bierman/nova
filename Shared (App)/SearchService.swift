@@ -6,13 +6,23 @@
 //
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 class SearchService {
     static let shared = SearchService()
-    private var apiKey: String { KeychainHelper.load(forKey: "perplexityAPIKey") ?? "" }
-    
-    private init() {}
-    
+    private let loadAPIKey: () -> String
+    private let send: (URLRequest) async throws -> (Data, URLResponse)
+
+    init(
+        loadAPIKey: @escaping () -> String = { KeychainHelper.load(forKey: "perplexityAPIKey") ?? "" },
+        send: @escaping (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    ) {
+        self.loadAPIKey = loadAPIKey
+        self.send = send
+    }
+
     enum SearchError: LocalizedError {
         case noAPIKey
         case invalidURL
@@ -76,58 +86,38 @@ class SearchService {
     }
     
     private func performAISearch(query: String) async throws -> SearchResult {
+        let apiKey = loadAPIKey()
         guard !apiKey.isEmpty else {
             throw SearchError.noAPIKey
         }
-        
-        let url = URL(string: "https://api.perplexity.ai/chat/completions")!
+
+        let url = URL(string: "https://api.perplexity.ai/v1/agent")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        
-        let body: [String: Any] = [
-            "model": "llama-3.1-sonar-small-128k-online",
-            "messages": [
-                ["role": "user", "content": query]
-            ],
-            "temperature": 0.2,
-            "top_p": 0.9,
-            "stream": false
-        ]
-        
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = try JSONEncoder().encode(["effort": "fast", "input": query])
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-
-        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+        let (data, response) = try await send(request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw SearchError.networkError("Invalid response format")
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
             throw SearchError.httpError(statusCode: httpResponse.statusCode)
         }
-
-        if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let choices = json["choices"] as? [[String: Any]],
-           let message = choices.first?["message"] as? [String: Any],
-           let content = message["content"] as? String {
-            
-            let citations = json["citations"] as? [String] ?? []
-            let sources = citations.compactMap { citation -> SearchSource? in
-                if let url = URL(string: citation) {
-                    return SearchSource(title: url.host ?? citation, url: url)
-                }
-                return nil
-            }
-            
-            return SearchResult(
-                query: query,
-                answer: content,
-                sources: sources,
-                suggestions: generateSuggestions(for: query)
-            )
+        guard let result = try? JSONDecoder().decode(AgentResponse.self, from: data),
+              !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SearchError.networkError("Invalid response format")
         }
-        
-        throw SearchError.networkError("Invalid response format")
+
+        return SearchResult(
+            query: query,
+            answer: result.answer,
+            sources: result.sources,
+            suggestions: generateSuggestions(for: query)
+        )
     }
-    
+
     private func performWebSearch(query: String) async throws -> SearchResult {
         // For web search, we'll use DuckDuckGo instant answer API (no key required)
         let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
@@ -137,7 +127,7 @@ class SearchService {
             throw SearchError.invalidURL
         }
         
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await send(URLRequest(url: url))
 
         if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
             throw SearchError.httpError(statusCode: httpResponse.statusCode)
@@ -224,5 +214,58 @@ class SearchService {
             "\(query) best practices",
             "\(query) alternatives"
         ]
+    }
+}
+
+private struct AgentResponse: Decodable {
+    let output: [Output]
+
+    struct Output: Decodable {
+        let content: [Content]?
+        let results: [Source]?
+
+        enum CodingKeys: String, CodingKey {
+            case type, role, content, results
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            switch try container.decode(String.self, forKey: .type) {
+            case "message" where try container.decode(String.self, forKey: .role) == "assistant":
+                content = try container.decode([Content].self, forKey: .content)
+                results = nil
+            case "search_results":
+                content = nil
+                results = try container.decode([Source].self, forKey: .results)
+            default:
+                content = nil
+                results = nil
+            }
+        }
+    }
+
+    struct Content: Decodable {
+        let type: String
+        let text: String?
+    }
+
+    struct Source: Decodable {
+        let url: String?
+    }
+
+    var answer: String {
+        output.flatMap { $0.content ?? [] }
+            .filter { $0.type == "output_text" }
+            .compactMap(\.text)
+            .joined()
+    }
+
+    var sources: [SearchSource] {
+        output.flatMap { $0.results ?? [] }.compactMap { source in
+            guard let value = source.url, let url = URL(string: value),
+                  let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  let host = url.host, !host.isEmpty else { return nil }
+            return SearchSource(title: host, url: url)
+        }
     }
 }

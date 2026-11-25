@@ -6,22 +6,17 @@
 //
 
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import Nova
 
 
 final class SearchServiceTests: XCTestCase {
 
-    private let apiKeyName = "nova_api_key"
-
-    override func setUp() {
-        super.setUp()
-        // Ensure no API key is set so AI-mode tests get predictable errors
-        UserDefaults.standard.removeObject(forKey: apiKeyName)
-    }
-
-    override func tearDown() {
-        UserDefaults.standard.removeObject(forKey: apiKeyName)
-        super.tearDown()
+    private let offlineSearch = SearchService(loadAPIKey: { "" }) { _ in
+        XCTFail("Unexpected request")
+        throw URLError(.notConnectedToInternet)
     }
 
     // MARK: - URL Detection Tests
@@ -29,7 +24,7 @@ final class SearchServiceTests: XCTestCase {
     /// URL inputs should be handled locally (no network call) by returning a navigation result.
 
     func testSearchWithFullURL() async throws {
-        let result = try await SearchService.shared.search(
+        let result = try await offlineSearch.search(
             query: "https://apple.com",
             mode: .smart
         )
@@ -40,7 +35,7 @@ final class SearchServiceTests: XCTestCase {
     }
 
     func testSearchWithURLWithPath() async throws {
-        let result = try await SearchService.shared.search(
+        let result = try await offlineSearch.search(
             query: "https://developer.apple.com/documentation",
             mode: .web
         )
@@ -50,7 +45,7 @@ final class SearchServiceTests: XCTestCase {
     }
 
     func testSearchResultQueryIsPreserved() async throws {
-        let result = try await SearchService.shared.search(
+        let result = try await offlineSearch.search(
             query: "https://example.com",
             mode: .smart
         )
@@ -59,10 +54,17 @@ final class SearchServiceTests: XCTestCase {
 
     func testBareWordIsNotTreatedAsURL() async throws {
         // "weather" should NOT be treated as URL navigation (issue #20)
-        let result = try await SearchService.shared.search(
-            query: "weather",
-            mode: .smart
-        )
+        let search = SearchService(loadAPIKey: { "" }) { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.host, "api.duckduckgo.com")
+            XCTAssertEqual(request.httpMethod, "GET")
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+            ))
+            return (Data(#"{"AbstractText":"Synthetic web answer"}"#.utf8), response)
+        }
+        let result = try await search.search(query: "weather", mode: .smart)
+        XCTAssertEqual(result.answer, "Synthetic web answer")
         XCTAssertFalse(
             result.answer.starts(with: "Navigating to"),
             "Bare word 'weather' should not be treated as a URL"
@@ -70,7 +72,7 @@ final class SearchServiceTests: XCTestCase {
     }
 
     func testDomainWithTLDIsTreatedAsURL() async throws {
-        let result = try await SearchService.shared.search(
+        let result = try await offlineSearch.search(
             query: "example.com",
             mode: .smart
         )
@@ -103,10 +105,8 @@ final class SearchServiceTests: XCTestCase {
     // MARK: - AI Search Without API Key
 
     func testAISearchWithoutAPIKeyThrows() async {
-        UserDefaults.standard.removeObject(forKey: apiKeyName)
-
         do {
-            _ = try await SearchService.shared.search(query: "test", mode: .ai)
+            _ = try await offlineSearch.search(query: "test", mode: .ai)
             XCTFail("Expected noAPIKey error")
         } catch let error as SearchService.SearchError {
             switch error {
@@ -125,10 +125,8 @@ final class SearchServiceTests: XCTestCase {
     // This validates the routing logic without making network calls.
 
     func testSmartModeRoutesQuestionToAI() async {
-        UserDefaults.standard.removeObject(forKey: apiKeyName)
-
         do {
-            _ = try await SearchService.shared.search(query: "what is Swift?", mode: .smart)
+            _ = try await offlineSearch.search(query: "what is Swift?", mode: .smart)
             XCTFail("Expected noAPIKey error for question query in smart mode")
         } catch let error as SearchService.SearchError {
             switch error {
@@ -143,10 +141,8 @@ final class SearchServiceTests: XCTestCase {
     }
 
     func testSmartModeRoutesHowQueryToAI() async {
-        UserDefaults.standard.removeObject(forKey: apiKeyName)
-
         do {
-            _ = try await SearchService.shared.search(query: "how to build iOS apps", mode: .smart)
+            _ = try await offlineSearch.search(query: "how to build iOS apps", mode: .smart)
             XCTFail("Expected noAPIKey error for 'how' query in smart mode")
         } catch let error as SearchService.SearchError {
             switch error {
@@ -161,10 +157,8 @@ final class SearchServiceTests: XCTestCase {
     }
 
     func testSmartModeRoutesWhyQueryToAI() async {
-        UserDefaults.standard.removeObject(forKey: apiKeyName)
-
         do {
-            _ = try await SearchService.shared.search(query: "why is the sky blue", mode: .smart)
+            _ = try await offlineSearch.search(query: "why is the sky blue", mode: .smart)
             XCTFail("Expected noAPIKey error for 'why' query in smart mode")
         } catch let error as SearchService.SearchError {
             switch error {

@@ -1,13 +1,26 @@
 import Foundation
+#if canImport(Combine)
+import Combine
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 class APIService: ObservableObject {
     static let shared = APIService()
 
     private static let keychainKey = "perplexityAPIKey"
     private let baseURL = "https://api.perplexity.ai"
+    private let sendSearch: (URLRequest) async throws -> (Data, URLResponse)
     @Published var apiKey: String
 
+    init(apiKey: String, sendSearch: @escaping (URLRequest) async throws -> (Data, URLResponse)) {
+        self.apiKey = apiKey
+        self.sendSearch = sendSearch
+    }
+
     private init() {
+        self.sendSearch = { try await URLSession.shared.data(for: $0) }
         // Migrate any key previously stored in UserDefaults to the Keychain.
         if let legacyKey = UserDefaults.standard.string(forKey: APIService.keychainKey), !legacyKey.isEmpty {
             KeychainHelper.save(legacyKey, forKey: APIService.keychainKey)
@@ -22,57 +35,25 @@ class APIService: ObservableObject {
         guard !apiKey.isEmpty else {
             throw APIError.missingAPIKey
         }
-        
-        guard let url = URL(string: "\(baseURL)/chat/completions") else {
-            throw APIError.invalidResponse
-        }
+
+        let url = URL(string: "\(baseURL)/v1/agent")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(["effort": "fast", "input": query])
 
-        let body: [String: Any] = [
-            "model": "sonar",
-            "messages": [
-                ["role": "user", "content": query]
-            ],
-            "temperature": 0.2,
-            "top_p": 0.9,
-            "max_tokens": 1024
-        ]
-        
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
+        let (data, response) = try await sendSearch(request)
         guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
+              (200..<300).contains(httpResponse.statusCode),
+              let result = try? JSONDecoder().decode(AgentResponse.self, from: data),
+              !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw APIError.invalidResponse
         }
-        
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let choices = json?["choices"] as? [[String: Any]]
-        let message = choices?.first?["message"] as? [String: Any]
-        let content = message?["content"] as? String ?? ""
-        
-        let citations = json?["citations"] as? [String] ?? []
-        
-        // Convert string citations to SearchSource objects
-        let sources = citations.compactMap { citation -> SearchSource? in
-            if let url = URL(string: citation) {
-                return SearchSource(title: url.host ?? citation, url: url)
-            }
-            return nil
-        }
-        
-        return SearchResult(
-            query: query,
-            answer: content,
-            sources: sources,
-            suggestions: []
-        )
+
+        return SearchResult(query: query, answer: result.answer, sources: result.sources, suggestions: [])
     }
-    
+
     func summarize(_ content: String, title: String, url pageURL: String) async throws -> PageSummary {
         guard !apiKey.isEmpty else {
             throw APIError.missingAPIKey
@@ -142,6 +123,59 @@ enum APIError: LocalizedError {
             return "Invalid response from server"
         case .networkError:
             return "Network connection error"
+        }
+    }
+}
+
+private struct AgentResponse: Decodable {
+    let output: [Output]
+
+    struct Output: Decodable {
+        let content: [Content]?
+        let results: [Source]?
+
+        enum CodingKeys: String, CodingKey {
+            case type, role, content, results
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            switch try container.decode(String.self, forKey: .type) {
+            case "message" where try container.decode(String.self, forKey: .role) == "assistant":
+                content = try container.decode([Content].self, forKey: .content)
+                results = nil
+            case "search_results":
+                content = nil
+                results = try container.decode([Source].self, forKey: .results)
+            default:
+                content = nil
+                results = nil
+            }
+        }
+    }
+
+    struct Content: Decodable {
+        let type: String
+        let text: String?
+    }
+
+    struct Source: Decodable {
+        let url: String?
+    }
+
+    var answer: String {
+        output.flatMap { $0.content ?? [] }
+            .filter { $0.type == "output_text" }
+            .compactMap(\.text)
+            .joined()
+    }
+
+    var sources: [SearchSource] {
+        output.flatMap { $0.results ?? [] }.compactMap { source in
+            guard let value = source.url, let url = URL(string: value),
+                  let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  let host = url.host, !host.isEmpty else { return nil }
+            return SearchSource(title: host, url: url)
         }
     }
 }
