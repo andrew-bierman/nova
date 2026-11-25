@@ -1,0 +1,22 @@
+name: PageSummary tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  page-summary:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run PageSummaryTests
+        run: |
+          xcodebuild test \
+            -project Nova.xcodeproj \
+            -scheme 'Nova (macOS)' \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_WORKSPACE/nova-derived-data" \
+            -only-testing:NovaTests/PageSummaryTests \
+            CODE_SIGNING_ALLOWED=NO
