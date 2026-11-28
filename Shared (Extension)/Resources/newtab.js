@@ -1,3 +1,5 @@
+import { NovaSearch, NovaStorage } from './nova-shared.js';
+
 // Nova - AI-Powered New Tab with Safari-style Interface
 
 /**
@@ -1007,13 +1009,6 @@ class NovaApp {
     }
 }
 
-// Initialize the app when DOM is ready
-// The shared utilities need to be loaded via script tag in HTML
 document.addEventListener('DOMContentLoaded', () => {
-    // Check if shared utilities are loaded
-    if (typeof NovaSearch === 'undefined' || typeof NovaStorage === 'undefined') {
-        console.error('Nova shared utilities not loaded. Make sure nova-shared.js is included in newtab.html');
-        return;
-    }
     new NovaApp();
 });

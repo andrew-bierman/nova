@@ -15,7 +15,7 @@
  */
 
 /** @class NovaSearch - Handles search logic and routing */
-class NovaSearch {
+export class NovaSearch {
     constructor() {
         /** @type {Object.<string, string>} Map of site shortcuts to URLs */
         this.commonSites = {
@@ -200,43 +200,63 @@ class NovaSearch {
      * @throws {Error} If API key is missing or request fails
      */
     async performAISearch(query, apiKey) {
-        if (!apiKey) {
-            throw new Error('API key required for AI search');
-        }
-        
-        const response = await fetch('https://api.perplexity.ai/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${apiKey}`
-            },
-            body: JSON.stringify({
-                model: 'sonar',
-                messages: [
-                    { role: 'user', content: query }
-                ],
-                temperature: 0.2,
-                top_p: 0.9,
-                max_tokens: 1024
-            })
-        });
-        
-        if (!response.ok) {
-            const errorText = await response.text();
-            throw new Error(`API request failed: ${response.status}`);
-        }
-        
-        const data = await response.json();
-        
-        if (!data.choices || !data.choices[0] || !data.choices[0].message) {
-            throw new Error('Invalid API response format');
-        }
-        
-        return {
-            answer: data.choices[0].message.content,
-            sources: data.citations || data.search_results || []
-        };
+        return requestAISearch(query, apiKey);
     }
+}
+
+export async function requestAISearch(query, apiKey) {
+    if (!apiKey) {
+        throw new Error('API key required for AI search');
+    }
+
+    const response = await fetch('https://api.perplexity.ai/v1/agent', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({ effort: 'fast', input: query })
+    });
+
+    if (!response.ok) {
+        throw new Error(`API request failed: ${response.status}`);
+    }
+
+    const data = await response.json();
+    if (!Array.isArray(data?.output)) {
+        throw new Error('Invalid API response format');
+    }
+
+    const text = [];
+    const sources = [];
+    for (const item of data.output) {
+        if (item?.type === 'message' && item.role === 'assistant' && Array.isArray(item.content)) {
+            for (const part of item.content) {
+                if (part?.type === 'output_text' && typeof part.text === 'string') {
+                    text.push(part.text);
+                }
+            }
+        }
+        if (item?.type === 'search_results' && Array.isArray(item.results)) {
+            for (const result of item.results) {
+                if (typeof result?.url !== 'string') continue;
+                try {
+                    const { protocol, hostname } = new URL(result.url);
+                    if (hostname && (protocol === 'https:' || protocol === 'http:')) {
+                        sources.push(result.url);
+                    }
+                } catch {
+                    // Ignore invalid source URLs.
+                }
+            }
+        }
+    }
+
+    const answer = text.join('');
+    if (!answer.trim()) {
+        throw new Error('Invalid API response format');
+    }
+    return { answer, sources };
 }
 
 /**
@@ -268,7 +288,7 @@ class NovaSearch {
  */
 
 /** @class NovaStorage - Handles data persistence */
-class NovaStorage {
+export class NovaStorage {
     /**
      * Gets all favorites from storage
      * @returns {Promise<Favorite[]>} Array of favorites
@@ -470,9 +490,4 @@ class NovaStorage {
             return url;
         }
     }
-}
-
-// Export for use in other files
-if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { NovaSearch, NovaStorage };
 }

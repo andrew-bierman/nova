@@ -1,3 +1,5 @@
+import { requestAISearch } from './nova-shared.js';
+
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     console.log("Received request: ", request);
 
@@ -122,44 +124,7 @@ async function handleSearch(query) {
             return { error: 'API key not configured' };
         }
 
-        console.log('API key configured:', !!perplexityAPIKey);
-
-        const response = await fetch('https://api.perplexity.ai/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${perplexityAPIKey}`
-            },
-            body: JSON.stringify({
-                model: 'sonar',
-                messages: [
-                    { role: 'user', content: query }
-                ],
-                temperature: 0.2,
-                top_p: 0.9,
-                max_tokens: 1024
-            })
-        });
-        
-        console.log('API Response status:', response.status);
-        
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error('API Error:', errorText);
-            throw new Error(`API request failed: ${response.status} - ${errorText}`);
-        }
-        
-        const result = await response.json();
-        console.log('API Result:', result);
-        
-        if (!result.choices || !result.choices[0] || !result.choices[0].message) {
-            throw new Error('Invalid API response format');
-        }
-        
-        return {
-            answer: result.choices[0].message.content,
-            sources: result.citations || result.search_results || []
-        };
+        return await requestAISearch(query, perplexityAPIKey);
     } catch (error) {
         console.error('Search error:', error);
         return { error: error.message };
