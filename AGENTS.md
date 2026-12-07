@@ -1,0 +1,7 @@
+# Nova maintainer notes
+
+- Use an isolated worktree from freshly fetched `origin/main`. Verify the worktree path, clean status, and base SHA before editing. The factory launcher checkout can contain local work.
+- Run `node --test Tests/agent-search.test.mjs` for portable search and summary coverage, then `git diff --check origin/main...HEAD` on the commit to be reviewed. The portable suite mocks Perplexity requests and runs without a live key or Safari.
+- On macOS, use the shared `Nova (macOS)` scheme. To prove `PageSummaryTests` ran, check target membership and collect Xcode output or an `.xcresult` with the case names. The December 7 baseline excludes the file from `NovaTests`. PR #41 changes membership. Its historical `page-summary` job failed before its first runner step. Record the tested SHA with any run. [PR #41](https://github.com/andrew-bierman/nova/pull/41)
+- A `PageSummary` fix covers part of issue #1. Check persisted IDs for `Collection` and `Favorite` before closing it. Preserve stored summary IDs when changing the model. [Issue #1](https://github.com/andrew-bierman/nova/issues/1)
+- The macOS host scheme packages the Safari extension. Follow the runbook for native commands, signing both targets, checking the embedded extension, and testing the development-signed and installed TestFlight builds. Andrew owns Apple account actions and release approval. [Release runbook](docs/RELEASING.md) · [Go-live roadmap](docs/ROADMAP.md)
