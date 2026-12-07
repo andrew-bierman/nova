@@ -65,6 +65,7 @@ final class PageSummaryTests: XCTestCase {
         decoder.dateDecodingStrategy = .iso8601
         let decoded = try decoder.decode(PageSummary.self, from: data)
 
+        XCTAssertEqual(decoded.id, original.id)
         XCTAssertEqual(decoded.url, original.url)
         XCTAssertEqual(decoded.title, original.title)
         XCTAssertEqual(decoded.summary, original.summary)
@@ -86,6 +87,7 @@ final class PageSummaryTests: XCTestCase {
         decoder.dateDecodingStrategy = .iso8601
         let summary = try decoder.decode(PageSummary.self, from: json)
 
+        XCTAssertEqual(summary.id.uuidString, "550E8400-E29B-41D4-A716-446655440000")
         XCTAssertEqual(summary.url, "https://swift.org")
         XCTAssertEqual(summary.title, "Swift Language")
         XCTAssertEqual(summary.summary, "Swift is a programming language.")
