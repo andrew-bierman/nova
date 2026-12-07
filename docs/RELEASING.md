@@ -50,6 +50,8 @@ xcodebuild build -project Nova.xcodeproj -scheme 'Nova (macOS)' \
 
 In Xcode select `Nova (macOS)`, use the local Mac destination, and choose **Product > Run** with development signing. Verify Safari sees the embedded extension and run the smoke below. Attach the smoke outcome to the candidate SHA before upload.
 
+During Mac qualification, verify the native app's API-key refresh. If Nova opens in the minimal host view, click the star seven times in quick succession, choose **Enable** in the **Developer Mode** dialog, and reopen Nova after it quits. In **Nova > Settings > API Configuration**, enter an authorized Perplexity test key. Select **AI** in Nova and confirm a search returns an answer. Clear the key in the same settings field, then run a new AI search without relaunching. Expect **Please configure your API key in settings**. Restore the test key and confirm a fresh search returns an answer, still without relaunching. Record the three outcomes against the candidate SHA and omit the key itself. [Issue #16](https://github.com/andrew-bierman/nova/issues/16)
+
 ## Archive and distribute
 
 Andrew handles authenticated actions or expressly authorizes a delegate. Record each checkpoint against the qualified SHA and keep signing, validation, upload and processing evidence together.
@@ -67,11 +69,12 @@ Use `codesign --verify --strict` and `codesign -d --entitlements :-` on both arc
 
 Run this sequence on both the development-signed candidate and the installed TestFlight build. Make sure Safari is using the expected copy of Nova when both are present.
 
-1. Launch Nova. In **Safari > Settings > Extensions**, enable Nova in the test profile and confirm the toolbar popup opens.
-2. Open a new tab and confirm Nova's new tab page loads. Run a web search and confirm it reaches web results.
-3. Set an authorized Perplexity test key in Nova. Run an AI search and confirm it renders an answer. If testing a key change, record whether search picks up the new key without relaunching. [Issue #16](https://github.com/andrew-bierman/nova/issues/16)
-4. Summarize a public test page. Confirm the popup shows the result and the saved summary is accessible after quitting and reopening Nova and Safari.
-5. Record the source SHA for the development build or the installed version/build for TestFlight, macOS and Safari versions, the public test URL, each outcome, and any defects. [Running a Safari web extension](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
+1. Launch Nova. In **Safari > Settings > Extensions**, enable Nova in a clean test profile and confirm the toolbar popup opens.
+2. Open a new tab. Enter an authorized Perplexity test key at Nova's welcome prompt and select **Save & Start**. Confirm the page reloads and the search box is usable.
+3. Select **Web** in Nova's new tab, run a search, and confirm it opens web results. Open a fresh Nova tab, select **AI**, and confirm a query renders an answer using the extension's new-tab key.
+4. Check the toolbar popup's key setup separately. **Settings > Save Key** stores a session key for the popup. Keep authenticated popup smoke pending until the qualification owner verifies with a dummy value that the candidate's key-save path keeps it out of logs. The reviewed background handler logs the full save request. Once verified, save an authorized test key through the popup, open a public test page, select **Summarize Page**, and confirm the popup renders a summary.
+5. Record summary persistence as an open qualification gate. The reviewed popup displays the summary and offers copying. The qualification owner closes the gate by documenting a supported save path and showing that the same saved summary can be reopened after quitting and reopening Nova and Safari on both builds.
+6. Record the source SHA for the development build or the installed version/build for TestFlight, macOS and Safari versions, the public test URL, and the outcome or blocker for each check. Keep test keys out of the evidence. [Running a Safari web extension](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
 
 ## Public release
 
