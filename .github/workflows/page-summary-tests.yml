@@ -1,13 +1,33 @@
 name: PageSummary tests
 
+# Public CI runs on all refs. Private macOS jobs require manual dispatch on main.
 on:
+  push:
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  portable:
+    if: ${{ toJSON(github.event.repository.private) == 'false' || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test Tests/agent-search.test.mjs
+
   page-summary:
+    if: ${{ toJSON(github.event.repository.private) == 'false' || (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch') }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
