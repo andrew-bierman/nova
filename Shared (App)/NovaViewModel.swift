@@ -22,6 +22,10 @@ class NovaViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     
     init() {
+        if let savedMode = UserDefaults.standard.string(forKey: "nova_default_mode"),
+           let mode = SearchMode(rawValue: savedMode) {
+            searchMode = mode
+        }
         loadUserData()
     }
     
