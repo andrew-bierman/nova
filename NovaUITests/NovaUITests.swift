@@ -28,6 +28,9 @@ import XCTest
         app.terminate()
         app.launch()
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let web = app.segmentedControls.buttons["Web"]
+        XCTAssertTrue(web.waitForExistence(timeout: 5))
+        XCTAssertTrue(web.isSelected, "New searches should use the saved default mode")
         settings.tap()
         XCTAssertTrue(key.waitForExistence(timeout: 5))
         XCTAssertTrue(selected.evaluate(with: mode), "The saved preference must survive a cold launch")
