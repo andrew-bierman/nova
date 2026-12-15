@@ -130,6 +130,46 @@ final class NovaModelsTests: XCTestCase {
         XCTAssertTrue(decoded.queries.isEmpty)
     }
 
+    func testCollectionDecodesAndResavesPersistedID() throws {
+        let fixture = Data("""
+        [
+            {
+                "id": "F1A2B3C4-5689-4ABC-8DEF-1234567890AB",
+                "name": "Research",
+                "emoji": "📚",
+                "queries": ["Swift Codable", "UUID persistence"],
+                "createdAt": 12345.5
+            }
+        ]
+        """.utf8)
+        let expectedID = try XCTUnwrap(UUID(uuidString: "F1A2B3C4-5689-4ABC-8DEF-1234567890AB"))
+        let decoder = JSONDecoder()
+        let decoded = try decoder.decode([Collection].self, from: fixture)
+        let saved = try JSONEncoder().encode(decoded)
+        let redecoded = try decoder.decode([Collection].self, from: saved)
+
+        for records in [decoded, redecoded] {
+            XCTAssertEqual(records.count, 1)
+            let collection = try XCTUnwrap(records.first)
+            XCTAssertEqual(collection.id, expectedID)
+            XCTAssertEqual(collection.name, "Research")
+            XCTAssertEqual(collection.emoji, "📚")
+            XCTAssertEqual(collection.queries, ["Swift Codable", "UUID persistence"])
+            XCTAssertEqual(collection.createdAt, Date(timeIntervalSinceReferenceDate: 12_345.5))
+        }
+    }
+
+    func testNewCollectionIDsSurviveRoundTrip() throws {
+        let first = Collection(name: "Research", emoji: "📚")
+        let second = Collection(name: "Research", emoji: "📚")
+        XCTAssertNotEqual(first.id, second.id)
+
+        let saved = try JSONEncoder().encode([first, second])
+        let decoded = try JSONDecoder().decode([Collection].self, from: saved)
+
+        XCTAssertEqual(decoded.map(\.id), [first.id, second.id])
+    }
+
     // MARK: - Favorite Tests
 
     func testFavoriteCodable() throws {
@@ -161,5 +201,45 @@ final class NovaModelsTests: XCTestCase {
         let decoded = try JSONDecoder().decode(Favorite.self, from: data)
 
         XCTAssertEqual(decoded.url.absoluteString, url.absoluteString)
+    }
+
+    func testFavoriteDecodesAndResavesPersistedIDWithoutEmoji() throws {
+        let fixture = Data("""
+        [
+            {
+                "id": "0A9B8C7D-6543-4210-9ABC-DEF012345678",
+                "title": "Nova Guide",
+                "url": "https://example.com/docs/nova?section=collections&sort=recent",
+                "addedAt": 65432.25
+            }
+        ]
+        """.utf8)
+        let expectedID = try XCTUnwrap(UUID(uuidString: "0A9B8C7D-6543-4210-9ABC-DEF012345678"))
+        let decoder = JSONDecoder()
+        let decoded = try decoder.decode([Favorite].self, from: fixture)
+        let saved = try JSONEncoder().encode(decoded)
+        let redecoded = try decoder.decode([Favorite].self, from: saved)
+
+        for records in [decoded, redecoded] {
+            XCTAssertEqual(records.count, 1)
+            let favorite = try XCTUnwrap(records.first)
+            XCTAssertEqual(favorite.id, expectedID)
+            XCTAssertEqual(favorite.title, "Nova Guide")
+            XCTAssertEqual(favorite.url.absoluteString, "https://example.com/docs/nova?section=collections&sort=recent")
+            XCTAssertNil(favorite.emoji)
+            XCTAssertEqual(favorite.addedAt, Date(timeIntervalSinceReferenceDate: 65_432.25))
+        }
+    }
+
+    func testNewFavoriteIDsSurviveRoundTrip() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com"))
+        let first = Favorite(title: "Example", url: url)
+        let second = Favorite(title: "Example", url: url)
+        XCTAssertNotEqual(first.id, second.id)
+
+        let saved = try JSONEncoder().encode([first, second])
+        let decoded = try JSONDecoder().decode([Favorite].self, from: saved)
+
+        XCTAssertEqual(decoded.map(\.id), [first.id, second.id])
     }
 }
