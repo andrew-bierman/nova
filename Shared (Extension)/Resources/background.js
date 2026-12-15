@@ -1,7 +1,6 @@
 import { requestAISearch } from './nova-shared.js';
 
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    console.log("Received request: ", request);
 
     if (request.action === "getPageContent") {
         browser.tabs.query({ active: true, currentWindow: true }).then(tabs => {
@@ -13,29 +12,29 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         });
         return true;
     }
-    
+
     if (request.action === "summarize") {
         handleSummarization(request.data).then(sendResponse);
         return true;
     }
-    
+
     if (request.action === "search" || request.action === "askAI") {
         handleSearch(request.query).then(sendResponse);
         return true;
     }
-    
+
     if (request.action === "saveAPIKey") {
         browser.storage.session.set({ perplexityAPIKey: request.apiKey })
             .then(() => sendResponse({ success: true }));
         return true;
     }
-    
+
     if (request.action === "getAPIKey") {
         browser.storage.session.get(['perplexityAPIKey'])
             .then(result => sendResponse({ apiKey: result.perplexityAPIKey }));
         return true;
     }
-    
+
     if (request.action === "checkNewTabStatus") {
         // Check if new tab override is working
         checkNewTabOverride().then(sendResponse);
@@ -48,7 +47,7 @@ async function checkNewTabOverride() {
         // Try to create a test tab to see if our new tab page loads
         const manifest = browser.runtime.getManifest();
         const hasNewTabOverride = manifest.chrome_url_overrides && manifest.chrome_url_overrides.newtab;
-        
+
         return { 
             enabled: hasNewTabOverride,
             url: hasNewTabOverride ? browser.runtime.getURL(manifest.chrome_url_overrides.newtab) : null
@@ -66,7 +65,6 @@ async function handleSummarization(data) {
             return { error: 'API key not configured' };
         }
 
-        console.log('API key configured:', !!perplexityAPIKey);
 
         const response = await fetch('https://api.perplexity.ai/chat/completions', {
             method: 'POST',
@@ -90,29 +88,24 @@ async function handleSummarization(data) {
                 max_tokens: 512
             })
         });
-        
-        console.log('API Response status:', response.status);
-        
+
+
         if (!response.ok) {
-            const errorText = await response.text();
-            console.error('API Error:', errorText);
-            throw new Error(`API request failed: ${response.status} - ${errorText}`);
+            throw new Error(`API request failed: ${response.status}`);
         }
-        
+
         const result = await response.json();
-        console.log('API Result:', result);
-        
+
         if (!result.choices || !result.choices[0] || !result.choices[0].message) {
             throw new Error('Invalid API response format');
         }
-        
+
         return {
             summary: result.choices[0].message.content,
             title: data.title,
             url: data.url
         };
     } catch (error) {
-        console.error('Summarization error:', error);
         return { error: error.message };
     }
 }
@@ -126,7 +119,6 @@ async function handleSearch(query) {
 
         return await requestAISearch(query, perplexityAPIKey);
     } catch (error) {
-        console.error('Search error:', error);
         return { error: error.message };
     }
 }
