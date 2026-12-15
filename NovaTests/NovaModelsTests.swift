@@ -107,17 +107,78 @@ final class NovaModelsTests: XCTestCase {
         XCTAssertNotEqual(r1.id, r2.id)
     }
 
+    func testPersistedSearchHistoryPreservesResultAndSourceIDs() throws {
+        let resultID = try XCTUnwrap(UUID(uuidString: "d0f2dfbf-b92e-4188-a75a-1daa702b9dc4"))
+        let sourceID = try XCTUnwrap(UUID(uuidString: "fba3ad13-7d2b-40b3-9666-756fbc67c137"))
+        let json = """
+        [{
+            "id": "\(resultID.uuidString.lowercased())",
+            "query": "swift documentation",
+            "answer": "Swift has an online language guide.",
+            "sources": [{
+                "id": "\(sourceID.uuidString.lowercased())",
+                "title": "Swift Language Guide",
+                "url": "https://example.com/swift",
+                "domain": "example.com"
+            }],
+            "suggestions": ["swift collections"],
+            "timestamp": 720000000
+        }]
+        """
+
+        let history = try JSONDecoder().decode([SearchResult].self, from: Data(json.utf8))
+        let result = try XCTUnwrap(history.first)
+        let source = try XCTUnwrap(result.sources.first)
+        XCTAssertEqual(result.id, resultID)
+        XCTAssertEqual(source.id, sourceID)
+
+        let data = try JSONEncoder().encode(history)
+        let records = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let encodedResult = try XCTUnwrap(records.first)
+        let sources = try XCTUnwrap(encodedResult["sources"] as? [[String: Any]])
+        let encodedSource = try XCTUnwrap(sources.first)
+        XCTAssertEqual((encodedResult["id"] as? String).flatMap(UUID.init(uuidString:)), resultID)
+        XCTAssertEqual((encodedSource["id"] as? String).flatMap(UUID.init(uuidString:)), sourceID)
+    }
+
     // MARK: - Collection Tests
 
-    func testCollectionCodable() throws {
-        let collection = Collection(name: "Research", emoji: "📚", queries: ["swift", "ios"])
+    func testPersistedCollectionKeepsIDAndFields() throws {
+        let id = try XCTUnwrap(UUID(uuidString: "e73e3fcb-44ca-4890-963d-d3e9a9f712d5"))
+        let json = """
+        [{
+            "id": "\(id.uuidString.lowercased())",
+            "name": "Research",
+            "emoji": "📚",
+            "queries": ["swift", "ios"],
+            "createdAt": 720000000.5
+        }]
+        """
 
-        let data = try JSONEncoder().encode(collection)
-        let decoded = try JSONDecoder().decode(Collection.self, from: data)
+        let collections = try JSONDecoder().decode([Collection].self, from: Data(json.utf8))
+        let collection = try XCTUnwrap(collections.first)
+        XCTAssertEqual(collection.id, id)
+        XCTAssertEqual(collection.name, "Research")
+        XCTAssertEqual(collection.emoji, "📚")
+        XCTAssertEqual(collection.queries, ["swift", "ios"])
+        XCTAssertEqual(collection.createdAt, Date(timeIntervalSinceReferenceDate: 720000000.5))
 
-        XCTAssertEqual(decoded.name, "Research")
-        XCTAssertEqual(decoded.emoji, "📚")
-        XCTAssertEqual(decoded.queries, ["swift", "ios"])
+        let data = try JSONEncoder().encode(collections)
+        let records = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let encoded = try XCTUnwrap(records.first)
+        XCTAssertEqual((encoded["id"] as? String).flatMap(UUID.init(uuidString:)), id)
+        XCTAssertEqual(encoded["name"] as? String, "Research")
+        XCTAssertEqual(encoded["emoji"] as? String, "📚")
+        XCTAssertEqual(encoded["queries"] as? [String], ["swift", "ios"])
+        XCTAssertEqual(encoded["createdAt"] as? Double, 720000000.5)
+    }
+
+    func testNewCollectionsWithMatchingFieldsHaveDistinctIDs() {
+        let date = Date(timeIntervalSinceReferenceDate: 720000000)
+        let first = Collection(name: "Research", emoji: "📚", queries: ["swift"], createdAt: date)
+        let second = Collection(name: "Research", emoji: "📚", queries: ["swift"], createdAt: date)
+
+        XCTAssertNotEqual(first.id, second.id)
     }
 
     func testCollectionEmptyQueries() throws {
@@ -132,15 +193,44 @@ final class NovaModelsTests: XCTestCase {
 
     // MARK: - Favorite Tests
 
-    func testFavoriteCodable() throws {
-        let favorite = Favorite(title: "Example", url: URL(string: "https://example.com")!, emoji: "⭐")
+    func testPersistedFavoriteKeepsIDAndFields() throws {
+        let id = try XCTUnwrap(UUID(uuidString: "2323f5e0-37ff-430c-8c79-2258b707fc4a"))
+        let url = try XCTUnwrap(URL(string: "https://example.com/articles?tag=swift"))
+        let json = """
+        [{
+            "id": "\(id.uuidString.lowercased())",
+            "title": "Example",
+            "url": "\(url.absoluteString)",
+            "emoji": "⭐",
+            "addedAt": 720000001.25
+        }]
+        """
 
-        let data = try JSONEncoder().encode(favorite)
-        let decoded = try JSONDecoder().decode(Favorite.self, from: data)
+        let favorites = try JSONDecoder().decode([Favorite].self, from: Data(json.utf8))
+        let favorite = try XCTUnwrap(favorites.first)
+        XCTAssertEqual(favorite.id, id)
+        XCTAssertEqual(favorite.title, "Example")
+        XCTAssertEqual(favorite.url, url)
+        XCTAssertEqual(favorite.emoji, "⭐")
+        XCTAssertEqual(favorite.addedAt, Date(timeIntervalSinceReferenceDate: 720000001.25))
 
-        XCTAssertEqual(decoded.title, "Example")
-        XCTAssertEqual(decoded.url, URL(string: "https://example.com")!)
-        XCTAssertEqual(decoded.emoji, "⭐")
+        let data = try JSONEncoder().encode(favorites)
+        let records = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let encoded = try XCTUnwrap(records.first)
+        XCTAssertEqual((encoded["id"] as? String).flatMap(UUID.init(uuidString:)), id)
+        XCTAssertEqual(encoded["title"] as? String, "Example")
+        XCTAssertEqual(encoded["url"] as? String, url.absoluteString)
+        XCTAssertEqual(encoded["emoji"] as? String, "⭐")
+        XCTAssertEqual(encoded["addedAt"] as? Double, 720000001.25)
+    }
+
+    func testNewFavoritesWithMatchingFieldsHaveDistinctIDs() throws {
+        let date = Date(timeIntervalSinceReferenceDate: 720000000)
+        let url = try XCTUnwrap(URL(string: "https://example.com"))
+        let first = Favorite(title: "Example", url: url, emoji: "⭐", addedAt: date)
+        let second = Favorite(title: "Example", url: url, emoji: "⭐", addedAt: date)
+
+        XCTAssertNotEqual(first.id, second.id)
     }
 
     func testFavoriteWithNilEmoji() throws {
