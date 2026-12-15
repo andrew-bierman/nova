@@ -121,7 +121,14 @@ class SearchService {
     private func performWebSearch(query: String) async throws -> SearchResult {
         // For web search, we'll use DuckDuckGo instant answer API (no key required)
         let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let urlString = "https://api.duckduckgo.com/?q=\(encodedQuery)&format=json&no_html=1"
+        var origin = "https://api.duckduckgo.com"
+        #if DEBUG && targetEnvironment(simulator)
+        if let rawPort = ProcessInfo.processInfo.environment["NOVA_WEB_TEST_PORT"],
+           let port = UInt16(rawPort), port > 0 {
+            origin = "http://127.0.0.1:\(port)"
+        }
+        #endif
+        let urlString = "\(origin)/?q=\(encodedQuery)&format=json&no_html=1"
         
         guard let url = URL(string: urlString) else {
             throw SearchError.invalidURL
