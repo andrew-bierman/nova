@@ -120,6 +120,48 @@ final class SearchServiceTests: XCTestCase {
         }
     }
 
+    func testAISearchUsesLatestAPIKeyOnSameService() async throws {
+        var apiKey = ""
+        var authorizationHeaders: [String?] = []
+        let fixture = Data("""
+        {"output":[{"type":"message","role":"assistant","content":[
+          {"type":"output_text","text":"Synthetic Agent answer"}
+        ]}]}
+        """.utf8)
+
+        let search = SearchService(loadAPIKey: { apiKey }) { request in
+            authorizationHeaders.append(request.value(forHTTPHeaderField: "Authorization"))
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.absoluteString, "https://api.perplexity.ai/v1/agent")
+            XCTAssertEqual(request.httpMethod, "POST")
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+            ))
+            return (fixture, response)
+        }
+
+        do {
+            _ = try await search.search(query: "what is Nova?", mode: .ai)
+            XCTFail("Expected a missing API key error")
+        } catch {
+            guard case .noAPIKey = error as? SearchService.SearchError else {
+                return XCTFail("Expected missing API key, got \(error)")
+            }
+            XCTAssertEqual(error.localizedDescription, "Please configure your API key in settings")
+        }
+        XCTAssertTrue(authorizationHeaders.isEmpty)
+
+        apiKey = "synthetic-key-a"
+        let aiResult = try await search.search(query: "what is Nova?", mode: .ai)
+        XCTAssertEqual(authorizationHeaders, ["Bearer synthetic-key-a"])
+        XCTAssertEqual(aiResult.answer, "Synthetic Agent answer")
+
+        apiKey = "synthetic-key-b"
+        let smartResult = try await search.search(query: "what is Swift?", mode: .smart)
+        XCTAssertEqual(authorizationHeaders, ["Bearer synthetic-key-a", "Bearer synthetic-key-b"])
+        XCTAssertEqual(smartResult.answer, "Synthetic Agent answer")
+    }
+
     // MARK: - Smart Search Mode Routing Tests
     // Without an API key, queries that route to AI search must throw .noAPIKey.
     // This validates the routing logic without making network calls.
