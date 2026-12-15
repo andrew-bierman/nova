@@ -34,6 +34,7 @@ class NovaViewModel: ObservableObject {
         guard !searchQuery.isEmpty else { return }
         
         isLoading = true
+        currentResult = nil
         errorMessage = nil
         
         Task {
