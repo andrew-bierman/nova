@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "app": {
+    "name": "Nova",
+    "scheme": "Nova (macOS)",
+    "bundle_id": "andrewbierman.nova"
+  },
+  "background": {
+    "gradient": [
+      "#1B153B",
+      "#362475",
+      "#5246AE"
+    ]
+  },
+  "targets": {
+    "macos": {
+      "label": "Mac Desktop",
+      "width": 2880,
+      "height": 1800,
+      "corner_radius": 32,
+      "bezel_width": 12,
+      "device_family": "mac"
+    }
+  },
+  "slides": [
+    {
+      "id": "setup",
+      "filename": "01-setup.png",
+      "title": "Bring Nova to Safari",
+      "subtitle": "Enable the extension to search from a new tab.",
+      "accent": "#C4B5FD"
+    }
+  ]
+}

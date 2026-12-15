@@ -135,3 +135,6 @@ Copyright © 2025 Nova. All rights reserved.
 <div align="center">
   Made with ❤️ for the Safari community
 </div>
+## App Store screenshot
+
+Run `bash scripts/app_store_screenshots.sh` on a clean Mac test account with Xcode, uv and Screen Recording access. The script builds the macOS host in Release, captures only its new setup window and frames it at 2880 × 1800 in `docs/app-store/screenshots/macos`. Review the image before committing. The iOS app is outside the current release.
