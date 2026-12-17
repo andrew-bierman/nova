@@ -20,6 +20,8 @@ class NovaViewModel: ObservableObject {
     @Published var errorMessage: String?
     
     private var cancellables = Set<AnyCancellable>()
+    private var searchTask: Task<Void, Never>?
+    private var searchGeneration = 0
     
     init() {
         if let savedMode = UserDefaults.standard.string(forKey: "nova_default_mode"),
@@ -31,39 +33,43 @@ class NovaViewModel: ObservableObject {
     
     // MARK: - Search
     func performSearch() {
-        guard !searchQuery.isEmpty else { return }
+        let query = searchQuery
+        let mode = searchMode
+        guard !query.isEmpty else { return }
+
+        searchTask?.cancel()
+        searchGeneration += 1
+        let generation = searchGeneration
         
         isLoading = true
         currentResult = nil
         errorMessage = nil
         
-        Task {
+        searchTask = Task {
             do {
-                let result = try await SearchService.shared.search(query: searchQuery, mode: searchMode)
+                let result = try await SearchService.shared.search(query: query, mode: mode)
+                guard !Task.isCancelled, self.searchGeneration == generation else { return }
+
+                self.currentResult = result
+                self.searchHistory.insert(result, at: 0)
+                self.isLoading = false
+                self.saveSearchHistory()
                 
-                await MainActor.run {
-                    self.currentResult = result
-                    self.searchHistory.insert(result, at: 0)
-                    self.isLoading = false
-                    self.saveSearchHistory()
-                    
-                    // If it's a URL navigation, open it
-                    if result.sources.count == 1, 
-                       result.answer.starts(with: "Navigating to") {
-                        #if os(macOS)
-                        NSWorkspace.shared.open(result.sources[0].url)
-                        #else
-                        if UIApplication.shared.canOpenURL(result.sources[0].url) {
-                            UIApplication.shared.open(result.sources[0].url)
-                        }
-                        #endif
+                // If it's a URL navigation, open it
+                if result.sources.count == 1,
+                   result.answer.starts(with: "Navigating to") {
+                    #if os(macOS)
+                    NSWorkspace.shared.open(result.sources[0].url)
+                    #else
+                    if UIApplication.shared.canOpenURL(result.sources[0].url) {
+                        UIApplication.shared.open(result.sources[0].url)
                     }
+                    #endif
                 }
             } catch {
-                await MainActor.run {
-                    self.errorMessage = error.localizedDescription
-                    self.isLoading = false
-                }
+                guard !Task.isCancelled, self.searchGeneration == generation else { return }
+                self.errorMessage = error.localizedDescription
+                self.isLoading = false
             }
         }
     }
