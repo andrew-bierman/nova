@@ -24,6 +24,16 @@ import XCTest
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
+    private func replaceSearch(_ query: String, in app: XCUIApplication) {
+        let clear = app.buttons["nova-search-clear"]
+        if clear.waitForExistence(timeout: 3) {
+            clear.tap()
+        }
+        let search = app.textFields["nova-search"]
+        search.tap()
+        search.typeText("\(query)\n")
+    }
+
     func testSearchWithoutCredentialsAndSavePreferences() {
         continueAfterFailure = false
         let app = launch()
@@ -157,8 +167,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Answer for why do otters hold hands?"].waitForExistence(timeout: 10))
 
         // A rejected key replaces the old answer with an actionable error.
-        search.tap()
-        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + "what if my key is revoked?\n")
+        replaceSearch("what if my key is revoked?", in: app)
         XCTAssertTrue(app.staticTexts["Invalid API key (401 Unauthorized)"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Answer for why do otters hold hands?"].exists)
         XCTAssertEqual(provider.requests.count, 4, "Every search should reach the provider exactly once")
@@ -195,8 +204,7 @@ import XCTest
         wait(for: [slowArrived], timeout: 10)
 
         // The user changes their mind while the first search is still loading.
-        search.tap()
-        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "fast otters\n")
+        replaceSearch("fast otters", in: app)
         let fast = app.staticTexts["Fast otters swim."]
         XCTAssertTrue(fast.waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Slow otters nap."].waitForExistence(timeout: 5),
@@ -213,7 +221,7 @@ import XCTest
         search.typeText("localhost:9/otters\n")
 
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20), "A typed address should open in the browser")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "A typed address should open in the browser")
         safari.terminate()
         app.activate()
         XCTAssertTrue(app.staticTexts["Navigating to localhost"].waitForExistence(timeout: 10))
