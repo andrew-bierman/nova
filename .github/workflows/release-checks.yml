@@ -13,8 +13,8 @@ concurrency:
   group: release-checks-${{ github.ref }}
 jobs:
   verify:
-    if: github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, factory]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +26,6 @@ jobs:
       - run: nice -n 10 node --test --test-concurrency=2 Tests/agent-search.test.mjs
       - name: Verify native host and extension
         run: |
-          mac-xcode --dir . -- xcodebuild test -jobs 3 -parallel-testing-enabled NO \
+          xcodebuild test -jobs 3 -parallel-testing-enabled NO \
             -project Nova.xcodeproj -scheme 'Nova (macOS)' -destination platform=macOS \
             -derivedDataPath .build/ReleaseChecks CODE_SIGNING_ALLOWED=NO
