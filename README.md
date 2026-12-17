@@ -138,3 +138,15 @@ Copyright © 2025 Nova. All rights reserved.
 ## App Store screenshot
 
 Run `bash scripts/app_store_screenshots.sh` on a clean Mac test account with Xcode, uv and Screen Recording access. The script builds the macOS host in Release, captures only its new setup window and frames it at 2880 × 1800 in `docs/app-store/screenshots/macos`. Review the image before committing. The iOS app is outside the current release.
+
+## iPhone end-to-end tests
+
+Run `scripts/e2e` on macOS with Python 3.10+, Xcode 26 and a compatible iOS
+simulator runtime for iPhone 16 Pro Max. The command creates a fresh simulator,
+runs XCUITest serially, checks the pass count, and removes its simulator and build
+artifacts on exit. The first journey submits an AI search without credentials,
+saves Web as the preferred mode and verifies it is active after relaunch.
+The second reads an answer from an ephemeral loopback HTTP server, switches
+to AI, checks that the missing-key error replaces the old answer, and retries
+Web. Only Debug simulator builds accept the local web port. No provider key,
+public search request or Safari extension activation is needed.

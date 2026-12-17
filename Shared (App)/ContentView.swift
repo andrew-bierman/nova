@@ -36,6 +36,7 @@ struct ContentView: View {
                             } label: {
                                 Image(systemName: "gear")
                             }
+                            .accessibilityIdentifier("nova-settings")
                         }
                     }
             }
@@ -174,6 +175,7 @@ struct SearchBar: View {
                 .foregroundColor(.secondary)
             
             TextField("Search or enter URL...", text: $viewModel.searchQuery)
+                .accessibilityIdentifier("nova-search")
                 .textFieldStyle(.plain)
                 .focused($isFocused)
                 .onSubmit {
@@ -458,6 +460,7 @@ struct SettingsView: View {
                         Text(mode.displayName).tag(mode.rawValue)
                     }
                 }
+                .accessibilityIdentifier("nova-default-mode")
             }
             
             Section {
