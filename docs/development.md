@@ -1,0 +1,59 @@
+# Development
+
+## Architecture
+
+```text
+Nova/
+├── Shared (App)/          # Native app shared code
+│   ├── ContentView.swift  # Main SwiftUI views
+│   ├── NovaViewModel.swift # App state management
+│   └── SearchService.swift # API integration
+├── Shared (Extension)/    # Safari extension
+│   ├── Resources/
+│   │   ├── manifest.json  # Extension configuration
+│   │   ├── newtab.js     # New tab functionality
+│   │   └── background.js  # Background scripts
+└── macOS (App)/          # macOS-specific code
+```
+
+## Prerequisites
+
+- Xcode 16+
+- macOS 14.0+ (for development)
+- Apple Developer Account (for distribution)
+
+## Building
+
+1. Open `Nova.xcodeproj` in Xcode.
+2. Select the `Nova (macOS)` scheme.
+3. Build and run (`⌘R`).
+
+Build the Release configuration from the command line:
+
+```sh
+xcodebuild -scheme "Nova (macOS)" -configuration Release build
+```
+
+## Testing
+
+Run the `NovaTests` target on macOS:
+
+```sh
+xcodebuild -scheme "Nova (macOS)" -destination "platform=macOS" -only-testing:NovaTests test
+```
+
+## App Store screenshot
+
+Run `bash scripts/app_store_screenshots.sh` on a clean Mac test account with Xcode, uv and Screen Recording access. The script builds the macOS host in Release, captures only its new setup window and frames it at 2880 × 1800 in `docs/app-store/screenshots/macos`. Review the image before committing.
+
+## iPhone end-to-end tests
+
+Run `scripts/e2e` on macOS with Python 3.10+, Xcode 26 and a compatible iOS simulator runtime for iPhone 16 Pro Max. The command creates a fresh simulator, runs XCUITest serially, checks the pass count, and removes its simulator and build artifacts on exit. The journeys cover:
+
+- Submitting an AI search without credentials, saving Web as the preferred mode, and verifying the default survives a cold relaunch.
+- Reading a Web answer from an ephemeral loopback HTTP server, switching to AI to verify the missing-key error replaces the old answer, and recovering in Web.
+- Saving an API key in Settings, rendering an AI answer and cited source, following a related question, keeping the key across relaunch with Smart mode routing, and handling a 401 unauthorized response.
+- Submitting a newer search while an earlier request is still in flight and verifying the slower reply never replaces the newer answer.
+- Entering a local address and verifying it hands off to Safari.
+
+Only Debug simulator builds accept the local loopback ports and state-reset flag. No provider key, public search request or Safari extension activation is needed.
