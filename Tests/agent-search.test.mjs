@@ -6,7 +6,10 @@ let listener;
 let key;
 globalThis.browser = {
     runtime: { onMessage: { addListener: callback => { listener = callback; } } },
-    storage: { session: { get: async () => ({ perplexityAPIKey: key }) } },
+    storage: { session: {
+        get: async () => ({ perplexityAPIKey: key }),
+        set: async values => { key = values.perplexityAPIKey; }
+    } },
     action: { onClicked: { addListener() {} } }
 };
 await import('../Shared (Extension)/Resources/background.js');
@@ -91,4 +94,19 @@ test('page summarization still sends its own Sonar request', async t => {
     const [url, request] = fetch.mock.calls[0].arguments;
     assert.equal(url, 'https://api.perplexity.ai/chat/completions');
     assert.equal(JSON.parse(request.body).model, 'sonar');
+});
+
+test('toolbar key changes take effect without exposing messages in logs', async t => {
+    const logs = [];
+    for (const method of ['log', 'info', 'warn', 'error', 'debug']) {
+        t.mock.method(console, method, (...args) => logs.push(JSON.stringify(args)));
+    }
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(fixture));
+    for (const apiKey of ['first-dummy-key', 'replacement-dummy-key']) {
+        assert.deepEqual(await message('saveAPIKey', { apiKey }), { success: true });
+        assert.deepEqual(await message('getAPIKey'), { apiKey });
+        assert.equal((await message('askAI')).answer, 'Synthetic answer [1] [2]');
+        assert.equal(fetch.mock.calls.at(-1).arguments[1].headers.Authorization, 'Bearer ' + apiKey);
+    }
+    assert.ok(logs.every(line => !line.includes('dummy-key') && !line.includes(query)));
 });
