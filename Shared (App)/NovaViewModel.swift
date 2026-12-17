@@ -62,7 +62,7 @@ class NovaViewModel: ObservableObject {
                     NSWorkspace.shared.open(result.sources[0].url)
                     #else
                     if UIApplication.shared.canOpenURL(result.sources[0].url) {
-                        UIApplication.shared.open(result.sources[0].url)
+                        _ = await UIApplication.shared.open(result.sources[0].url)
                     }
                     #endif
                 }
