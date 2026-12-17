@@ -2,10 +2,41 @@ import Network
 import XCTest
 
 @MainActor final class NovaUITests: XCTestCase {
+    /// Launches Nova, optionally wiping saved preferences and the provider key first.
+    private func launch(_ environment: [String: String] = [:], reset: Bool = true) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment = environment
+        if reset { app.launchEnvironment["NOVA_UI_TEST_RESET"] = "1" }
+        app.launch()
+        return app
+    }
+
+    private static func agentAnswer(_ text: String, source: String) -> String {
+        let output: [[String: Any]] = [
+            ["type": "search_results", "results": [["url": source]]],
+            ["type": "message", "role": "assistant", "content": [["type": "output_text", "text": text]]],
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: ["output": output])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func element(_ app: XCUIApplication, containing text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func replaceSearch(_ query: String, in app: XCUIApplication) {
+        let clear = app.buttons["nova-search-clear"]
+        if clear.waitForExistence(timeout: 3) {
+            clear.tap()
+        }
+        let search = app.textFields["nova-search"]
+        search.tap()
+        search.typeText("\(query)\n")
+    }
+
     func testSearchWithoutCredentialsAndSavePreferences() {
         continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launch()
         XCTAssertTrue(app.staticTexts["Welcome to Nova"].waitForExistence(timeout: 10))
 
         let ai = app.segmentedControls.buttons["AI"]
@@ -27,6 +58,7 @@ import XCTest
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: selected, evaluatedWith: mode)], timeout: 5), .completed)
 
         app.terminate()
+        app.launchEnvironment = [:]
         app.launch()
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         let web = app.segmentedControls.buttons["Web"]
@@ -62,9 +94,7 @@ import XCTest
         }
         server.start(queue: .main)
         wait(for: [ready], timeout: 5)
-        let app = XCUIApplication()
-        app.launchEnvironment["NOVA_WEB_TEST_PORT"] = String(try XCTUnwrap(server.port).rawValue)
-        app.launch()
+        let app = launch(["NOVA_WEB_TEST_PORT": String(try XCTUnwrap(server.port).rawValue)])
         let search = app.textFields["nova-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         let answer = app.staticTexts["Otters use tools."]
@@ -84,5 +114,116 @@ import XCTest
                 XCTAssertFalse(missing.exists)
             }
         }
+    }
+
+    func testSavedKeyAnswersAIQuestionsAcrossRelaunch() throws {
+        continueAfterFailure = false
+        let key = "pplx-e2e-\(UUID().uuidString.prefix(8))"
+        let provider = try LoopbackProvider { request, reply in
+            guard request.line.hasPrefix("POST /v1/agent "),
+                  request.headers["authorization"] == "Bearer \(key)",
+                  request.json?["effort"] as? String == "fast",
+                  let input = request.json?["input"] as? String else {
+                return reply.send(status: 400, json: "{}")
+            }
+            if input.contains("revoked") { return reply.send(status: 401, json: "{}") }
+            reply.send(json: Self.agentAnswer("Answer for \(input)", source: "https://otters.example/facts"))
+        }
+        let port = provider.start(testCase: self)
+        defer { provider.stop() }
+
+        // Save a key the way a user does, then come back to search.
+        let app = launch(["NOVA_AI_TEST_PORT": port])
+        app.buttons["nova-settings"].tap()
+        let field = app.secureTextFields["Enter API key"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(key)
+        app.navigationBars.buttons.firstMatch.tap()
+
+        let search = app.textFields["nova-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        app.segmentedControls.buttons["AI"].tap()
+        search.tap()
+        search.typeText("what do otters eat?\n")
+        XCTAssertTrue(app.staticTexts["Answer for what do otters eat?"].waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, containing: "otters.example").exists, "The cited source should be listed")
+
+        // A related question runs as a new search with the same saved key.
+        let related = element(app, containing: "what do otters eat? tutorial")
+        XCTAssertTrue(related.waitForExistence(timeout: 5))
+        related.tap()
+        XCTAssertTrue(app.staticTexts["Answer for what do otters eat? tutorial"].waitForExistence(timeout: 10))
+        XCTAssertEqual(search.value as? String, "what do otters eat? tutorial")
+
+        // The key survives a cold launch, and Smart mode routes questions to AI.
+        app.terminate()
+        app.launchEnvironment = ["NOVA_AI_TEST_PORT": port]
+        app.launch()
+        XCTAssertTrue(app.segmentedControls.buttons["Smart"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.segmentedControls.buttons["Smart"].isSelected)
+        search.tap()
+        search.typeText("why do otters hold hands?\n")
+        XCTAssertTrue(app.staticTexts["Answer for why do otters hold hands?"].waitForExistence(timeout: 10))
+
+        // A rejected key replaces the old answer with an actionable error.
+        replaceSearch("what if my key is revoked?", in: app)
+        XCTAssertTrue(app.staticTexts["Invalid API key (401 Unauthorized)"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Answer for why do otters hold hands?"].exists)
+        XCTAssertEqual(provider.requests.count, 4, "Every search should reach the provider exactly once")
+    }
+
+    func testSlowerEarlierSearchDoesNotReplaceNewerAnswer() throws {
+        continueAfterFailure = false
+        var heldSlowReply: LoopbackProvider.Reply?
+        let slowArrived = expectation(description: "First search reached the provider")
+        let provider = try LoopbackProvider { request, reply in
+            switch request.query {
+            case "slow otters":
+                heldSlowReply = reply
+                slowArrived.fulfill()
+            case "fast otters":
+                reply.send(json: #"{"AbstractText":"Fast otters swim."}"#)
+                // Release the first reply only after the newer answer is on its way.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    heldSlowReply?.send(json: #"{"AbstractText":"Slow otters nap."}"#)
+                }
+            default:
+                reply.send(status: 404, json: "{}")
+            }
+        }
+        let port = provider.start(testCase: self)
+        defer { provider.stop() }
+
+        let app = launch(["NOVA_WEB_TEST_PORT": port])
+        let search = app.textFields["nova-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        app.segmentedControls.buttons["Web"].tap()
+        search.tap()
+        search.typeText("slow otters\n")
+        wait(for: [slowArrived], timeout: 10)
+
+        // The user changes their mind while the first search is still loading.
+        replaceSearch("fast otters", in: app)
+        let fast = app.staticTexts["Fast otters swim."]
+        XCTAssertTrue(fast.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Slow otters nap."].waitForExistence(timeout: 5),
+                       "A superseded search must not replace the newer answer")
+        XCTAssertTrue(fast.exists)
+    }
+
+    func testTypedAddressOpensInBrowser() {
+        continueAfterFailure = false
+        let app = launch()
+        let search = app.textFields["nova-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("localhost:9/otters\n")
+
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "A typed address should open in the browser")
+        safari.terminate()
+        app.activate()
+        XCTAssertTrue(app.staticTexts["Navigating to localhost"].waitForExistence(timeout: 10))
     }
 }

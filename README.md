@@ -144,9 +144,18 @@ Run `bash scripts/app_store_screenshots.sh` on a clean Mac test account with Xco
 Run `scripts/e2e` on macOS with Python 3.10+, Xcode 26 and a compatible iOS
 simulator runtime for iPhone 16 Pro Max. The command creates a fresh simulator,
 runs XCUITest serially, checks the pass count, and removes its simulator and build
-artifacts on exit. The first journey submits an AI search without credentials,
-saves Web as the preferred mode and verifies it is active after relaunch.
-The second reads an answer from an ephemeral loopback HTTP server, switches
-to AI, checks that the missing-key error replaces the old answer, and retries
-Web. Only Debug simulator builds accept the local web port. No provider key,
-public search request or Safari extension activation is needed.
+artifacts on exit. The journeys cover:
+
+- Submitting an AI search without credentials, saving Web as the preferred mode,
+  and verifying the default survives a cold relaunch.
+- Reading a Web answer from an ephemeral loopback HTTP server, switching to AI
+  to verify the missing-key error replaces the old answer, and recovering in Web.
+- Saving an API key in Settings, rendering an AI answer and cited source,
+  following a related question, keeping the key across relaunch with Smart mode
+  routing, and handling a 401 unauthorized response.
+- Submitting a newer search while an earlier request is still in flight and
+  verifying the slower reply never replaces the newer answer.
+- Entering a local address and verifying it hands off to Safari.
+
+Only Debug simulator builds accept the local loopback ports and state-reset flag.
+No provider key, public search request or Safari extension activation is needed.

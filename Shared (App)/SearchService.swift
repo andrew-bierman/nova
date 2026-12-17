@@ -91,7 +91,7 @@ class SearchService {
             throw SearchError.noAPIKey
         }
 
-        let url = URL(string: "https://api.perplexity.ai/v1/agent")!
+        let url = URL(string: "\(Self.origin("https://api.perplexity.ai", testPortVariable: "NOVA_AI_TEST_PORT"))/v1/agent")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -121,13 +121,7 @@ class SearchService {
     private func performWebSearch(query: String) async throws -> SearchResult {
         // For web search, we'll use DuckDuckGo instant answer API (no key required)
         let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        var origin = "https://api.duckduckgo.com"
-        #if DEBUG && targetEnvironment(simulator)
-        if let rawPort = ProcessInfo.processInfo.environment["NOVA_WEB_TEST_PORT"],
-           let port = UInt16(rawPort), port > 0 {
-            origin = "http://127.0.0.1:\(port)"
-        }
-        #endif
+        let origin = Self.origin("https://api.duckduckgo.com", testPortVariable: "NOVA_WEB_TEST_PORT")
         let urlString = "\(origin)/?q=\(encodedQuery)&format=json&no_html=1"
         
         guard let url = URL(string: urlString) else {
@@ -182,6 +176,17 @@ class SearchService {
         )
     }
     
+    /// Debug simulator builds can point a provider at a loopback test server.
+    private static func origin(_ production: String, testPortVariable: String) -> String {
+        #if DEBUG && targetEnvironment(simulator)
+        if let rawPort = ProcessInfo.processInfo.environment[testPortVariable],
+           let port = UInt16(rawPort), port > 0 {
+            return "http://127.0.0.1:\(port)"
+        }
+        #endif
+        return production
+    }
+
     private func detectURL(from query: String) -> URL? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
 

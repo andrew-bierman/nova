@@ -189,6 +189,8 @@ struct SearchBar: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundColor(.secondary)
                 }
+                .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("nova-search-clear")
                 .buttonStyle(.plain)
             }
             
