@@ -3,17 +3,19 @@
 ## Architecture
 
 ```text
-Nova/
-├── Shared (App)/          # Native app shared code
-│   ├── ContentView.swift  # Main SwiftUI views
-│   ├── NovaViewModel.swift # App state management
-│   └── SearchService.swift # API integration
-├── Shared (Extension)/    # Safari extension
-│   ├── Resources/
-│   │   ├── manifest.json  # Extension configuration
-│   │   ├── newtab.js     # New tab functionality
-│   │   └── background.js  # Background scripts
-└── macOS (App)/          # macOS-specific code
+.
+├── Nova.xcodeproj/        # Xcode project and shared iOS/macOS schemes
+├── Shared (App)/          # Shared SwiftUI app views, NovaViewModel, SearchService, KeychainHelper, assets
+├── Shared (Extension)/    # SafariWebExtensionHandler, Models, Services, Views, and web Resources
+├── macOS (App)/           # macOS app entry point, storyboard, and entitlements
+├── macOS (Extension)/     # macOS Safari extension Info.plist and entitlements
+├── iOS (App)/             # iOS app entry point, delegates, and storyboards
+├── iOS (Extension)/       # iOS Safari extension Info.plist
+├── NovaTests/             # Swift unit tests (PageSummary, SearchService, APIService, models, storage)
+├── NovaUITests/           # iPhone XCUITest journeys and local loopback provider
+├── Tests/                 # Portable Node tests (agent-search.test.mjs)
+├── scripts/               # E2E runner (scripts/e2e) and App Store screenshot scripts
+└── docs/                  # Roadmap, release runbook, development guide, and screenshots
 ```
 
 ## Prerequisites
@@ -35,6 +37,12 @@ xcodebuild -scheme "Nova (macOS)" -configuration Release build
 ```
 
 ## Testing
+
+Run the portable Node tests:
+
+```sh
+node --test Tests/agent-search.test.mjs
+```
 
 Run the `NovaTests` target on macOS:
 
