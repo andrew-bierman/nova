@@ -86,13 +86,20 @@ function createDomNode(tagName, id = '') {
     const listeners = new Map();
     const classes = new Set();
     const childrenList = [];
+    let textValue = '';
 
     return {
         tagName: tagName.toUpperCase(),
         id,
         type: '',
         value: '',
-        textContent: '',
+        get textContent() {
+            return textValue;
+        },
+        set textContent(next) {
+            textValue = String(next ?? '');
+            childrenList.length = 0;
+        },
         innerHTML: '',
         className: '',
         disabled: false,
@@ -256,14 +263,14 @@ describe('saved summaries persistence & UI flow', () => {
             id: 'sum-1',
             url: 'https://example.com/1',
             title: 'First Page Updated',
-            summary: 'Summary one revised',
-            createdAt: '2026-12-19T10:00:00.000Z'
+            summary: 'Summary one revised'
         });
         assert.equal(updated.summaries.length, 1);
         assert.equal(updated.summaries[0].title, 'First Page Updated');
         assert.equal(updated.summaries[0].summary, 'Summary one revised');
+        assert.equal(updated.summaries[0].createdAt, '2026-12-19T10:00:00.000Z');
 
-        const removedMissing = removeSavedSummary(updated.summaries, 'does-not-exist');
+        const removedMissing = removeSavedSummary([null, ...updated.summaries], 'does-not-exist');
         assert.equal(removedMissing.deleted, false);
         assert.equal(removedMissing.summaries.length, 1);
 
@@ -274,8 +281,9 @@ describe('saved summaries persistence & UI flow', () => {
 
     it('persists save, dedupe/update, and delete via background handlers across relaunch without log leaks', async t => {
         const loggedArgs = [];
-        t.mock.method(console, 'log', (...args) => loggedArgs.push(args));
-        t.mock.method(console, 'error', (...args) => loggedArgs.push(args));
+        for (const method of ['log', 'info', 'warn', 'error', 'debug']) {
+            t.mock.method(console, method, (...args) => loggedArgs.push(args));
+        }
 
         const saveRes = await dispatch({
             action: 'saveSummary',
@@ -319,9 +327,10 @@ describe('saved summaries persistence & UI flow', () => {
 
     it('saves, reloads across popup relaunch, reopens safely, and deletes in popup UI', async () => {
         const sessionOne = loadPopupWithPersistentStorage(localStore);
+        sessionOne.context.initializePopup();
         await sessionOne.context.loadCurrentPageInfo();
         await sessionOne.context.summarizePage();
-        await sessionOne.context.saveCurrentSummary();
+        await sessionOne.elements.get('saveSummaryBtn').click();
 
         assert.equal(localStore.savedSummaries.length, 1);
         const savedId = localStore.savedSummaries[0].id;
@@ -338,25 +347,60 @@ describe('saved summaries persistence & UI flow', () => {
 
         // Simulate browser/extension relaunch with a fresh popup context reading localStore
         const sessionTwo = loadPopupWithPersistentStorage(localStore);
+        sessionTwo.context.initializePopup();
         const loaded = await sessionTwo.context.loadSavedSummaries();
         assert.equal(loaded.length, 1);
         assert.equal(sessionTwo.elements.get('savedSummariesCount').textContent, '1');
 
-        // Reopen the saved summary into the viewer
-        await sessionTwo.context.reopenSavedSummary(savedId);
+        // Reopen the saved summary via the rendered Open button click handler
+        const sessionTwoList = sessionTwo.elements.get('savedSummariesList');
+        assert.equal(sessionTwoList.children.length, 1);
+        await sessionTwoList.children[0].querySelector('.saved-summary-open').click();
         assert.equal(sessionTwo.elements.get('summaryContainer').style.display, 'block');
         assert.match(sessionTwo.elements.get('summaryText').innerHTML, /<h2>Key Points<\/h2>/);
         assert.doesNotMatch(sessionTwo.elements.get('summaryText').innerHTML, /<script>/);
         assert.equal(sessionTwo.elements.get('saveSummaryBtn').querySelector('span').textContent, 'Saved');
 
-        // Delete the saved summary and verify persistence across another relaunch
-        await sessionTwo.context.deleteSavedSummary(savedId);
+        // Delete the saved summary via the rendered Delete button click handler and verify DOM & persistence
+        await sessionTwoList.children[0].querySelector('.saved-summary-delete').click();
         assert.equal(localStore.savedSummaries.length, 0);
+        assert.equal(sessionTwoList.children.length, 0);
         assert.equal(sessionTwo.elements.get('savedSummariesCount').textContent, '0');
         assert.equal(sessionTwo.elements.get('savedSummariesEmpty').style.display, 'block');
+        assert.equal(sessionTwo.elements.get('saveSummaryBtn').querySelector('span').textContent, 'Save Summary');
 
         const sessionThree = loadPopupWithPersistentStorage(localStore);
         const afterDelete = await sessionThree.context.loadSavedSummaries();
         assert.equal(afterDelete.length, 0);
+    });
+
+    it('serializes concurrent save and delete writes without lost updates', async () => {
+        const saves = await Promise.all([
+            dispatch({ action: 'saveSummary', summary: { id: 'c1', title: 'One', url: 'https://one.example', summary: 'Body 1' } }),
+            dispatch({ action: 'saveSummary', summary: { id: 'c2', title: 'Two', url: 'https://two.example', summary: 'Body 2' } }),
+            dispatch({ action: 'saveSummary', summary: { id: 'c3', title: 'Three', url: 'https://three.example', summary: 'Body 3' } })
+        ]);
+        assert.ok(saves.every(r => r.success));
+        assert.equal((await dispatch({ action: 'getSummaries' })).summaries.length, 3);
+
+        const deletes = await Promise.all([
+            dispatch({ action: 'deleteSummary', id: 'c1' }),
+            dispatch({ action: 'deleteSummary', id: 'c3' })
+        ]);
+        assert.ok(deletes.every(r => r.success && r.deleted));
+        assert.deepEqual((await dispatch({ action: 'getSummaries' })).summaries.map(s => s.id), ['c2']);
+    });
+
+    it('surfaces storage/IPC errors in popup UI without faking success', async () => {
+        const harness = loadPopupWithPersistentStorage(localStore);
+        harness.context.displaySummary('Body text', { id: 'err-1', title: 'Err', url: 'https://err.example' });
+        harness.context.browser.runtime.sendMessage = async () => undefined;
+
+        await harness.context.saveCurrentSummary();
+        assert.equal(harness.elements.get('errorContainer').style.display, 'flex');
+        assert.equal(harness.elements.get('saveSummaryBtn').querySelector('span').textContent, 'Save Summary');
+
+        await harness.context.loadSavedSummaries();
+        assert.equal(harness.elements.get('errorMessage').textContent, 'Could not load saved summaries');
     });
 });

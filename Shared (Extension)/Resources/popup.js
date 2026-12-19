@@ -16,6 +16,9 @@
 let currentSummaryRecord = null;
 let currentPageMetadata = { title: '', url: '' };
 let savedSummariesCache = [];
+let summaryViewToken = 0;
+let isSavingSummary = false;
+const deletingSummaryIds = new Set();
 
 document.addEventListener('DOMContentLoaded', () => {
     initializePopup();
@@ -258,6 +261,7 @@ function displaySummary(summary, metadata = {}) {
             ? metadata.createdAt.trim()
             : new Date().toISOString()
     };
+    summaryViewToken += 1;
 
     if (summaryMeta) {
         const host = formatSummaryHost(url);
@@ -269,6 +273,13 @@ function displaySummary(summary, metadata = {}) {
     updateSaveSummaryButton(Boolean(metadata.isSaved));
 }
 
+function hideError() {
+    const errorContainer = document.getElementById('errorContainer');
+    if (errorContainer) {
+        errorContainer.style.display = 'none';
+    }
+}
+
 /**
  * Loads saved summaries from background storage and renders them.
  * @returns {Promise<Array>}
@@ -276,12 +287,15 @@ function displaySummary(summary, metadata = {}) {
 async function loadSavedSummaries() {
     try {
         const response = await browser.runtime.sendMessage({ action: 'getSummaries' });
-        const summaries = response && Array.isArray(response.summaries) ? response.summaries : [];
+        if (!response || response.error) {
+            throw new Error(response?.error || 'Could not load saved summaries');
+        }
+        const summaries = Array.isArray(response.summaries) ? response.summaries : [];
         savedSummariesCache = summaries;
         renderSavedSummaries(summaries);
         return summaries;
     } catch (error) {
-        console.error('Error loading saved summaries:', error);
+        displayError(error?.message || 'Could not load saved summaries');
         savedSummariesCache = [];
         renderSavedSummaries([]);
         return [];
@@ -352,7 +366,7 @@ function renderSavedSummaries(summaries) {
         deleteBtn.type = 'button';
         deleteBtn.className = 'saved-summary-delete';
         deleteBtn.textContent = 'Delete';
-        deleteBtn.addEventListener('click', () => deleteSavedSummary(item.id));
+        deleteBtn.addEventListener('click', () => deleteSavedSummary(item.id, deleteBtn));
 
         li.appendChild(openBtn);
         li.appendChild(deleteBtn);
@@ -365,33 +379,50 @@ function renderSavedSummaries(summaries) {
  * @returns {Promise<void>}
  */
 async function saveCurrentSummary() {
-    if (!currentSummaryRecord || !currentSummaryRecord.summary) {
+    if (isSavingSummary || !currentSummaryRecord || !currentSummaryRecord.summary) {
         return;
+    }
+
+    const saveSummaryBtn = document.getElementById('saveSummaryBtn');
+    const recordToSave = { ...currentSummaryRecord };
+    const requestToken = summaryViewToken;
+    isSavingSummary = true;
+    if (saveSummaryBtn) {
+        saveSummaryBtn.disabled = true;
     }
 
     try {
         const response = await browser.runtime.sendMessage({
             action: 'saveSummary',
-            summary: currentSummaryRecord
+            summary: recordToSave
         });
 
-        if (response && response.error) {
-            throw new Error(response.error);
+        if (!response || response.error || !response.success) {
+            throw new Error(response?.error || 'Could not save summary');
         }
 
-        if (response && response.summary) {
-            currentSummaryRecord = response.summary;
+        hideError();
+
+        if (requestToken === summaryViewToken && currentSummaryRecord && currentSummaryRecord.id === recordToSave.id) {
+            if (response.summary) {
+                currentSummaryRecord = response.summary;
+            }
+            updateSaveSummaryButton(true);
         }
-        if (response && Array.isArray(response.summaries)) {
+
+        if (Array.isArray(response.summaries)) {
             savedSummariesCache = response.summaries;
             renderSavedSummaries(response.summaries);
         } else {
             await loadSavedSummaries();
         }
-
-        updateSaveSummaryButton(true);
     } catch (error) {
-        displayError(error.message);
+        displayError(error?.message || 'Could not save summary');
+    } finally {
+        isSavingSummary = false;
+        if (saveSummaryBtn) {
+            saveSummaryBtn.disabled = false;
+        }
     }
 }
 
@@ -433,20 +464,32 @@ async function reopenSavedSummary(id) {
 /**
  * Deletes a saved summary by id and refreshes the list.
  * @param {string} id - Saved summary ID
+ * @param {HTMLButtonElement} [triggerButton] - Optional delete button to disable while in flight
  * @returns {Promise<void>}
  */
-async function deleteSavedSummary(id) {
+async function deleteSavedSummary(id, triggerButton = null) {
+    if (deletingSummaryIds.has(id)) {
+        return;
+    }
+
+    deletingSummaryIds.add(id);
+    if (triggerButton) {
+        triggerButton.disabled = true;
+    }
+
     try {
         const response = await browser.runtime.sendMessage({
             action: 'deleteSummary',
             id
         });
 
-        if (response && response.error) {
-            throw new Error(response.error);
+        if (!response || response.error || !response.success) {
+            throw new Error(response?.error || 'Could not delete summary');
         }
 
-        if (response && Array.isArray(response.summaries)) {
+        hideError();
+
+        if (Array.isArray(response.summaries)) {
             savedSummariesCache = response.summaries;
             renderSavedSummaries(response.summaries);
         } else {
@@ -457,7 +500,12 @@ async function deleteSavedSummary(id) {
             updateSaveSummaryButton(false);
         }
     } catch (error) {
-        displayError(error.message);
+        displayError(error?.message || 'Could not delete summary');
+    } finally {
+        deletingSummaryIds.delete(id);
+        if (triggerButton) {
+            triggerButton.disabled = false;
+        }
     }
 }
 

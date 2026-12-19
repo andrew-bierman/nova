@@ -1,6 +1,23 @@
 import { requestAISearch } from './nova-shared.js';
 
 const SAVED_SUMMARIES_KEY = 'savedSummaries';
+let summaryWriteQueue = Promise.resolve();
+
+function enqueueSummaryWrite(operation) {
+    const run = summaryWriteQueue.then(operation, operation);
+    summaryWriteQueue = run.catch(() => {});
+    return run;
+}
+
+function formatErrorMessage(error, fallback = 'Unexpected error') {
+    if (error && typeof error.message === 'string' && error.message) {
+        return error.message;
+    }
+    if (error !== undefined && error !== null && String(error)) {
+        return String(error);
+    }
+    return fallback;
+}
 
 export function createSummaryId() {
     if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
@@ -38,18 +55,27 @@ export function normalizeSummaryRecord(input) {
 }
 
 export function upsertSavedSummary(existing, input) {
-    const record = normalizeSummaryRecord(input);
+    const list = Array.isArray(existing) ? existing : [];
+    const rawId = input && typeof input === 'object' && typeof input.id === 'string' ? input.id.trim() : '';
+    const index = rawId ? list.findIndex(item => item && item.id === rawId) : -1;
+    const hasExplicitCreatedAt = Boolean(
+        input && typeof input === 'object' && typeof input.createdAt === 'string' && input.createdAt.trim()
+    );
+    const normalizedInput = index >= 0 && !hasExplicitCreatedAt && list[index]?.createdAt
+        ? { ...input, createdAt: list[index].createdAt }
+        : input;
+
+    const record = normalizeSummaryRecord(normalizedInput);
     if (!record) {
-        return { error: 'Summary content is required', summaries: Array.isArray(existing) ? existing : [] };
+        return { error: 'Summary content is required', summaries: list };
     }
 
-    const list = Array.isArray(existing) ? existing : [];
-    const index = list.findIndex(item => item && item.id === record.id);
+    const matchIndex = index >= 0 ? index : list.findIndex(item => item && item.id === record.id);
 
     let updated;
-    if (index >= 0) {
+    if (matchIndex >= 0) {
         updated = list.slice();
-        updated[index] = record;
+        updated[matchIndex] = record;
     } else {
         updated = [record, ...list];
     }
@@ -64,36 +90,53 @@ export function removeSavedSummary(existing, id) {
 
     const targetId = id.trim();
     const list = Array.isArray(existing) ? existing : [];
-    const filtered = list.filter(item => item && item.id !== targetId);
+    let deleted = false;
+    const filtered = list.filter(item => {
+        if (!item) {
+            return false;
+        }
+        if (item.id === targetId) {
+            deleted = true;
+            return false;
+        }
+        return true;
+    });
 
     return {
-        deleted: filtered.length < list.length,
+        deleted,
         summaries: filtered
     };
 }
 
 async function readSavedSummaries() {
     const result = await browser.storage.local.get([SAVED_SUMMARIES_KEY]);
-    return Array.isArray(result[SAVED_SUMMARIES_KEY]) ? result[SAVED_SUMMARIES_KEY] : [];
+    if (!Array.isArray(result[SAVED_SUMMARIES_KEY])) {
+        return [];
+    }
+    return result[SAVED_SUMMARIES_KEY].filter(
+        item => item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim()
+    );
 }
 
-export async function handleSaveSummary(summaryInput) {
-    try {
-        const existing = await readSavedSummaries();
-        const result = upsertSavedSummary(existing, summaryInput);
-        if (result.error) {
-            return { error: result.error };
-        }
+export function handleSaveSummary(summaryInput) {
+    return enqueueSummaryWrite(async () => {
+        try {
+            const existing = await readSavedSummaries();
+            const result = upsertSavedSummary(existing, summaryInput);
+            if (result.error) {
+                return { error: result.error };
+            }
 
-        await browser.storage.local.set({ [SAVED_SUMMARIES_KEY]: result.summaries });
-        return {
-            success: true,
-            summary: result.summary,
-            summaries: result.summaries
-        };
-    } catch (error) {
-        return { error: error.message };
-    }
+            await browser.storage.local.set({ [SAVED_SUMMARIES_KEY]: result.summaries });
+            return {
+                success: true,
+                summary: result.summary,
+                summaries: result.summaries
+            };
+        } catch (error) {
+            return { error: formatErrorMessage(error, 'Could not save summary') };
+        }
+    });
 }
 
 export async function handleGetSummaries() {
@@ -101,27 +144,29 @@ export async function handleGetSummaries() {
         const summaries = await readSavedSummaries();
         return { summaries };
     } catch (error) {
-        return { error: error.message, summaries: [] };
+        return { error: formatErrorMessage(error, 'Could not load summaries'), summaries: [] };
     }
 }
 
-export async function handleDeleteSummary(id) {
-    try {
-        const existing = await readSavedSummaries();
-        const result = removeSavedSummary(existing, id);
-        if (result.error) {
-            return { error: result.error };
-        }
+export function handleDeleteSummary(id) {
+    return enqueueSummaryWrite(async () => {
+        try {
+            const existing = await readSavedSummaries();
+            const result = removeSavedSummary(existing, id);
+            if (result.error) {
+                return { error: result.error };
+            }
 
-        await browser.storage.local.set({ [SAVED_SUMMARIES_KEY]: result.summaries });
-        return {
-            success: true,
-            deleted: result.deleted,
-            summaries: result.summaries
-        };
-    } catch (error) {
-        return { error: error.message };
-    }
+            await browser.storage.local.set({ [SAVED_SUMMARIES_KEY]: result.summaries });
+            return {
+                success: true,
+                deleted: result.deleted,
+                summaries: result.summaries
+            };
+        } catch (error) {
+            return { error: formatErrorMessage(error, 'Could not delete summary') };
+        }
+    });
 }
 
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -136,7 +181,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 return browser.tabs.sendMessage(tabs[0].id, { action: "getPageContent" })
                     .then(response => sendResponse(response));
             })
-            .catch(error => sendResponse({ error: error.message }));
+            .catch(error => sendResponse({ error: formatErrorMessage(error, 'Could not get page content') }));
         return true;
     }
 
