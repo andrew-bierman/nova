@@ -52,14 +52,20 @@
             <div id="summaryContainer" class="summary-container" style="display: none;">
                 <div class="summary-header">
                     <h3>Summary</h3>
-                    <button id="copyBtn" class="copy-button">
-                        <svg viewBox="0 0 20 20" fill="currentColor">
-                            <path d="M8 3a1 1 0 011-1h2a1 1 0 110 2H9a1 1 0 01-1-1z"/>
-                            <path d="M6 3a2 2 0 00-2 2v11a2 2 0 002 2h8a2 2 0 002-2V5a2 2 0 00-2-2 3 3 0 01-3 3H9a3 3 0 01-3-3z"/>
-                        </svg>
-                        <span>Copy</span>
-                    </button>
+                    <div class="summary-actions">
+                        <button id="saveSummaryBtn" class="save-button" type="button">
+                            <span>Save Summary</span>
+                        </button>
+                        <button id="copyBtn" class="copy-button" type="button">
+                            <svg viewBox="0 0 20 20" fill="currentColor">
+                                <path d="M8 3a1 1 0 011-1h2a1 1 0 110 2H9a1 1 0 01-1-1z"/>
+                                <path d="M6 3a2 2 0 00-2 2v11a2 2 0 002 2h8a2 2 0 002-2V5a2 2 0 00-2-2 3 3 0 01-3 3H9a3 3 0 01-3-3z"/>
+                            </svg>
+                            <span>Copy</span>
+                        </button>
+                    </div>
                 </div>
+                <p id="summaryMeta" class="summary-meta" style="display: none;"></p>
                 <div id="summaryText" class="summary-text"></div>
             </div>
             
@@ -69,6 +75,15 @@
                 </svg>
                 <p id="errorMessage"></p>
             </div>
+
+            <section id="savedSummariesSection" class="saved-summaries-section">
+                <div class="saved-summaries-header">
+                    <h3>Saved Summaries</h3>
+                    <span id="savedSummariesCount" class="saved-count">0</span>
+                </div>
+                <p id="savedSummariesEmpty" class="saved-summaries-empty">No saved summaries yet.</p>
+                <ul id="savedSummariesList" class="saved-summaries-list" style="display: none;"></ul>
+            </section>
         </main>
         
         <div id="settingsModal" class="settings-modal" style="display: none;">
