@@ -13,6 +13,13 @@
  * @property {boolean} active - Whether tab is active
  */
 
+let currentSummaryRecord = null;
+let currentPageMetadata = { title: '', url: '' };
+let savedSummariesCache = [];
+let summaryViewToken = 0;
+let isSavingSummary = false;
+const deletingSummaryIds = new Set();
+
 document.addEventListener('DOMContentLoaded', () => {
     initializePopup();
 });
@@ -25,6 +32,7 @@ function initializePopup() {
     loadCurrentPageInfo();
     setupEventListeners();
     loadAPIKey();
+    loadSavedSummaries();
 }
 
 /**
@@ -50,6 +58,10 @@ function setupEventListeners() {
     document.getElementById('toggleApiKey').addEventListener('click', toggleAPIKeyVisibility);
     document.getElementById('clearHistory').addEventListener('click', clearSearchHistory);
     document.getElementById('copyBtn').addEventListener('click', copySummary);
+    const saveSummaryBtn = document.getElementById('saveSummaryBtn');
+    if (saveSummaryBtn) {
+        saveSummaryBtn.addEventListener('click', saveCurrentSummary);
+    }
     document.getElementById('enableNewTab').addEventListener('click', enableNewTab);
     document.getElementById('openSafariPrefs').addEventListener('click', openSafariPreferences);
     
@@ -69,8 +81,12 @@ async function loadCurrentPageInfo() {
         const tabs = await browser.tabs.query({ active: true, currentWindow: true });
         if (tabs[0]) {
             const tab = tabs[0];
-            document.getElementById('pageTitle').textContent = tab.title || 'Untitled';
-            document.getElementById('pageUrl').textContent = new URL(tab.url).hostname;
+            currentPageMetadata = {
+                title: tab.title || 'Untitled',
+                url: tab.url || ''
+            };
+            document.getElementById('pageTitle').textContent = currentPageMetadata.title;
+            document.getElementById('pageUrl').textContent = formatSummaryHost(currentPageMetadata.url);
         }
     } catch (error) {
         console.error('Error loading page info:', error);
@@ -154,7 +170,10 @@ async function summarizePage() {
             throw new Error(response.error);
         }
         
-        displaySummary(response.answer || response.summary);
+        displaySummary(response.answer || response.summary, {
+            title: tabs[0].title || 'Untitled',
+            url: tabs[0].url || ''
+        });
         
     } catch (error) {
         displayError(error.message);
@@ -165,16 +184,329 @@ async function summarizePage() {
 }
 
 /**
- * Displays the summary in the UI
- * @param {string} summary - The summary text to display
+ * Generates a unique ID for a summary record in the popup.
+ * @returns {string}
+ */
+function createPopupSummaryId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `summary-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Formats a URL into its hostname for display without throwing on invalid URLs.
+ * @param {string} url - The URL string
+ * @returns {string}
+ */
+function formatSummaryHost(url) {
+    if (!url || typeof url !== 'string') {
+        return '';
+    }
+    try {
+        return new URL(url).hostname;
+    } catch {
+        return url;
+    }
+}
+
+/**
+ * Updates the Save Summary button state.
+ * @param {boolean} isSaved - Whether the current summary is saved
  * @returns {void}
  */
-function displaySummary(summary) {
+function updateSaveSummaryButton(isSaved) {
+    const saveSummaryBtn = document.getElementById('saveSummaryBtn');
+    if (!saveSummaryBtn) {
+        return;
+    }
+    const labelSpan = saveSummaryBtn.querySelector('span');
+    if (labelSpan) {
+        labelSpan.textContent = isSaved ? 'Saved' : 'Save Summary';
+    } else {
+        saveSummaryBtn.textContent = isSaved ? 'Saved' : 'Save Summary';
+    }
+    if (isSaved) {
+        saveSummaryBtn.classList.add('saved');
+    } else {
+        saveSummaryBtn.classList.remove('saved');
+    }
+}
+
+/**
+ * Displays the summary in the UI
+ * @param {string} summary - The summary text to display
+ * @param {Object} [metadata] - Optional metadata for the summary
+ * @returns {void}
+ */
+function displaySummary(summary, metadata = {}) {
     const summaryContainer = document.getElementById('summaryContainer');
     const summaryText = document.getElementById('summaryText');
+    const summaryMeta = document.getElementById('summaryMeta');
     
     summaryText.innerHTML = renderMarkdown(summary);
     summaryContainer.style.display = 'block';
+
+    const title = typeof metadata.title === 'string' && metadata.title.trim()
+        ? metadata.title.trim()
+        : (currentPageMetadata.title || 'Untitled');
+    const url = typeof metadata.url === 'string' ? metadata.url : (currentPageMetadata.url || '');
+
+    currentSummaryRecord = {
+        id: typeof metadata.id === 'string' && metadata.id.trim() ? metadata.id.trim() : createPopupSummaryId(),
+        url,
+        title,
+        summary,
+        createdAt: typeof metadata.createdAt === 'string' && metadata.createdAt.trim()
+            ? metadata.createdAt.trim()
+            : new Date().toISOString()
+    };
+    summaryViewToken += 1;
+
+    if (summaryMeta) {
+        const host = formatSummaryHost(url);
+        const metaLabel = host ? `${title} · ${host}` : title;
+        summaryMeta.textContent = metaLabel;
+        summaryMeta.style.display = metaLabel ? 'block' : 'none';
+    }
+
+    updateSaveSummaryButton(Boolean(metadata.isSaved));
+}
+
+function hideError() {
+    const errorContainer = document.getElementById('errorContainer');
+    if (errorContainer) {
+        errorContainer.style.display = 'none';
+    }
+}
+
+/**
+ * Loads saved summaries from background storage and renders them.
+ * @returns {Promise<Array>}
+ */
+async function loadSavedSummaries() {
+    try {
+        const response = await browser.runtime.sendMessage({ action: 'getSummaries' });
+        if (!response || response.error) {
+            throw new Error(response?.error || 'Could not load saved summaries');
+        }
+        const summaries = Array.isArray(response.summaries) ? response.summaries : [];
+        savedSummariesCache = summaries;
+        renderSavedSummaries(summaries);
+        return summaries;
+    } catch (error) {
+        displayError(error?.message || 'Could not load saved summaries');
+        savedSummariesCache = [];
+        renderSavedSummaries([]);
+        return [];
+    }
+}
+
+/**
+ * Renders the saved summaries list using safe DOM methods (textContent only).
+ * @param {Array} summaries - Saved summary records
+ * @returns {void}
+ */
+function renderSavedSummaries(summaries) {
+    const listEl = document.getElementById('savedSummariesList');
+    const emptyEl = document.getElementById('savedSummariesEmpty');
+    const countEl = document.getElementById('savedSummariesCount');
+    const items = Array.isArray(summaries) ? summaries : [];
+
+    if (countEl) {
+        countEl.textContent = String(items.length);
+    }
+
+    if (!listEl) {
+        return;
+    }
+
+    listEl.textContent = '';
+
+    if (items.length === 0) {
+        listEl.style.display = 'none';
+        if (emptyEl) {
+            emptyEl.style.display = 'block';
+        }
+        return;
+    }
+
+    listEl.style.display = 'flex';
+    if (emptyEl) {
+        emptyEl.style.display = 'none';
+    }
+
+    for (const item of items) {
+        if (!item || typeof item !== 'object') {
+            continue;
+        }
+
+        const li = document.createElement('li');
+        li.className = 'saved-summary-item';
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'saved-summary-open';
+        openBtn.addEventListener('click', () => reopenSavedSummary(item.id));
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'saved-summary-title';
+        titleSpan.textContent = item.title || item.url || 'Untitled';
+
+        const hostSpan = document.createElement('span');
+        hostSpan.className = 'saved-summary-url';
+        hostSpan.textContent = formatSummaryHost(item.url);
+
+        openBtn.appendChild(titleSpan);
+        if (hostSpan.textContent) {
+            openBtn.appendChild(hostSpan);
+        }
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'saved-summary-delete';
+        deleteBtn.textContent = 'Delete';
+        deleteBtn.addEventListener('click', () => deleteSavedSummary(item.id, deleteBtn));
+
+        li.appendChild(openBtn);
+        li.appendChild(deleteBtn);
+        listEl.appendChild(li);
+    }
+}
+
+/**
+ * Saves the currently displayed summary to persistent extension storage.
+ * @returns {Promise<void>}
+ */
+async function saveCurrentSummary() {
+    if (isSavingSummary || !currentSummaryRecord || !currentSummaryRecord.summary) {
+        return;
+    }
+
+    const saveSummaryBtn = document.getElementById('saveSummaryBtn');
+    const recordToSave = { ...currentSummaryRecord };
+    const requestToken = summaryViewToken;
+    isSavingSummary = true;
+    if (saveSummaryBtn) {
+        saveSummaryBtn.disabled = true;
+    }
+
+    try {
+        const response = await browser.runtime.sendMessage({
+            action: 'saveSummary',
+            summary: recordToSave
+        });
+
+        if (!response || response.error || !response.success) {
+            throw new Error(response?.error || 'Could not save summary');
+        }
+
+        hideError();
+
+        if (requestToken === summaryViewToken && currentSummaryRecord && currentSummaryRecord.id === recordToSave.id) {
+            if (response.summary) {
+                currentSummaryRecord = response.summary;
+            }
+            updateSaveSummaryButton(true);
+        }
+
+        if (Array.isArray(response.summaries)) {
+            savedSummariesCache = response.summaries;
+            renderSavedSummaries(response.summaries);
+        } else {
+            await loadSavedSummaries();
+        }
+    } catch (error) {
+        displayError(error?.message || 'Could not save summary');
+    } finally {
+        isSavingSummary = false;
+        if (saveSummaryBtn) {
+            saveSummaryBtn.disabled = false;
+        }
+    }
+}
+
+/**
+ * Reopens a saved summary by id into the summary viewer.
+ * @param {string} id - Saved summary ID
+ * @returns {Promise<Object|null>}
+ */
+async function reopenSavedSummary(id) {
+    let items = savedSummariesCache;
+    let target = items.find(item => item && item.id === id);
+
+    if (!target) {
+        items = await loadSavedSummaries();
+        target = items.find(item => item && item.id === id);
+    }
+
+    if (!target) {
+        displayError('Saved summary not found');
+        return null;
+    }
+
+    const errorContainer = document.getElementById('errorContainer');
+    if (errorContainer) {
+        errorContainer.style.display = 'none';
+    }
+
+    displaySummary(target.summary, {
+        id: target.id,
+        title: target.title,
+        url: target.url,
+        createdAt: target.createdAt,
+        isSaved: true
+    });
+
+    return target;
+}
+
+/**
+ * Deletes a saved summary by id and refreshes the list.
+ * @param {string} id - Saved summary ID
+ * @param {HTMLButtonElement} [triggerButton] - Optional delete button to disable while in flight
+ * @returns {Promise<void>}
+ */
+async function deleteSavedSummary(id, triggerButton = null) {
+    if (deletingSummaryIds.has(id)) {
+        return;
+    }
+
+    deletingSummaryIds.add(id);
+    if (triggerButton) {
+        triggerButton.disabled = true;
+    }
+
+    try {
+        const response = await browser.runtime.sendMessage({
+            action: 'deleteSummary',
+            id
+        });
+
+        if (!response || response.error || !response.success) {
+            throw new Error(response?.error || 'Could not delete summary');
+        }
+
+        hideError();
+
+        if (Array.isArray(response.summaries)) {
+            savedSummariesCache = response.summaries;
+            renderSavedSummaries(response.summaries);
+        } else {
+            await loadSavedSummaries();
+        }
+
+        if (currentSummaryRecord && currentSummaryRecord.id === id) {
+            updateSaveSummaryButton(false);
+        }
+    } catch (error) {
+        displayError(error?.message || 'Could not delete summary');
+    } finally {
+        deletingSummaryIds.delete(id);
+        if (triggerButton) {
+            triggerButton.disabled = false;
+        }
+    }
 }
 
 /**

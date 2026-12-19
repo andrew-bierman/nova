@@ -13,7 +13,7 @@
 ├── iOS (Extension)/       # iOS Safari extension Info.plist
 ├── NovaTests/             # Swift unit tests (PageSummary, SearchService, APIService, models, storage)
 ├── NovaUITests/           # iPhone XCUITest journeys and local loopback provider
-├── Tests/                 # Portable Node tests (agent-search.test.mjs)
+├── Tests/                 # Portable Node tests (*.test.mjs)
 ├── scripts/               # E2E runner (scripts/e2e) and App Store screenshot scripts
 └── docs/                  # Roadmap, release runbook, development guide, and screenshots
 ```
@@ -41,7 +41,7 @@ xcodebuild -scheme "Nova (macOS)" -configuration Release build
 Run the portable Node tests:
 
 ```sh
-node --test Tests/agent-search.test.mjs
+node --test --test-concurrency=2 Tests/*.test.mjs
 ```
 
 Run the `NovaTests` target on macOS:
@@ -49,6 +49,14 @@ Run the `NovaTests` target on macOS:
 ```sh
 xcodebuild -scheme "Nova (macOS)" -destination "platform=macOS" -only-testing:NovaTests test
 ```
+
+## Saved summaries (Safari extension)
+
+The Safari extension popup persists saved summaries in `browser.storage.local` under `savedSummaries` (`{ id, url, title, summary, createdAt }`) via `background.js` actions (`saveSummary`, `getSummaries`, `deleteSummary`):
+
+1. Generate a summary in the toolbar popup and click **Save Summary** to store or update it by `id`.
+2. Reopen the popup (including after quitting and relaunching Safari/Nova) to see entries listed under **Saved Summaries**.
+3. Click a saved entry to reopen it in the sanitized Markdown summary viewer, or click **Delete** to remove it from persistent storage.
 
 ## App Store screenshot
 
