@@ -1,6 +1,8 @@
 import { requestAISearch } from './nova-shared.js';
 
 const SAVED_SUMMARIES_KEY = 'savedSummaries';
+export const MAX_SAVED_SUMMARIES = 100;
+const SUMMARIZE_TIMEOUT_MS = 30_000;
 let summaryWriteQueue = Promise.resolve();
 
 function enqueueSummaryWrite(operation) {
@@ -78,6 +80,10 @@ export function upsertSavedSummary(existing, input) {
         updated[matchIndex] = record;
     } else {
         updated = [record, ...list];
+    }
+
+    if (updated.length > MAX_SAVED_SUMMARIES) {
+        updated = updated.slice(0, MAX_SAVED_SUMMARIES);
     }
 
     return { summary: record, summaries: updated };
@@ -170,6 +176,9 @@ export function handleDeleteSummary(id) {
 }
 
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.action !== 'string') {
+        return false;
+    }
 
     if (request.action === "getPageContent") {
         browser.tabs.query({ active: true, currentWindow: true })
@@ -196,14 +205,20 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
 
     if (request.action === "saveAPIKey") {
-        browser.storage.session.set({ perplexityAPIKey: request.apiKey })
-            .then(() => sendResponse({ success: true }));
+        if (typeof request.apiKey !== 'string' || !request.apiKey.trim()) {
+            sendResponse({ error: 'Valid API key is required' });
+            return true;
+        }
+        browser.storage.session.set({ perplexityAPIKey: request.apiKey.trim() })
+            .then(() => sendResponse({ success: true }))
+            .catch(error => sendResponse({ error: formatErrorMessage(error, 'Could not save API key') }));
         return true;
     }
 
     if (request.action === "getAPIKey") {
         browser.storage.session.get(['perplexityAPIKey'])
-            .then(result => sendResponse({ apiKey: result.perplexityAPIKey }));
+            .then(result => sendResponse({ apiKey: result?.perplexityAPIKey }))
+            .catch(error => sendResponse({ error: formatErrorMessage(error, 'Could not get API key') }));
         return true;
     }
 
@@ -227,6 +242,8 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         handleDeleteSummary(request.id).then(sendResponse);
         return true;
     }
+
+    return false;
 });
 
 async function checkNewTabOverride() {
@@ -245,38 +262,58 @@ async function checkNewTabOverride() {
     }
 }
 
-async function handleSummarization(data) {
+export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_MS } = {}) {
     try {
+        if (!data || typeof data !== 'object' || typeof data.content !== 'string' || !data.content.trim()) {
+            return { error: 'Page content is required for summarization' };
+        }
+
+        const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : 'Untitled';
+        const url = typeof data.url === 'string' ? data.url : '';
+        const content = data.content.trim();
+
         const { perplexityAPIKey } = await browser.storage.session.get(['perplexityAPIKey']);
         if (!perplexityAPIKey) {
             return { error: 'API key not configured' };
         }
 
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+        let response;
+        try {
+            response = await fetch('https://api.perplexity.ai/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${perplexityAPIKey}`
+                },
+                body: JSON.stringify({
+                    model: 'sonar',
+                    messages: [
+                        {
+                            role: 'system',
+                            content: 'You are a helpful assistant that summarizes web content concisely. Keep summaries under 200 words.'
+                        },
+                        {
+                            role: 'user',
+                            content: `Please summarize the following webpage:\n\nTitle: ${title}\nContent: ${content}`
+                        }
+                    ],
+                    temperature: 0.2,
+                    max_tokens: 512
+                }),
+                signal: controller.signal
+            });
+        } finally {
+            clearTimeout(timeoutId);
+        }
 
-        const response = await fetch('https://api.perplexity.ai/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${perplexityAPIKey}`
-            },
-            body: JSON.stringify({
-                model: 'sonar',
-                messages: [
-                    {
-                        role: 'system',
-                        content: 'You are a helpful assistant that summarizes web content concisely. Keep summaries under 200 words.'
-                    },
-                    {
-                        role: 'user',
-                        content: `Please summarize the following webpage:\n\nTitle: ${data.title}\nContent: ${data.content}`
-                    }
-                ],
-                temperature: 0.2,
-                max_tokens: 512
-            })
-        });
-
-
+        if (response.status === 401) {
+            throw new Error('Invalid API key (401)');
+        }
+        if (response.status === 429) {
+            throw new Error('Rate limit exceeded (429). Please try again later.');
+        }
         if (!response.ok) {
             throw new Error(`API request failed: ${response.status}`);
         }
@@ -289,11 +326,14 @@ async function handleSummarization(data) {
 
         return {
             summary: result.choices[0].message.content,
-            title: data.title,
-            url: data.url
+            title,
+            url
         };
     } catch (error) {
-        return { error: error.message };
+        if (error && error.name === 'AbortError') {
+            return { error: 'Summarization request timed out' };
+        }
+        return { error: formatErrorMessage(error, 'Summarization failed') };
     }
 }
 
