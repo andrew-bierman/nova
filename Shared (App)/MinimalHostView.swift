@@ -18,118 +18,121 @@ struct MinimalHostView: View {
     @State private var showingDeveloperAlert = false
     
     var body: some View {
-        VStack(spacing: 30) {
-            // Logo and Title
-            VStack(spacing: 16) {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 80))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [Color(red: 0.4, green: 0.3, blue: 0.9), 
-                                    Color(red: 0.6, green: 0.4, blue: 0.95)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+        ScrollView {
+            VStack(spacing: 30) {
+                // Logo and Title
+                VStack(spacing: 16) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 80))
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [Color(red: 0.4, green: 0.3, blue: 0.9), 
+                                        Color(red: 0.6, green: 0.4, blue: 0.95)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         )
-                    )
-                    .onTapGesture {
-                        // Secret tap gesture - tap logo 7 times to toggle developer mode
-                        tapCount += 1
-                        if tapCount >= 7 {
-                            showingDeveloperAlert = true
-                            tapCount = 0
+                        .onTapGesture {
+                            // Secret tap gesture - tap logo 7 times to toggle developer mode
+                            tapCount += 1
+                            if tapCount >= 7 {
+                                showingDeveloperAlert = true
+                                tapCount = 0
+                            }
+                            
+                            // Reset tap count after 2 seconds
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                tapCount = 0
+                            }
                         }
-                        
-                        // Reset tap count after 2 seconds
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                            tapCount = 0
-                        }
+                    
+                    Text(AppConfig.shared.app.name)
+                        .font(.largeTitle)
+                        .fontWeight(.semibold)
+                    
+                    Text(AppConfig.shared.app.tagline)
+                        .font(.title3)
+                        .foregroundColor(.secondary)
+                }
+                
+                // Status Card
+                VStack(alignment: .leading, spacing: 12) {
+                    Label {
+                        Text("Safari Extension Ready")
+                            .fontWeight(.medium)
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(.green)
                     }
-                
-                Text(AppConfig.shared.app.name)
-                    .font(.largeTitle)
-                    .fontWeight(.semibold)
-                
-                Text(AppConfig.shared.app.tagline)
-                    .font(.title3)
-                    .foregroundColor(.secondary)
-            }
-            
-            // Status Card
-            VStack(alignment: .leading, spacing: 12) {
-                Label {
-                    Text("Safari Extension Ready")
-                        .fontWeight(.medium)
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
+                    
+                    Text("To get started, enable Nova in Safari:")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
                 }
+                .padding()
+                .frame(maxWidth: 400)
+                #if canImport(UIKit)
+                .background(Color(uiColor: .secondarySystemBackground))
+                #else
+                .background(Color(nsColor: .controlBackgroundColor))
+                #endif
+                .cornerRadius(12)
                 
-                Text("To get started, enable Nova in Safari:")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-            }
-            .padding()
-            .frame(maxWidth: 400)
-            #if canImport(UIKit)
-        .background(Color(uiColor: .secondarySystemBackground))
-        #else
-        .background(Color(nsColor: .controlBackgroundColor))
-        #endif
-            .cornerRadius(12)
-            
-            // Instructions
-            VStack(alignment: .leading, spacing: 20) {
-                ForEach(AppConfig.shared.instructions.enableExtension, id: \.step) { step in
-                    InstructionRow(
-                        number: "\(step.step)",
-                        text: step.title,
-                        detail: step.detail
-                    )
-                }
-            }
-            .frame(maxWidth: 450)
-            
-            // Action Buttons
-            HStack(spacing: 16) {
-                Button("Open Safari Preferences") {
-                    openSafariExtensionPreferences()
-                }
-                .controlSize(.large)
-                
-                Button("View Instructions") {
-                    if let url = URL(string: AppConfig.shared.urls.github) {
-                        #if os(iOS)
-                        UIApplication.shared.open(url)
-                        #else
-                        NSWorkspace.shared.open(url)
-                        #endif
+                // Instructions
+                VStack(alignment: .leading, spacing: 20) {
+                    ForEach(AppConfig.shared.instructions.enableExtension, id: \.step) { step in
+                        InstructionRow(
+                            number: "\(step.step)",
+                            text: step.title,
+                            detail: step.detail
+                        )
                     }
                 }
-                .controlSize(.large)
-                .buttonStyle(.plain)
-            }
-            
-            Spacer()
-            
-            // Footer
-            VStack(spacing: 8) {
-                Text("Version \(AppConfig.shared.app.version)")
-                    .font(.caption)
-                    .foregroundColor(.secondary.opacity(0.6))
+                .frame(maxWidth: 450)
                 
+                // Action Buttons
                 HStack(spacing: 16) {
-                    if let privacyURL = URL(string: AppConfig.shared.urls.privacyPolicy) {
-                        Link("Privacy Policy", destination: privacyURL)
+                    Button("Open Safari Preferences") {
+                        openSafariExtensionPreferences()
                     }
-                    if let supportURL = URL(string: AppConfig.shared.urls.support) {
-                        Link("Support", destination: supportURL)
+                    .controlSize(.large)
+                    
+                    Button("View Instructions") {
+                        if let url = URL(string: AppConfig.shared.urls.github) {
+                            #if os(iOS)
+                            UIApplication.shared.open(url)
+                            #else
+                            NSWorkspace.shared.open(url)
+                            #endif
+                        }
                     }
+                    .controlSize(.large)
+                    .buttonStyle(.plain)
                 }
-                .font(.caption)
+                
+                Spacer()
+                
+                // Footer
+                VStack(spacing: 8) {
+                    Text("Version \(AppConfig.shared.app.version)")
+                        .font(.caption)
+                        .foregroundColor(.secondary.opacity(0.6))
+                    
+                    HStack(spacing: 16) {
+                        if let privacyURL = URL(string: AppConfig.shared.urls.privacyPolicy) {
+                            Link("Privacy Policy", destination: privacyURL)
+                        }
+                        if let supportURL = URL(string: AppConfig.shared.urls.support) {
+                            Link("Support", destination: supportURL)
+                        }
+                    }
+                    .font(.caption)
+                }
+                .padding(.bottom)
             }
-            .padding(.bottom)
+            .frame(maxWidth: .infinity)
+            .padding(40)
         }
-        .padding(40)
         .frame(width: 600, height: 700)
         .alert("Developer Mode", isPresented: $showingDeveloperAlert) {
             Button("Cancel", role: .cancel) { }
