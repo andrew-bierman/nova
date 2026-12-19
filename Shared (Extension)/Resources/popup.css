@@ -254,13 +254,51 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 12px;
+    margin-bottom: 8px;
 }
 
 .summary-header h3 {
     font-size: 14px;
     font-weight: 600;
     color: #1d1d1f;
+}
+
+.summary-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.save-button {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    background: none;
+    border: 1px solid #007AFF;
+    border-radius: 6px;
+    font-size: 12px;
+    color: #007AFF;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.save-button:hover {
+    background: #f0f8ff;
+}
+
+.save-button.saved {
+    color: #34C759;
+    border-color: #34C759;
+}
+
+.summary-meta {
+    font-size: 11px;
+    color: #86868b;
+    margin-bottom: 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .copy-button {
@@ -478,4 +516,109 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
     background: #a0a0a0;
+}
+
+.saved-summaries-section {
+    margin-top: 16px;
+    background: white;
+    border-radius: 10px;
+    padding: 14px 16px;
+}
+
+.saved-summaries-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.saved-summaries-header h3 {
+    font-size: 14px;
+    font-weight: 600;
+    color: #1d1d1f;
+}
+
+.saved-count {
+    font-size: 11px;
+    font-weight: 600;
+    color: #86868b;
+    background: #f2f2f7;
+    padding: 2px 7px;
+    border-radius: 10px;
+}
+
+.saved-summaries-empty {
+    font-size: 12px;
+    color: #86868b;
+}
+
+.saved-summaries-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 180px;
+    overflow-y: auto;
+}
+
+.saved-summary-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    background: #f9f9f9;
+    border: 1px solid #ececef;
+    border-radius: 8px;
+}
+
+.saved-summary-open {
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.saved-summary-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #1d1d1f;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.saved-summary-open:hover .saved-summary-title {
+    color: #007AFF;
+}
+
+.saved-summary-url {
+    font-size: 11px;
+    color: #86868b;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.saved-summary-delete {
+    flex-shrink: 0;
+    background: none;
+    border: 1px solid #e0e0e0;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 11px;
+    color: #FF3B30;
+    cursor: pointer;
+    transition: background 0.2s, border-color 0.2s;
+}
+
+.saved-summary-delete:hover {
+    background: #fff5f5;
+    border-color: #ffcccc;
 }
