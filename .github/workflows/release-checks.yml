@@ -1,8 +1,17 @@
 name: Release checks
 on:
+  push:
+    branches:
+      - main
   pull_request:
     paths:
+      - 'Shared (App)/**'
       - 'Shared (Extension)/**'
+      - 'macOS (App)/**'
+      - 'macOS (Extension)/**'
+      - 'iOS (App)/**'
+      - 'iOS (Extension)/**'
+      - 'Nova.xcodeproj/**'
       - 'Tests/**'
       - 'NovaTests/**'
       - '.github/workflows/release-checks.yml'
@@ -28,4 +37,10 @@ jobs:
         run: |
           xcodebuild test -jobs 3 -parallel-testing-enabled NO \
             -project Nova.xcodeproj -scheme 'Nova (macOS)' -destination platform=macOS \
+            -derivedDataPath .build/ReleaseChecks CODE_SIGNING_ALLOWED=NO
+      - name: Verify Release build
+        run: |
+          nice -n 10 xcodebuild build -jobs 3 \
+            -project Nova.xcodeproj -scheme 'Nova (macOS)' -configuration Release \
+            -destination 'platform=macOS' \
             -derivedDataPath .build/ReleaseChecks CODE_SIGNING_ALLOWED=NO
