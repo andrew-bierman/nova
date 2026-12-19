@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const rendererPath = resolve(__dirname, '../Shared (Extension)/Resources/markdown-renderer.js');
+const popupPath = resolve(__dirname, '../Shared (Extension)/Resources/popup.js');
+const rendererSource = readFileSync(rendererPath, 'utf8');
+const popupSource = readFileSync(popupPath, 'utf8');
+
+function createFakeElement(id, overrides = {}) {
+    const listeners = new Map();
+    const classes = new Set();
+    return {
+        id,
+        value: '',
+        type: 'password',
+        textContent: '',
+        innerHTML: '',
+        className: '',
+        disabled: false,
+        style: {},
+        children: {},
+        classList: {
+            add: c => classes.add(c),
+            remove: c => classes.delete(c),
+            contains: c => classes.has(c)
+        },
+        addEventListener(type, fn) {
+            listeners.set(type, fn);
+        },
+        querySelector(selector) {
+            return this.children[selector] || null;
+        },
+        ...overrides
+    };
+}
+
+function loadPopupHarness(options = {}) {
+    const loadingP = createFakeElement('loadingP');
+    const copySpan = createFakeElement('copySpan', { textContent: 'Copy' });
+    const elements = new Map([
+        ['summarizeBtn', createFakeElement('summarizeBtn')],
+        ['buttonText', createFakeElement('buttonText', { textContent: 'Summarize Page' })],
+        ['aiQuery', createFakeElement('aiQuery', { value: '' })],
+        ['loadingState', createFakeElement('loadingState', { style: { display: 'none' }, children: { p: loadingP } })],
+        ['summaryContainer', createFakeElement('summaryContainer', { style: { display: 'none' } })],
+        ['summaryText', createFakeElement('summaryText')],
+        ['errorContainer', createFakeElement('errorContainer', { style: { display: 'none' } })],
+        ['errorMessage', createFakeElement('errorMessage')],
+        ['pageTitle', createFakeElement('pageTitle')],
+        ['pageUrl', createFakeElement('pageUrl')],
+        ['settingsBtn', createFakeElement('settingsBtn')],
+        ['settingsModal', createFakeElement('settingsModal', { style: { display: 'none' } })],
+        ['closeSettings', createFakeElement('closeSettings')],
+        ['apiKey', createFakeElement('apiKey', { value: '', type: 'password' })],
+        ['saveApiKey', createFakeElement('saveApiKey', { textContent: 'Save Key' })],
+        ['toggleApiKey', createFakeElement('toggleApiKey')],
+        ['clearHistory', createFakeElement('clearHistory', { textContent: 'Clear Search History' })],
+        ['copyBtn', createFakeElement('copyBtn', { children: { span: copySpan } })],
+        ['newTabStatus', createFakeElement('newTabStatus')],
+        ['enableNewTab', createFakeElement('enableNewTab')],
+        ['openSafariPrefs', createFakeElement('openSafariPrefs')]
+    ]);
+
+    const alerts = [];
+    const timers = [];
+    const runtimeMessages = [];
+    const tabMessages = [];
+    const removedStorageKeys = [];
+
+    const browser = {
+        tabs: {
+            query: options.tabsQuery || (async () => [{ id: 7, title: 'Nova Docs', url: 'https://example.com/docs' }]),
+            sendMessage: options.tabsSendMessage || (async (id, msg) => {
+                tabMessages.push({ id, msg: { ...msg } });
+                return { content: 'Page body content for testing.' };
+            }),
+            create: async () => ({})
+        },
+        runtime: {
+            sendMessage: options.runtimeSendMessage || (async msg => {
+                runtimeMessages.push({ ...msg });
+                if (msg.action === 'getAPIKey') return { apiKey: options.storedApiKey };
+                if (msg.action === 'saveAPIKey') return { success: true };
+                if (msg.action === 'checkNewTabStatus') return { enabled: true };
+                if (msg.action === 'askAI') return { answer: '**Key Point**: Hello world' };
+                return {};
+            })
+        },
+        storage: {
+            local: {
+                remove: async keys => {
+                    removedStorageKeys.push(...keys);
+                }
+            }
+        }
+    };
+
+    const document = {
+        addEventListener() {},
+        getElementById: id => elements.get(id) || null
+    };
+
+    const context = vm.createContext({
+        document,
+        browser,
+        URL,
+        console: { log() {}, error() {}, warn() {} },
+        alert: msg => alerts.push(msg),
+        setTimeout: (fn, ms) => {
+            timers.push({ fn, ms });
+            return timers.length;
+        },
+        navigator: {
+            clipboard: {
+                writeText: async () => {}
+            }
+        }
+    });
+
+    vm.runInContext(rendererSource, context, { filename: rendererPath });
+    vm.runInContext(popupSource, context, { filename: popupPath });
+
+    return { context, elements, loadingP, alerts, timers, runtimeMessages, tabMessages, removedStorageKeys };
+}
+
+describe('popup.js', () => {
+    it('displaySummary renders sanitized markdown and reveals summary container', () => {
+        const { context, elements } = loadPopupHarness();
+        context.displaySummary('# Heading\n\n<script>alert(1)</script>');
+
+        assert.equal(elements.get('summaryContainer').style.display, 'block');
+        assert.match(elements.get('summaryText').innerHTML, /<h1>Heading<\/h1>/);
+        assert.doesNotMatch(elements.get('summaryText').innerHTML, /<script>/);
+    });
+
+    it('summarizePage extracts page content and renders AI summary by default', async () => {
+        const { context, elements, runtimeMessages, tabMessages } = loadPopupHarness();
+
+        await context.summarizePage();
+
+        assert.equal(tabMessages.length, 1);
+        assert.deepEqual(tabMessages[0], { id: 7, msg: { action: 'getPageContent' } });
+        assert.equal(runtimeMessages.length, 1);
+        assert.equal(runtimeMessages[0].action, 'askAI');
+        assert.match(runtimeMessages[0].query, /Title: Nova Docs/);
+        assert.match(runtimeMessages[0].query, /Page body content for testing\./);
+
+        assert.equal(elements.get('summaryContainer').style.display, 'block');
+        assert.equal(elements.get('summaryText').innerHTML, '<strong>Key Point</strong>: Hello world');
+        assert.equal(elements.get('summarizeBtn').disabled, false);
+        assert.equal(elements.get('loadingState').style.display, 'none');
+    });
+
+    it('summarizePage includes page context for page-related questions and skips it for general questions', async () => {
+        const pageQ = loadPopupHarness();
+        pageQ.elements.get('aiQuery').value = 'What are the key points of this article?';
+        await pageQ.context.summarizePage();
+        assert.equal(pageQ.tabMessages.length, 1);
+        assert.match(pageQ.runtimeMessages[0].query, /Context from page "Nova Docs":/);
+
+        const generalQ = loadPopupHarness();
+        generalQ.elements.get('aiQuery').value = 'Explain quantum entanglement';
+        await generalQ.context.summarizePage();
+        assert.equal(generalQ.tabMessages.length, 0);
+        assert.equal(generalQ.runtimeMessages[0].query, 'Explain quantum entanglement');
+    });
+
+    it('summarizePage surfaces errors when tab, content, or AI response fails', async () => {
+        const noTab = loadPopupHarness({ tabsQuery: async () => [] });
+        await noTab.context.summarizePage();
+        assert.equal(noTab.elements.get('errorMessage').textContent, 'No active tab found');
+        assert.equal(noTab.elements.get('errorContainer').style.display, 'flex');
+        assert.equal(noTab.elements.get('summarizeBtn').disabled, false);
+
+        const noContent = loadPopupHarness({ tabsSendMessage: async () => ({ content: '' }) });
+        await noContent.context.summarizePage();
+        assert.equal(noContent.elements.get('errorMessage').textContent, 'Could not extract page content');
+
+        const apiErr = loadPopupHarness({ runtimeSendMessage: async () => ({ error: 'API key not configured' }) });
+        await apiErr.context.summarizePage();
+        assert.equal(apiErr.elements.get('errorMessage').textContent, 'API key not configured');
+    });
+
+    it('loadAPIKey populates the input field when a key is stored', async () => {
+        const withKey = loadPopupHarness({ storedApiKey: 'synthetic-key' });
+        await withKey.context.loadAPIKey();
+        assert.equal(withKey.elements.get('apiKey').value, 'synthetic-key');
+
+        const withoutKey = loadPopupHarness({ storedApiKey: undefined });
+        await withoutKey.context.loadAPIKey();
+        assert.equal(withoutKey.elements.get('apiKey').value, '');
+    });
+
+    it('saveAPIKey validates non-empty input, sends saveAPIKey, and restores button text', async () => {
+        const empty = loadPopupHarness();
+        await empty.context.saveAPIKey();
+        assert.deepEqual(empty.alerts, ['Please enter an API key']);
+        assert.equal(empty.runtimeMessages.length, 0);
+
+        const valid = loadPopupHarness();
+        valid.elements.get('apiKey').value = 'synthetic-key-2';
+        await valid.context.saveAPIKey();
+        assert.deepEqual(valid.runtimeMessages, [{ action: 'saveAPIKey', apiKey: 'synthetic-key-2' }]);
+        assert.equal(valid.elements.get('saveApiKey').textContent, 'Saved!');
+        valid.timers[0].fn();
+        assert.equal(valid.elements.get('saveApiKey').textContent, 'Save Key');
+    });
+
+    it('clearSearchHistory removes searchHistory from local storage and updates button label', async () => {
+        const { context, elements, removedStorageKeys, timers } = loadPopupHarness();
+        await context.clearSearchHistory();
+
+        assert.deepEqual(removedStorageKeys, ['searchHistory']);
+        assert.equal(elements.get('clearHistory').textContent, 'Cleared!');
+        timers[0].fn();
+        assert.equal(elements.get('clearHistory').textContent, 'Clear Search History');
+    });
+
+    it('checkNewTabPermission handles enabled, disabled, and rejected responses', async () => {
+        const enabled = loadPopupHarness({ runtimeSendMessage: async () => ({ enabled: true }) });
+        await enabled.context.checkNewTabPermission();
+        await Promise.resolve();
+        assert.equal(enabled.elements.get('newTabStatus').textContent, 'Enabled');
+        assert.equal(enabled.elements.get('newTabStatus').className, 'permission-status enabled');
+        assert.equal(enabled.elements.get('enableNewTab').style.display, 'none');
+
+        const disabled = loadPopupHarness({ runtimeSendMessage: async () => ({ enabled: false }) });
+        await disabled.context.checkNewTabPermission();
+        await Promise.resolve();
+        assert.equal(disabled.elements.get('newTabStatus').textContent, 'Not enabled');
+        assert.equal(disabled.elements.get('newTabStatus').className, 'permission-status disabled');
+        assert.equal(disabled.elements.get('enableNewTab').style.display, 'block');
+
+        const rejected = loadPopupHarness({ runtimeSendMessage: async () => { throw new Error('boom'); } });
+        await rejected.context.checkNewTabPermission();
+        await Promise.resolve();
+        await Promise.resolve();
+        assert.equal(rejected.elements.get('newTabStatus').textContent, 'Not enabled');
+        assert.equal(rejected.elements.get('enableNewTab').style.display, 'block');
+    });
+});
