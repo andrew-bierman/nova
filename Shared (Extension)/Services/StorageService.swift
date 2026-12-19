@@ -42,8 +42,21 @@ class StorageService {
 
     func saveSummary(_ summary: PageSummary) {
         var summaries = getSummaries()
-        summaries.append(summary)
+        if let index = summaries.firstIndex(where: { $0.id == summary.id }) {
+            summaries[index] = summary
+        } else {
+            summaries.append(summary)
+        }
+        persistSummaries(summaries)
+    }
 
+    func deleteSummary(id: UUID) {
+        var summaries = getSummaries()
+        summaries.removeAll { $0.id == id }
+        persistSummaries(summaries)
+    }
+
+    private func persistSummaries(_ summaries: [PageSummary]) {
         if let encoded = try? JSONEncoder().encode(summaries) {
             defaults.set(encoded, forKey: summariesKey)
         }

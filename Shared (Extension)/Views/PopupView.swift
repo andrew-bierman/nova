@@ -9,7 +9,7 @@ import AppKit
 // Platform-aware background color helpers
 private var popupBackgroundColor: Color {
     #if canImport(UIKit)
-    popupBackgroundColor
+    Color(uiColor: .systemBackground)
     #else
     Color(nsColor: .windowBackgroundColor)
     #endif
@@ -17,7 +17,7 @@ private var popupBackgroundColor: Color {
 
 private var popupSecondaryBackgroundColor: Color {
     #if canImport(UIKit)
-    popupSecondaryBackgroundColor
+    Color(uiColor: .secondarySystemBackground)
     #else
     Color(nsColor: .controlBackgroundColor)
     #endif
