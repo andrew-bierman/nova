@@ -3,13 +3,16 @@ import { requestAISearch } from './nova-shared.js';
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     if (request.action === "getPageContent") {
-        browser.tabs.query({ active: true, currentWindow: true }).then(tabs => {
-            if (tabs[0]) {
-                browser.tabs.sendMessage(tabs[0].id, { action: "getPageContent" })
-                    .then(response => sendResponse(response))
-                    .catch(error => sendResponse({ error: error.message }));
-            }
-        });
+        browser.tabs.query({ active: true, currentWindow: true })
+            .then(tabs => {
+                if (!tabs || !tabs[0]) {
+                    sendResponse({ error: 'No active tab found' });
+                    return;
+                }
+                return browser.tabs.sendMessage(tabs[0].id, { action: "getPageContent" })
+                    .then(response => sendResponse(response));
+            })
+            .catch(error => sendResponse({ error: error.message }));
         return true;
     }
 

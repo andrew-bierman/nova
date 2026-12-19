@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const rendererPath = resolve(__dirname, '../Shared (Extension)/Resources/markdown-renderer.js');
+const rendererSource = readFileSync(rendererPath, 'utf8');
+
+const context = vm.createContext({});
+vm.runInContext(rendererSource, context, { filename: rendererPath });
+
+const { renderMarkdown, isSafeURL, escapeHtml } = context;
+
+describe('escapeHtml', () => {
+    it('escapes &, <, >, ", and single quotes', () => {
+        assert.equal(
+            escapeHtml(`<script>alert("x" & 'y')</script>`),
+            '&lt;script&gt;alert(&quot;x&quot; &amp; &#039;y&#039;)&lt;/script&gt;'
+        );
+    });
+});
+
+describe('isSafeURL', () => {
+    it('allows https, http, mailto, relative paths, and anchors', () => {
+        for (const url of [
+            'https://example.com',
+            'https://example.com/path?a=1&b=2#frag',
+            'http://example.com',
+            'HTTPS://EXAMPLE.COM',
+            'mailto:user@example.com',
+            'MAILTO:user@example.com',
+            '/relative/path',
+            '/',
+            '#section-1',
+            'bare/path.html',
+            '  https://example.com  '
+        ]) {
+            assert.equal(isSafeURL(url), true, `expected safe: ${JSON.stringify(url)}`);
+        }
+    });
+
+    it('blocks javascript, data, vbscript, file, and obfuscated schemes', () => {
+        for (const url of [
+            'javascript:alert(1)',
+            'JAVASCRIPT:alert(1)',
+            'JaVaScRiPt:alert(1)',
+            '  javascript:alert(1)',
+            'java\tscript:alert(1)',
+            'java\nscript:alert(1)',
+            'java\rscript:alert(1)',
+            '\u0000javascript:alert(1)',
+            '\u0001java\u0007script:alert(1)',
+            'data:text/html,<script>alert(1)</script>',
+            '  DATA:text/plain,hello',
+            'vbscript:msgbox(1)',
+            'file:///etc/passwd',
+            '',
+            '   ',
+            null,
+            undefined
+        ]) {
+            assert.equal(isSafeURL(url), false, `expected unsafe: ${JSON.stringify(url)}`);
+        }
+    });
+});
+
+describe('renderMarkdown', () => {
+    it('returns empty string for falsy inputs', () => {
+        assert.equal(renderMarkdown(''), '');
+        assert.equal(renderMarkdown(null), '');
+        assert.equal(renderMarkdown(undefined), '');
+    });
+
+    it('escapes XSS payloads in text, attributes, and markdown elements', () => {
+        assert.equal(
+            renderMarkdown('<script>alert(1)</script>'),
+            '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>'
+        );
+        assert.equal(
+            renderMarkdown('<img src=x onerror="alert(\'xss\')">'),
+            '<p>&lt;img src=x onerror=&quot;alert(&#039;xss&#039;)&quot;&gt;</p>'
+        );
+        assert.equal(
+            renderMarkdown('# <script>x & "y"</script>'),
+            '<h1>&lt;script&gt;x &amp; &quot;y&quot;&lt;/script&gt;</h1>'
+        );
+        assert.equal(
+            renderMarkdown('**<img onerror=alert(1)>**'),
+            '<strong>&lt;img onerror=alert(1)&gt;</strong>'
+        );
+    });
+
+    it('renders safe links and strips unsafe link schemes to plain text', () => {
+        assert.equal(
+            renderMarkdown('Visit [Nova](https://example.com/docs) today'),
+            '<p>Visit <a href="https://example.com/docs" target="_blank" rel="noopener">Nova</a> today</p>'
+        );
+        assert.equal(
+            renderMarkdown('[Mail](mailto:hi@example.com) and [Path](/about) and [Top](#top)'),
+            '<a href="mailto:hi@example.com" target="_blank" rel="noopener">Mail</a> and <a href="/about" target="_blank" rel="noopener">Path</a> and <a href="#top" target="_blank" rel="noopener">Top</a>'
+        );
+        assert.equal(
+            renderMarkdown('Click [here](javascript:alert(1)) now'),
+            '<p>Click here) now</p>'
+        );
+        assert.equal(
+            renderMarkdown('Click [here](java\tscript:alert(1)) now'),
+            '<p>Click here) now</p>'
+        );
+        assert.equal(
+            renderMarkdown('[data](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==) and [vb](vbscript:msgbox)'),
+            '<p>data and vb</p>'
+        );
+        assert.equal(
+            renderMarkdown('[<script>](javascript:void0)'),
+            '<p>&lt;script&gt;</p>'
+        );
+    });
+
+    it('renders headings h1 through h3', () => {
+        assert.equal(renderMarkdown('# Title'), '<h1>Title</h1>');
+        assert.equal(renderMarkdown('## Subtitle'), '<h2>Subtitle</h2>');
+        assert.equal(renderMarkdown('### Section'), '<h3>Section</h3>');
+    });
+
+    it('renders bold and italic formatting', () => {
+        assert.equal(renderMarkdown('***both***'), '<strong><em>both</em></strong>');
+        assert.equal(renderMarkdown('**bold** and *italic*'), '<strong>bold</strong> and <em>italic</em>');
+        assert.equal(renderMarkdown('__bold2__ and _italic2_'), '<strong>bold2</strong> and <em>italic2</em>');
+    });
+
+    it('renders inline code and fenced code blocks', () => {
+        assert.equal(
+            renderMarkdown('Use `const x = 1` here'),
+            '<p>Use <code>const x = 1</code> here</p>'
+        );
+        assert.equal(
+            renderMarkdown('```\nconst a = 1 < 2;\n```'),
+            '<pre><code><br>const a = 1 &lt; 2;<br></code></pre>'
+        );
+    });
+
+    it('renders bullet and numbered lists', () => {
+        assert.equal(
+            renderMarkdown('* one\n* two'),
+            '<ul><li>one</li><br><li>two</li></ul>'
+        );
+        assert.equal(
+            renderMarkdown('- alpha\n- beta'),
+            '<ul><li>alpha</li><br><li>beta</li></ul>'
+        );
+        assert.equal(
+            renderMarkdown('1. first\n2. second'),
+            '<ul><li>first</li><br><li>second</li></ul>'
+        );
+    });
+
+    it('renders paragraphs and line breaks', () => {
+        assert.equal(
+            renderMarkdown('First paragraph\n\nSecond paragraph'),
+            '<p>First paragraph</p><p>Second paragraph</p>'
+        );
+        assert.equal(
+            renderMarkdown('Line one\nLine two'),
+            '<p>Line one<br>Line two</p>'
+        );
+    });
+});

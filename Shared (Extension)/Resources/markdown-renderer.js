@@ -65,13 +65,16 @@ function renderMarkdown(text) {
 }
 
 function isSafeURL(url) {
-    var trimmed = url.trim().toLowerCase();
+    if (typeof url !== "string") return false;
+    // Strip ASCII control characters and whitespace that browsers ignore when parsing URL schemes
+    var normalized = url.replace(/[\u0000-\u0020\u007f]+/g, "").toLowerCase();
+    if (!normalized) return false;
     // Allow only http:, https:, and mailto: schemes.
     // Also allow relative URLs (starting with / or #) and bare paths.
-    if (/^https?:\/\//i.test(trimmed)) return true;
-    if (/^mailto:/i.test(trimmed)) return true;
+    if (/^https?:\/\//.test(normalized)) return true;
+    if (/^mailto:/.test(normalized)) return true;
     // Block any other scheme (javascript:, data:, vbscript:, etc.)
-    if (/^[a-z][a-z0-9+\-.]*:/i.test(trimmed)) return false;
+    if (/^[a-z][a-z0-9+\-.]*:/.test(normalized)) return false;
     // Relative URL / anchor — safe
     return true;
 }
