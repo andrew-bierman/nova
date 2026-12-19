@@ -169,4 +169,40 @@ final class StorageServiceTests: XCTestCase {
         let relaunchedService = StorageService(defaults: testDefaults)
         XCTAssertEqual(relaunchedService.getSummaries().map(\.id), [s1.id, s3.id])
     }
+
+    func testSaveSearchTrimsWhitespaceAndIgnoresEmptyQueries() {
+        service.saveSearch("   ")
+        service.saveSearch("\n\t")
+        XCTAssertTrue(service.getSearchHistory().isEmpty)
+
+        service.saveSearch("  swift concurrency  \n")
+        service.saveSearch("swift concurrency")
+        XCTAssertEqual(service.getSearchHistory(), ["swift concurrency"])
+    }
+
+    func testSaveSummaryEnforcesMaxCap() {
+        let cappedService = StorageService(defaults: testDefaults, maxSummaries: 3)
+        let summaries = (1...5).map { idx in
+            PageSummary(url: "https://example.com/\(idx)", title: "Title \(idx)", summary: "Summary \(idx)")
+        }
+
+        for summary in summaries {
+            cappedService.saveSummary(summary)
+        }
+
+        let stored = cappedService.getSummaries()
+        XCTAssertEqual(stored.count, 3)
+        XCTAssertEqual(stored.map(\.id), [summaries[2].id, summaries[3].id, summaries[4].id])
+    }
+
+    func testGetSummariesRecoversFromCorruptedJSON() {
+        testDefaults.set(Data("corrupted-json".utf8), forKey: "savedSummaries")
+
+        XCTAssertTrue(service.getSummaries().isEmpty)
+        XCTAssertNil(testDefaults.data(forKey: "savedSummaries"))
+
+        let fresh = PageSummary(url: "https://example.com", title: "Fresh", summary: "Recovered")
+        service.saveSummary(fresh)
+        XCTAssertEqual(service.getSummaries().map(\.id), [fresh.id])
+    }
 }
