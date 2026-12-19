@@ -478,7 +478,9 @@ struct NewCollectionView: View {
             }
             .padding()
         }
+        #if os(macOS)
         .frame(width: 400)
+        #endif
     }
 }
 

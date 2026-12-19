@@ -28,7 +28,9 @@ struct SettingsView: View {
                 .padding()
             }
         }
+        #if os(macOS)
         .frame(width: 400, height: 450)
+        #endif
         .background(settingsBackgroundColor)
         .onAppear {
             apiKey = apiService.apiKey

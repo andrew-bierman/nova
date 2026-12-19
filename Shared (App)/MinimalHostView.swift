@@ -133,7 +133,9 @@ struct MinimalHostView: View {
             .frame(maxWidth: .infinity)
             .padding(40)
         }
+        #if os(macOS)
         .frame(width: 600, height: 700)
+        #endif
         .alert("Developer Mode", isPresented: $showingDeveloperAlert) {
             Button("Cancel", role: .cancel) { }
             Button(developerMode ? "Disable" : "Enable") {
