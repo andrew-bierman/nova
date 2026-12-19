@@ -10,6 +10,9 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var viewModel: NovaViewModel
     @State private var showingSidebar = true
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     
     var body: some View {
         #if os(macOS)
@@ -20,30 +23,47 @@ struct ContentView: View {
             MainView()
         }
         #else
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if horizontalSizeClass == .regular {
             NavigationSplitView {
                 SidebarView()
             } detail: {
                 MainView()
+                    .modifier(SettingsToolbarModifier())
             }
         } else {
             NavigationStack {
                 MainView()
-                    .toolbar {
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            NavigationLink {
-                                SettingsView()
-                            } label: {
-                                Image(systemName: "gear")
-                            }
-                            .accessibilityIdentifier("nova-settings")
-                        }
-                    }
+                    .modifier(SettingsToolbarModifier())
             }
         }
         #endif
     }
 }
+
+#if !os(macOS)
+private struct SettingsToolbarModifier: ViewModifier {
+    private var trailingPlacement: ToolbarItemPlacement {
+        if #available(iOS 17.0, *) {
+            return .topBarTrailing
+        } else {
+            return .primaryAction
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItem(placement: trailingPlacement) {
+                NavigationLink {
+                    SettingsView()
+                } label: {
+                    Label("Settings", systemImage: "gear")
+                }
+                .accessibilityIdentifier("nova-settings")
+            }
+        }
+    }
+}
+#endif
 
 // MARK: - Sidebar
 struct SidebarView: View {
@@ -168,12 +188,46 @@ struct MainView: View {
 struct SearchBar: View {
     @EnvironmentObject var viewModel: NovaViewModel
     @FocusState private var isFocused: Bool
-    
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    private var isCompactWidth: Bool {
+        #if os(macOS)
+        return false
+        #else
+        return horizontalSizeClass == .compact
+        #endif
+    }
+
     var body: some View {
+        Group {
+            if isCompactWidth {
+                VStack(spacing: 8) {
+                    searchInputRow
+                    modePicker
+                }
+            } else {
+                HStack {
+                    searchInputRow
+                    modePicker
+                        .frame(width: 200)
+                }
+            }
+        }
+        .padding(8)
+        .background(Color(platformColor: .secondarySystemBackground))
+        .cornerRadius(8)
+        .onAppear {
+            isFocused = true
+        }
+    }
+
+    private var searchInputRow: some View {
         HStack {
             Image(systemName: "magnifyingglass")
                 .foregroundColor(.secondary)
-            
+
             TextField("Search or enter URL...", text: $viewModel.searchQuery)
                 .accessibilityIdentifier("nova-search")
                 .textFieldStyle(.plain)
@@ -181,7 +235,7 @@ struct SearchBar: View {
                 .onSubmit {
                     viewModel.performSearch()
                 }
-            
+
             if !viewModel.searchQuery.isEmpty {
                 Button {
                     viewModel.searchQuery = ""
@@ -193,21 +247,16 @@ struct SearchBar: View {
                 .accessibilityIdentifier("nova-search-clear")
                 .buttonStyle(.plain)
             }
-            
-            Picker("Mode", selection: $viewModel.searchMode) {
-                ForEach(SearchMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("Mode", selection: $viewModel.searchMode) {
+            ForEach(SearchMode.allCases) { mode in
+                Text(mode.displayName).tag(mode)
             }
-            .pickerStyle(.segmented)
-            .frame(width: 200)
         }
-        .padding(8)
-        .background(Color(platformColor: .secondarySystemBackground))
-        .cornerRadius(8)
-        .onAppear {
-            isFocused = true
-        }
+        .pickerStyle(.segmented)
     }
 }
 
