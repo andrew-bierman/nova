@@ -124,4 +124,49 @@ final class StorageServiceTests: XCTestCase {
         let summaries = service.getSummaries()
         XCTAssertTrue(summaries.isEmpty)
     }
+
+    func testSaveSummaryUpdatesExistingByIdInPlace() throws {
+        let s1 = PageSummary(url: "https://a.com", title: "A", summary: "Summary A")
+        let s2 = PageSummary(url: "https://b.com", title: "B", summary: "Summary B")
+
+        service.saveSummary(s1)
+        service.saveSummary(s2)
+
+        let updatedJSON = """
+        {
+            "id": "\(s1.id.uuidString)",
+            "url": "https://a.com/updated",
+            "title": "A Updated",
+            "summary": "Updated Summary A",
+            "createdAt": 0
+        }
+        """.data(using: .utf8)!
+        let updatedS1 = try JSONDecoder().decode(PageSummary.self, from: updatedJSON)
+
+        service.saveSummary(updatedS1)
+
+        let summaries = service.getSummaries()
+        XCTAssertEqual(summaries.count, 2)
+        XCTAssertEqual(summaries.map(\.id), [s1.id, s2.id])
+        XCTAssertEqual(summaries[0].url, "https://a.com/updated")
+        XCTAssertEqual(summaries[0].title, "A Updated")
+        XCTAssertEqual(summaries[0].summary, "Updated Summary A")
+    }
+
+    func testDeleteSummaryRemovesTargetAndPersists() {
+        let s1 = PageSummary(url: "https://a.com", title: "A", summary: "Summary A")
+        let s2 = PageSummary(url: "https://b.com", title: "B", summary: "Summary B")
+        let s3 = PageSummary(url: "https://c.com", title: "C", summary: "Summary C")
+
+        service.saveSummary(s1)
+        service.saveSummary(s2)
+        service.saveSummary(s3)
+
+        service.deleteSummary(id: s2.id)
+
+        XCTAssertEqual(service.getSummaries().map(\.id), [s1.id, s3.id])
+
+        let relaunchedService = StorageService(defaults: testDefaults)
+        XCTAssertEqual(relaunchedService.getSummaries().map(\.id), [s1.id, s3.id])
+    }
 }
