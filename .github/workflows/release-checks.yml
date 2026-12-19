@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: nice -n 10 node --test --test-concurrency=2 Tests/agent-search.test.mjs
+      - run: nice -n 10 node --test --test-concurrency=2 Tests/*.test.mjs
       - name: Verify native host and extension
         run: |
           xcodebuild test -jobs 3 -parallel-testing-enabled NO \

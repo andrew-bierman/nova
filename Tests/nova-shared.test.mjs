@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+import { NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
+
+describe('NovaSearch', () => {
+    const search = new NovaSearch();
+
+    it('routes known commonSites shortcuts to direct navigation (case- and whitespace-insensitive)', async () => {
+        for (const [shortcut, expectedUrl] of [
+            ['gh', 'https://github.com'],
+            ['  GitHub  ', 'https://github.com'],
+            ['yt', 'https://www.youtube.com'],
+            ['ddg', 'https://duckduckgo.com'],
+            ['so', 'https://stackoverflow.com'],
+            ['perplexity', 'https://www.perplexity.ai'],
+            ['CLAUDE', 'https://claude.ai']
+        ]) {
+            assert.equal(search.determineSearchType(shortcut, 'smart'), 'direct');
+            assert.deepEqual(await search.performSearch(shortcut, 'smart'), {
+                type: 'navigate',
+                url: expectedUrl
+            });
+        }
+    });
+
+    it('does not treat Object.prototype keys as commonSites shortcuts', async () => {
+        for (const key of ['constructor', 'toString', 'valueOf', '__proto__']) {
+            assert.notEqual(search.determineSearchType(key, 'smart'), 'direct');
+            const result = await search.performSearch(key, 'smart');
+            assert.equal(result.type, 'search');
+        }
+    });
+
+    it('respects explicit web and ai modes over smart heuristics', async () => {
+        assert.equal(search.determineSearchType('what is swift?', 'web'), 'web');
+        assert.deepEqual(await search.performSearch('what is swift?', 'web'), {
+            type: 'search',
+            url: 'https://www.google.com/search?q=what%20is%20swift%3F'
+        });
+
+        assert.equal(search.determineSearchType('github', 'ai'), 'ai');
+        assert.deepEqual(await search.performSearch('github', 'ai'), {
+            type: 'ai',
+            query: 'github'
+        });
+    });
+
+    it('detects URLs, domains, localhost, IPs, navigation phrases, and search operators as web', async () => {
+        for (const input of [
+            'https://example.com/path',
+            'http://example.org',
+            'www.example.com',
+            'apple.com',
+            'swift.org',
+            'localhost:3000',
+            '192.168.1.1',
+            'go to news',
+            'open settings',
+            'site:apple.com swiftui',
+            'filetype:pdf manual',
+            'inurl:docs nova',
+            'intitle:guide safari',
+            '"exact phrase"'
+        ]) {
+            assert.equal(search.determineSearchType(input, 'smart'), 'web', `expected web for ${input}`);
+        }
+
+        assert.deepEqual(await search.performSearch('www.example.com', 'smart'), {
+            type: 'navigate',
+            url: 'https://www.example.com'
+        });
+        assert.deepEqual(await search.performSearch('http://example.org', 'smart'), {
+            type: 'navigate',
+            url: 'http://example.org'
+        });
+        assert.deepEqual(await search.performSearch('site:apple.com swift', 'smart'), {
+            type: 'search',
+            url: 'https://www.google.com/search?q=site%3Aapple.com%20swift'
+        });
+    });
+
+    it('routes questions and multi-word queries to AI, and single non-domain words to web', () => {
+        for (const q of [
+            'What is SwiftUI?',
+            'how does Safari handle extensions',
+            'Explain actors in Swift',
+            'best keyboard shortcuts for macOS',
+            'rain tomorrow?'
+        ]) {
+            assert.equal(search.determineSearchType(q, 'smart'), 'ai', `expected ai for ${q}`);
+        }
+
+        assert.equal(search.determineSearchType('weather', 'smart'), 'web');
+    });
+
+    it('filters non-http(s) and malformed source URLs from requestAISearch responses', async t => {
+        t.mock.method(globalThis, 'fetch', async () => Response.json({
+            output: [
+                {
+                    type: 'search_results',
+                    results: [
+                        { url: 'https://valid.example/a' },
+                        { url: 'http://valid.example/b' },
+                        { url: 'javascript:alert(1)' },
+                        { url: 'file:///etc/passwd' },
+                        { url: 'not a url' },
+                        { url: 123 }
+                    ]
+                },
+                {
+                    type: 'message',
+                    role: 'assistant',
+                    content: [{ type: 'output_text', text: 'Filtered answer' }]
+                }
+            ]
+        }));
+
+        const result = await requestAISearch('test query', 'synthetic-key');
+        assert.deepEqual(result, {
+            answer: 'Filtered answer',
+            sources: ['https://valid.example/a', 'http://valid.example/b']
+        });
+    });
+});
+
+describe('NovaStorage', () => {
+    let store;
+    let storage;
+
+    beforeEach(() => {
+        store = {};
+        globalThis.browser = {
+            storage: {
+                local: {
+                    get: async keys => {
+                        const out = {};
+                        for (const k of keys) {
+                            if (k in store) out[k] = store[k];
+                        }
+                        return out;
+                    },
+                    set: async values => {
+                        Object.assign(store, values);
+                    }
+                }
+            }
+        };
+        storage = new NovaStorage();
+    });
+
+    it('returns default favorites when unset, deduplicates on add, and removes by id', async () => {
+        const defaults = await storage.getFavorites();
+        assert.equal(defaults.length, 6);
+
+        const afterAdd = await storage.addFavorite({ title: 'Example', url: 'https://example.com', icon: '★' });
+        assert.equal(afterAdd.length, 7);
+
+        // Duplicate URL is ignored
+        const afterDup = await storage.addFavorite({ title: 'Example Again', url: 'https://example.com' });
+        assert.equal(afterDup.length, 7);
+
+        const addedId = afterAdd.at(-1).id;
+        const afterRemove = await storage.removeFavorite(addedId);
+        assert.equal(afterRemove.length, 6);
+        assert.equal(afterRemove.some(f => f.id === addedId), false);
+    });
+
+    it('manages collections: defaults, create, addToCollection, and delete', async () => {
+        const defaults = await storage.getCollections();
+        assert.equal(defaults.length, 4);
+
+        const created = await storage.createCollection('Reading');
+        const reading = created.find(c => c.name === 'Reading');
+        assert.ok(reading);
+        assert.equal(reading.icon, '📁');
+        assert.equal(reading.count, 0);
+
+        const updated = await storage.addToCollection(reading.id, 'Swift concurrency');
+        const updatedReading = updated.find(c => c.id === reading.id);
+        assert.equal(updatedReading.count, 1);
+        assert.equal(updatedReading.queries[0].text, 'Swift concurrency');
+
+        const remaining = await storage.deleteCollection(reading.id);
+        assert.equal(remaining.some(c => c.id === reading.id), false);
+    });
+
+    it('tracks visits sorted by frequency, extracts domain fallback, and caps at 20 sites', async () => {
+        for (let i = 1; i <= 22; i++) {
+            await storage.trackVisit(`https://www.site${i}.example.com/page`);
+        }
+        await storage.trackVisit('https://www.site5.example.com/page');
+        await storage.trackVisit('https://www.site5.example.com/page');
+
+        const top = await storage.getFrequentlyVisited();
+        assert.equal(top.length, 20);
+        assert.equal(top[0].url, 'https://www.site5.example.com/page');
+        assert.equal(top[0].visits, 3);
+        assert.equal(top[0].title, 'site5.example.com');
+    });
+
+    it('extractDomain strips www. and falls back on invalid URLs', () => {
+        assert.equal(storage.extractDomain('https://www.apple.com/safari/'), 'apple.com');
+        assert.equal(storage.extractDomain('https://docs.swift.org/guide'), 'docs.swift.org');
+        assert.equal(storage.extractDomain('not-a-url'), 'not-a-url');
+    });
+});

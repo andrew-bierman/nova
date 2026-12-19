@@ -97,7 +97,7 @@ export class NovaSearch {
         const trimmedQuery = query.trim().toLowerCase();
         
         // Check if it's a known site shortcut
-        if (this.commonSites[trimmedQuery]) {
+        if (Object.prototype.hasOwnProperty.call(this.commonSites, trimmedQuery)) {
             return 'direct';
         }
         
