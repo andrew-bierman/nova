@@ -10,6 +10,9 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var viewModel: NovaViewModel
     @State private var showingSidebar = true
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     
     var body: some View {
         #if os(macOS)
@@ -20,30 +23,47 @@ struct ContentView: View {
             MainView()
         }
         #else
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if horizontalSizeClass == .regular {
             NavigationSplitView {
                 SidebarView()
             } detail: {
                 MainView()
+                    .modifier(SettingsToolbarModifier())
             }
         } else {
             NavigationStack {
                 MainView()
-                    .toolbar {
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            NavigationLink {
-                                SettingsView()
-                            } label: {
-                                Image(systemName: "gear")
-                            }
-                            .accessibilityIdentifier("nova-settings")
-                        }
-                    }
+                    .modifier(SettingsToolbarModifier())
             }
         }
         #endif
     }
 }
+
+#if !os(macOS)
+private struct SettingsToolbarModifier: ViewModifier {
+    private var trailingPlacement: ToolbarItemPlacement {
+        if #available(iOS 17.0, *) {
+            return .topBarTrailing
+        } else {
+            return .primaryAction
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItem(placement: trailingPlacement) {
+                NavigationLink {
+                    SettingsView()
+                } label: {
+                    Label("Settings", systemImage: "gear")
+                }
+                .accessibilityIdentifier("nova-settings")
+            }
+        }
+    }
+}
+#endif
 
 // MARK: - Sidebar
 struct SidebarView: View {
@@ -168,12 +188,46 @@ struct MainView: View {
 struct SearchBar: View {
     @EnvironmentObject var viewModel: NovaViewModel
     @FocusState private var isFocused: Bool
-    
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    private var isCompactWidth: Bool {
+        #if os(macOS)
+        return false
+        #else
+        return horizontalSizeClass == .compact
+        #endif
+    }
+
     var body: some View {
+        Group {
+            if isCompactWidth {
+                VStack(spacing: 8) {
+                    searchInputRow
+                    modePicker
+                }
+            } else {
+                HStack {
+                    searchInputRow
+                    modePicker
+                        .frame(width: 200)
+                }
+            }
+        }
+        .padding(8)
+        .background(Color(platformColor: .secondarySystemBackground))
+        .cornerRadius(8)
+        .onAppear {
+            isFocused = true
+        }
+    }
+
+    private var searchInputRow: some View {
         HStack {
             Image(systemName: "magnifyingglass")
                 .foregroundColor(.secondary)
-            
+
             TextField("Search or enter URL...", text: $viewModel.searchQuery)
                 .accessibilityIdentifier("nova-search")
                 .textFieldStyle(.plain)
@@ -181,7 +235,7 @@ struct SearchBar: View {
                 .onSubmit {
                     viewModel.performSearch()
                 }
-            
+
             if !viewModel.searchQuery.isEmpty {
                 Button {
                     viewModel.searchQuery = ""
@@ -193,21 +247,16 @@ struct SearchBar: View {
                 .accessibilityIdentifier("nova-search-clear")
                 .buttonStyle(.plain)
             }
-            
-            Picker("Mode", selection: $viewModel.searchMode) {
-                ForEach(SearchMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("Mode", selection: $viewModel.searchMode) {
+            ForEach(SearchMode.allCases) { mode in
+                Text(mode.displayName).tag(mode)
             }
-            .pickerStyle(.segmented)
-            .frame(width: 200)
         }
-        .padding(8)
-        .background(Color(platformColor: .secondarySystemBackground))
-        .cornerRadius(8)
-        .onAppear {
-            isFocused = true
-        }
+        .pickerStyle(.segmented)
     }
 }
 
@@ -295,34 +344,37 @@ struct SearchResultView: View {
 // MARK: - Welcome View
 struct WelcomeView: View {
     var body: some View {
-        VStack(spacing: 30) {
-            Image(systemName: "star.fill")
-                .font(.system(size: 80))
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [.blue, .purple],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+        ScrollView {
+            VStack(spacing: 30) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 80))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [.blue, .purple],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
                     )
-                )
-            
-            Text("Welcome to Nova")
-                .font(.largeTitle)
-                .fontWeight(.bold)
-            
-            Text("AI-powered search at your fingertips")
-                .font(.title3)
-                .foregroundColor(.secondary)
-            
-            VStack(alignment: .leading, spacing: 16) {
-                FeatureRow(icon: "sparkles", title: "Smart Search", description: "Intelligently routes to the best source")
-                FeatureRow(icon: "brain", title: "AI Answers", description: "Get direct answers powered by AI")
-                FeatureRow(icon: "globe", title: "Web Search", description: "Traditional web search when you need it")
+                
+                Text("Welcome to Nova")
+                    .font(.largeTitle)
+                    .fontWeight(.bold)
+                
+                Text("AI-powered search at your fingertips")
+                    .font(.title3)
+                    .foregroundColor(.secondary)
+                
+                VStack(alignment: .leading, spacing: 16) {
+                    FeatureRow(icon: "sparkles", title: "Smart Search", description: "Intelligently routes to the best source")
+                    FeatureRow(icon: "brain", title: "AI Answers", description: "Get direct answers powered by AI")
+                    FeatureRow(icon: "globe", title: "Web Search", description: "Traditional web search when you need it")
+                }
+                .padding(.top, 20)
             }
-            .padding(.top, 20)
+            .frame(maxWidth: 500)
+            .frame(maxWidth: .infinity)
+            .padding()
         }
-        .frame(maxWidth: 500)
-        .padding()
     }
 }
 
@@ -354,18 +406,21 @@ struct ErrorView: View {
     let message: String
     
     var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 50))
-                .foregroundColor(.orange)
-            
-            Text("Error")
-                .font(.title)
-            
-            Text(message)
-                .foregroundColor(.secondary)
+        ScrollView {
+            VStack(spacing: 20) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 50))
+                    .foregroundColor(.orange)
+                
+                Text("Error")
+                    .font(.title)
+                
+                Text(message)
+                    .foregroundColor(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding()
         }
-        .padding()
     }
 }
 
@@ -379,49 +434,53 @@ struct NewCollectionView: View {
     let emojis = ["📁", "⭐", "🔖", "📚", "🎯", "💡", "🚀", "🔬", "🎨", "📝"]
     
     var body: some View {
-        VStack(spacing: 20) {
-            Text("New Collection")
-                .font(.title2)
-                .fontWeight(.bold)
-            
-            TextField("Collection Name", text: $name)
-                .textFieldStyle(.roundedBorder)
-            
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    ForEach(emojis, id: \.self) { e in
-                        Button {
-                            emoji = e
-                        } label: {
-                            Text(e)
-                                .font(.title)
-                                .padding(8)
-                                .background(emoji == e ? Color.accentColor.opacity(0.2) : Color.clear)
-                                .cornerRadius(8)
+        ScrollView {
+            VStack(spacing: 20) {
+                Text("New Collection")
+                    .font(.title2)
+                    .fontWeight(.bold)
+                
+                TextField("Collection Name", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(emojis, id: \.self) { e in
+                            Button {
+                                emoji = e
+                            } label: {
+                                Text(e)
+                                    .font(.title)
+                                    .padding(8)
+                                    .background(emoji == e ? Color.accentColor.opacity(0.2) : Color.clear)
+                                    .cornerRadius(8)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-            }
-            
-            HStack {
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.escape)
                 
-                Spacer()
-                
-                Button("Create") {
-                    viewModel.addCollection(name: name, emoji: emoji)
-                    dismiss()
+                HStack {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .keyboardShortcut(.escape)
+                    
+                    Spacer()
+                    
+                    Button("Create") {
+                        viewModel.addCollection(name: name, emoji: emoji)
+                        dismiss()
+                    }
+                    .keyboardShortcut(.return)
+                    .disabled(name.isEmpty)
                 }
-                .keyboardShortcut(.return)
-                .disabled(name.isEmpty)
             }
+            .padding()
         }
-        .padding()
+        #if os(macOS)
         .frame(width: 400)
+        #endif
     }
 }
 
