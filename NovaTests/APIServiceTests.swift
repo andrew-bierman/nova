@@ -240,4 +240,23 @@ final class APIServiceTests: XCTestCase {
             XCTFail("Expected CancellationError, got \(error)")
         }
     }
+
+    // MARK: - Legacy Key Migration
+
+    func testLegacyKeyIsRemovedOnlyAfterSuccessfulSave() throws {
+        let suite = "com.nova.tests.APIServiceTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("synthetic-key", forKey: "perplexityAPIKey")
+
+        XCTAssertEqual(APIService.migrateLegacyKey(from: defaults) { _ in false }, "synthetic-key")
+        XCTAssertEqual(defaults.string(forKey: "perplexityAPIKey"), "synthetic-key")
+
+        var saved: [String] = []
+        XCTAssertEqual(APIService.migrateLegacyKey(from: defaults) { saved.append($0); return true }, "synthetic-key")
+        XCTAssertEqual(saved, ["synthetic-key"])
+        XCTAssertNil(defaults.string(forKey: "perplexityAPIKey"))
+
+        XCTAssertNil(APIService.migrateLegacyKey(from: defaults) { _ in true })
+    }
 }

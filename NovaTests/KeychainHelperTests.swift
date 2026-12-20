@@ -61,6 +61,35 @@ final class KeychainHelperTests: XCTestCase {
         )
     }
 
+    func testOverwriteUpdatesItemInPlace() throws {
+        let key = "inPlaceKey"
+        keysToClean.append(key)
+        try KeychainHelper.saveThrowing("initial", forKey: key, service: testService, accessGroup: nil)
+
+        // A comment set on the item survives an update but not a delete and re-add.
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: testService!,
+            kSecAttrAccount as String: key
+        ]
+        let marker = [kSecAttrComment as String: "marker"]
+        XCTAssertEqual(SecItemUpdate(query as CFDictionary, marker as CFDictionary), errSecSuccess)
+
+        try KeychainHelper.saveThrowing("updated", forKey: key, service: testService, accessGroup: nil)
+
+        query[kSecReturnAttributes as String] = true
+        var result: AnyObject?
+        XCTAssertEqual(SecItemCopyMatching(query as CFDictionary, &result), errSecSuccess)
+        XCTAssertEqual((result as? [String: Any])?[kSecAttrComment as String] as? String, "marker")
+        XCTAssertEqual(KeychainHelper.load(forKey: key, service: testService, accessGroup: nil), "updated")
+    }
+
+    func testAccessGroupIsTrimmedAndBlankIsIgnored() {
+        XCTAssertEqual(KeychainHelper.normalizedAccessGroup(" TEAM.group\n"), "TEAM.group")
+        XCTAssertNil(KeychainHelper.normalizedAccessGroup(" \n"))
+        XCTAssertNil(KeychainHelper.normalizedAccessGroup(nil))
+    }
+
     func testDeleteRemovesKey() throws {
         let key = "deleteKey"
         keysToClean.append(key)

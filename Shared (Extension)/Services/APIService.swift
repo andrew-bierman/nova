@@ -1,4 +1,5 @@
 import Foundation
+import Security
 #if canImport(Combine)
 import Combine
 #endif
@@ -23,13 +24,20 @@ class APIService: ObservableObject {
     private init() {
         self.sendSearch = { try await URLSession.shared.data(for: $0) }
         // Migrate any key previously stored in UserDefaults to the Keychain.
-        if let legacyKey = UserDefaults.standard.string(forKey: APIService.keychainKey), !legacyKey.isEmpty {
-            KeychainHelper.save(legacyKey, forKey: APIService.keychainKey)
-            UserDefaults.standard.removeObject(forKey: APIService.keychainKey)
-            self.apiKey = legacyKey
-        } else {
-            self.apiKey = KeychainHelper.load(forKey: APIService.keychainKey) ?? ""
+        self.apiKey = APIService.migrateLegacyKey(from: .standard) {
+            KeychainHelper.save($0, forKey: APIService.keychainKey) == errSecSuccess
+        } ?? KeychainHelper.load(forKey: APIService.keychainKey) ?? ""
+    }
+
+    /// Returns the legacy key, if any, removing it from `defaults` only once `save` has succeeded.
+    static func migrateLegacyKey(from defaults: UserDefaults, save: (String) -> Bool) -> String? {
+        guard let legacyKey = defaults.string(forKey: keychainKey), !legacyKey.isEmpty else {
+            return nil
         }
+        if save(legacyKey) {
+            defaults.removeObject(forKey: keychainKey)
+        }
+        return legacyKey
     }
     
     func search(_ query: String) async throws -> SearchResult {

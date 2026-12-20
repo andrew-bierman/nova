@@ -18,11 +18,14 @@ enum KeychainHelper {
     /// Optional Keychain access group read from Info.plist (`KeychainAccessGroup`) when configured
     /// for shared app/extension access in sandboxed builds.
     static var defaultAccessGroup: String? {
-        guard let group = Bundle.main.object(forInfoDictionaryKey: "KeychainAccessGroup") as? String,
-              !group.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        normalizedAccessGroup(Bundle.main.object(forInfoDictionaryKey: "KeychainAccessGroup") as? String)
+    }
+
+    static func normalizedAccessGroup(_ group: String?) -> String? {
+        guard let trimmed = group?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
         }
-        return group
+        return trimmed
     }
 
     // MARK: - Public API
@@ -39,18 +42,17 @@ enum KeychainHelper {
             return errSecParam
         }
 
-        // Delete any existing item first so SecItemAdd does not fail with errSecDuplicateItem.
-        let deleteStatus = delete(key, service: service, accessGroup: accessGroup)
-        if deleteStatus != errSecSuccess && deleteStatus != errSecItemNotFound {
-            logger.error("Keychain delete before save failed with status: \(deleteStatus)")
-            return deleteStatus
+        let query = baseQuery(forKey: key, service: service, accessGroup: accessGroup)
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+
+        // Update in place so a failed write never discards the previously stored secret.
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
         }
-
-        var query = baseQuery(forKey: key, service: service, accessGroup: accessGroup)
-        query[kSecValueData as String] = data
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-
-        let status = SecItemAdd(query as CFDictionary, nil)
         if status != errSecSuccess {
             logger.error("Keychain save failed with status: \(status)")
         }
