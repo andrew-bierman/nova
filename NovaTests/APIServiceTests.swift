@@ -79,10 +79,6 @@ final class APIServiceTests: XCTestCase {
 
         service.saveAPIKey("test-key-12345")
         XCTAssertEqual(service.apiKey, "test-key-12345")
-        XCTAssertEqual(
-            UserDefaults.standard.string(forKey: "perplexityAPIKey"),
-            "test-key-12345"
-        )
 
         // Restore original key
         if originalKey.isEmpty {
@@ -260,22 +256,16 @@ final class APIServiceTests: XCTestCase {
         XCTAssertNil(APIService.migrateLegacyKey(from: defaults) { _ in true })
     }
 
-    func testSavingNewKeyDiscardsUnmigratedLegacyKey() {
-        let service = APIService(apiKey: "") { _ in throw URLError(.unknown) }
-        let originalKey = KeychainHelper.load(forKey: "perplexityAPIKey")
-        defer {
-            UserDefaults.standard.removeObject(forKey: "perplexityAPIKey")
-            if let originalKey {
-                KeychainHelper.save(originalKey, forKey: "perplexityAPIKey")
-            } else {
-                KeychainHelper.delete("perplexityAPIKey")
-            }
-        }
-        UserDefaults.standard.set("synthetic-old", forKey: "perplexityAPIKey")
+    func testSavingNewKeyDiscardsUnmigratedLegacyKey() throws {
+        let suite = "com.nova.tests.APIServiceTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("synthetic-old", forKey: "perplexityAPIKey")
 
-        service.saveAPIKey("synthetic-new")
+        APIService.storeKey("synthetic-new", legacyDefaults: defaults) { _ in false }
+        XCTAssertEqual(defaults.string(forKey: "perplexityAPIKey"), "synthetic-old")
 
-        XCTAssertNil(UserDefaults.standard.string(forKey: "perplexityAPIKey"))
-        XCTAssertEqual(KeychainHelper.load(forKey: "perplexityAPIKey"), "synthetic-new")
+        APIService.storeKey("synthetic-new", legacyDefaults: defaults) { $0 == "synthetic-new" }
+        XCTAssertNil(defaults.string(forKey: "perplexityAPIKey"))
     }
 }

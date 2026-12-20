@@ -135,9 +135,16 @@ class APIService: ObservableObject {
     
     func saveAPIKey(_ key: String) {
         apiKey = key
-        if KeychainHelper.save(key, forKey: APIService.keychainKey) == errSecSuccess {
-            // A legacy key left by a failed migration must not replace this newer one on the next launch.
-            UserDefaults.standard.removeObject(forKey: APIService.keychainKey)
+        APIService.storeKey(key, legacyDefaults: .standard) {
+            KeychainHelper.save($0, forKey: APIService.keychainKey) == errSecSuccess
+        }
+    }
+
+    /// Discards any legacy key left by a failed migration once a newer key is stored,
+    /// so the old one cannot replace it on the next launch.
+    static func storeKey(_ key: String, legacyDefaults: UserDefaults, save: (String) -> Bool) {
+        if save(key) {
+            legacyDefaults.removeObject(forKey: keychainKey)
         }
     }
 }
