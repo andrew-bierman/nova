@@ -42,7 +42,9 @@ struct MinimalSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        #if os(macOS)
         .frame(width: 450, height: 300)
+        #endif
         .navigationTitle("Nova Settings")
     }
 }
