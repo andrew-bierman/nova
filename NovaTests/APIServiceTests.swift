@@ -26,6 +26,26 @@ final class APIServiceTests: XCTestCase {
             APIError.networkError.errorDescription,
             "Network connection error"
         )
+        XCTAssertEqual(
+            APIError.httpError(statusCode: 401).errorDescription,
+            "Invalid API key (401 Unauthorized)"
+        )
+        XCTAssertEqual(
+            APIError.httpError(statusCode: 403).errorDescription,
+            "Access denied (403 Forbidden)"
+        )
+        XCTAssertEqual(
+            APIError.httpError(statusCode: 429).errorDescription,
+            "Rate limit exceeded — please try again later"
+        )
+        XCTAssertEqual(
+            APIError.httpError(statusCode: 503).errorDescription,
+            "Server error (503) — please try again later"
+        )
+        XCTAssertEqual(
+            APIError.httpError(statusCode: 418).errorDescription,
+            "Request failed with status code 418"
+        )
     }
 
     func testAPIErrorConformsToLocalizedError() {
@@ -126,6 +146,98 @@ final class APIServiceTests: XCTestCase {
         // Restore
         if !originalKey.isEmpty {
             service.saveAPIKey(originalKey)
+        }
+    }
+
+    // MARK: - Summarize Transport Tests
+
+    func testSummarizeUsesInjectedTransportAndAccepts2xx() async throws {
+        let fixture = Data("""
+        {"choices":[{"message":{"content":"Concise page summary"}}]}
+        """.utf8)
+        let service = APIService(apiKey: "synthetic-key") { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://api.perplexity.ai/chat/completions")
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertGreaterThan(request.timeoutInterval, 0)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-key")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: 201, httpVersion: nil, headerFields: nil
+            ))
+            return (fixture, response)
+        }
+
+        let summary = try await service.summarize("Body", title: "Example", url: "https://example.com")
+        XCTAssertEqual(summary.url, "https://example.com")
+        XCTAssertEqual(summary.title, "Example")
+        XCTAssertEqual(summary.summary, "Concise page summary")
+    }
+
+    func testSummarizeRejectsHTTPStatusCodes() async {
+        for status in [401, 403, 429, 500] {
+            let service = APIService(apiKey: "synthetic-key") { request in
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: url, statusCode: status, httpVersion: nil, headerFields: nil
+                ))
+                return (Data(), response)
+            }
+            do {
+                _ = try await service.summarize("Body", title: "Example", url: "https://example.com")
+                XCTFail("Expected httpError for status \(status)")
+            } catch {
+                XCTAssertEqual(error as? APIError, .httpError(statusCode: status))
+            }
+        }
+    }
+
+    func testSummarizeRejectsMalformedJSONAndEmptyContent() async {
+        let payloads = [
+            "{",
+            "{}",
+            #"{"choices":[]}"#,
+            #"{"choices":[{"message":{}}]}"#,
+            #"{"choices":[{"message":{"content":"   \n"}}]}"#
+        ]
+        for payload in payloads {
+            let service = APIService(apiKey: "synthetic-key") { request in
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+                ))
+                return (Data(payload.utf8), response)
+            }
+            do {
+                _ = try await service.summarize("Body", title: "Example", url: "https://example.com")
+                XCTFail("Expected invalidResponse for payload \(payload)")
+            } catch {
+                XCTAssertEqual(error as? APIError, .invalidResponse)
+            }
+        }
+    }
+
+    func testSummarizeMapsTimeoutAndPropagatesCancellation() async {
+        let timeoutService = APIService(apiKey: "synthetic-key") { _ in
+            throw URLError(.timedOut)
+        }
+        do {
+            _ = try await timeoutService.summarize("Body", title: "Example", url: "https://example.com")
+            XCTFail("Expected networkError")
+        } catch {
+            XCTAssertEqual(error as? APIError, .networkError)
+        }
+
+        let cancelledService = APIService(apiKey: "synthetic-key") { _ in
+            throw CancellationError()
+        }
+        do {
+            _ = try await cancelledService.summarize("Body", title: "Example", url: "https://example.com")
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
         }
     }
 }
