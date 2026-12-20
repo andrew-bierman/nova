@@ -7,6 +7,7 @@ import FoundationNetworking
 #endif
 
 class APIService: ObservableObject {
+    static let requestTimeoutInterval: TimeInterval = 30
     static let shared = APIService()
 
     private static let keychainKey = "perplexityAPIKey"
@@ -39,14 +40,13 @@ class APIService: ObservableObject {
         let url = URL(string: "\(baseURL)/v1/agent")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = Self.requestTimeoutInterval
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONEncoder().encode(["effort": "fast", "input": query])
 
-        let (data, response) = try await sendSearch(request)
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200..<300).contains(httpResponse.statusCode),
-              let result = try? JSONDecoder().decode(AgentResponse.self, from: data),
+        let data = try await performRequest(request)
+        guard let result = try? JSONDecoder().decode(AgentResponse.self, from: data),
               !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw APIError.invalidResponse
         }
@@ -74,6 +74,7 @@ class APIService: ObservableObject {
         }
         var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
+        request.timeoutInterval = Self.requestTimeoutInterval
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
@@ -89,19 +90,39 @@ class APIService: ObservableObject {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let data = try await performRequest(request)
 
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let summaryText = message["content"] as? String,
+              !summaryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw APIError.invalidResponse
         }
 
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let choices = json?["choices"] as? [[String: Any]]
-        let message = choices?.first?["message"] as? [String: Any]
-        let summaryText = message?["content"] as? String ?? ""
-
         return PageSummary(url: pageURL, title: title, summary: summaryText)
+    }
+
+    private func performRequest(_ request: URLRequest) async throws -> Data {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await sendSearch(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as APIError {
+            throw error
+        } catch {
+            throw APIError.networkError
+        }
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw APIError.httpError(statusCode: httpResponse.statusCode)
+        }
+        return data
     }
     
     func saveAPIKey(_ key: String) {
@@ -110,10 +131,11 @@ class APIService: ObservableObject {
     }
 }
 
-enum APIError: LocalizedError {
+enum APIError: LocalizedError, Equatable {
     case missingAPIKey
     case invalidResponse
     case networkError
+    case httpError(statusCode: Int)
     
     var errorDescription: String? {
         switch self {
@@ -123,6 +145,19 @@ enum APIError: LocalizedError {
             return "Invalid response from server"
         case .networkError:
             return "Network connection error"
+        case .httpError(let statusCode):
+            switch statusCode {
+            case 401:
+                return "Invalid API key (401 Unauthorized)"
+            case 403:
+                return "Access denied (403 Forbidden)"
+            case 429:
+                return "Rate limit exceeded — please try again later"
+            case 500...599:
+                return "Server error (\(statusCode)) — please try again later"
+            default:
+                return "Request failed with status code \(statusCode)"
+            }
         }
     }
 }
