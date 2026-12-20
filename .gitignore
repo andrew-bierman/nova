@@ -103,3 +103,8 @@ iOSInjectionProject/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Playwright E2E
+Tests/e2e/node_modules/
+Tests/e2e/test-results/
+Tests/e2e/playwright-report/

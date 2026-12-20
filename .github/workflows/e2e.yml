@@ -19,3 +19,23 @@ jobs:
           persist-credentials: false
       - name: Run simulator journeys
         run: scripts/e2e
+
+  extension-e2e:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: Tests/e2e/package-lock.json
+      - name: Install Playwright dependencies
+        run: npm ci --prefix Tests/e2e
+      - name: Install Chromium browser
+        run: npx --prefix Tests/e2e playwright install --with-deps chromium
+      - name: Run extension Playwright E2E
+        run: nice -n 10 node --test Tests/e2e/extension.e2e.mjs
