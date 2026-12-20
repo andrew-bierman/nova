@@ -259,4 +259,23 @@ final class APIServiceTests: XCTestCase {
 
         XCTAssertNil(APIService.migrateLegacyKey(from: defaults) { _ in true })
     }
+
+    func testSavingNewKeyDiscardsUnmigratedLegacyKey() {
+        let service = APIService(apiKey: "") { _ in throw URLError(.unknown) }
+        let originalKey = KeychainHelper.load(forKey: "perplexityAPIKey")
+        defer {
+            UserDefaults.standard.removeObject(forKey: "perplexityAPIKey")
+            if let originalKey {
+                KeychainHelper.save(originalKey, forKey: "perplexityAPIKey")
+            } else {
+                KeychainHelper.delete("perplexityAPIKey")
+            }
+        }
+        UserDefaults.standard.set("synthetic-old", forKey: "perplexityAPIKey")
+
+        service.saveAPIKey("synthetic-new")
+
+        XCTAssertNil(UserDefaults.standard.string(forKey: "perplexityAPIKey"))
+        XCTAssertEqual(KeychainHelper.load(forKey: "perplexityAPIKey"), "synthetic-new")
+    }
 }
