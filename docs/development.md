@@ -11,7 +11,8 @@
 ├── macOS (Extension)/     # macOS Safari extension Info.plist and entitlements
 ├── iOS (App)/             # iOS app entry point, delegates, and storyboards
 ├── iOS (Extension)/       # iOS Safari extension Info.plist
-├── NovaTests/             # Swift unit tests (PageSummary, SearchService, APIService, models, storage)
+├── NovaTests/             # Host app Swift unit tests (PageSummary, SearchService, KeychainHelper, models)
+├── NovaExtensionTests/    # Extension Swift unit tests (APIService, StorageService, SafariWebExtensionHandler)
 ├── NovaUITests/           # iPhone XCUITest journeys and local loopback provider
 ├── Tests/                 # Portable Node tests (*.test.mjs)
 ├── scripts/               # E2E runner (scripts/e2e) and App Store screenshot scripts
@@ -44,11 +45,13 @@ Run the portable Node tests:
 node --test --test-concurrency=2 Tests/*.test.mjs
 ```
 
-Run the `NovaTests` target on macOS:
+Run the `NovaTests` and `NovaExtensionTests` targets on macOS:
 
 ```sh
-xcodebuild -scheme "Nova (macOS)" -destination "platform=macOS" -only-testing:NovaTests test
+xcodebuild -scheme "Nova (macOS)" -destination "platform=macOS" test
 ```
+
+`NovaExtensionTests` has no host app. It compiles the extension sources it tests directly, so add any newly tested extension file to that target.
 
 ## Saved summaries (Safari extension)
 

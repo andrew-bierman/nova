@@ -40,6 +40,16 @@
                ReferencedContainer = "container:Nova.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "E55000072E4C219F0011A58A"
+               BuildableName = "NovaExtensionTests.xctest"
+               BlueprintName = "NovaExtensionTests"
+               ReferencedContainer = "container:Nova.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction
