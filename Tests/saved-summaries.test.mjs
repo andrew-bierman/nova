@@ -67,6 +67,7 @@ globalThis.browser = {
 };
 
 const {
+    MAX_SAVED_SUMMARIES,
     normalizeSummaryRecord,
     upsertSavedSummary,
     removeSavedSummary,
@@ -402,5 +403,22 @@ describe('saved summaries persistence & UI flow', () => {
 
         await harness.context.loadSavedSummaries();
         assert.equal(harness.elements.get('errorMessage').textContent, 'Could not load saved summaries');
+    });
+
+    it('caps savedSummaries at MAX_SAVED_SUMMARIES by evicting oldest entries', () => {
+        let summaries = [];
+        for (let i = 0; i < MAX_SAVED_SUMMARIES + 5; i++) {
+            const res = upsertSavedSummary(summaries, {
+                id: `cap-${i}`,
+                title: `Title ${i}`,
+                url: `https://example.com/${i}`,
+                summary: `Summary ${i}`
+            });
+            summaries = res.summaries;
+        }
+
+        assert.equal(summaries.length, MAX_SAVED_SUMMARIES);
+        assert.equal(summaries[0].id, `cap-${MAX_SAVED_SUMMARIES + 4}`);
+        assert.equal(summaries[MAX_SAVED_SUMMARIES - 1].id, 'cap-5');
     });
 });

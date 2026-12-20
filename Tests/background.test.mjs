@@ -43,7 +43,7 @@ globalThis.browser = {
     }
 };
 
-await import('../Shared (Extension)/Resources/background.js');
+const { handleSummarization } = await import('../Shared (Extension)/Resources/background.js');
 
 function dispatch(request) {
     return new Promise(resolve => {
@@ -137,5 +137,66 @@ describe('background.js message handlers', () => {
         assert.equal(typeof actionClickListener, 'function');
         actionClickListener({ id: 42 });
         assert.equal(openPopupCalls, 1);
+    });
+
+    it('ignores malformed and unknown runtime messages by returning false', () => {
+        const responses = [];
+        const sendResponse = res => responses.push(res);
+
+        assert.equal(messageListener(null, {}, sendResponse), false);
+        assert.equal(messageListener(undefined, {}, sendResponse), false);
+        assert.equal(messageListener('summarize', {}, sendResponse), false);
+        assert.equal(messageListener(['summarize'], {}, sendResponse), false);
+        assert.equal(messageListener({ action: 123 }, {}, sendResponse), false);
+        assert.equal(messageListener({ action: 'unknownAction' }, {}, sendResponse), false);
+        assert.equal(responses.length, 0);
+    });
+
+    it('saveAPIKey validates string type and trims whitespace', async () => {
+        assert.deepEqual(await dispatch({ action: 'saveAPIKey', apiKey: 12345 }), {
+            error: 'Valid API key is required'
+        });
+        assert.deepEqual(await dispatch({ action: 'saveAPIKey', apiKey: '   ' }), {
+            error: 'Valid API key is required'
+        });
+        assert.deepEqual(await dispatch({ action: 'saveAPIKey', apiKey: '  sk-test-key  ' }), {
+            success: true
+        });
+        assert.equal(sessionStore.perplexityAPIKey, 'sk-test-key');
+    });
+
+    it('handleSummarization validates input, surfaces 401/429, and aborts on timeout', async t => {
+        assert.deepEqual(await handleSummarization(null), {
+            error: 'Page content is required for summarization'
+        });
+        assert.deepEqual(await handleSummarization({ title: 'Doc', content: '   ' }), {
+            error: 'Page content is required for summarization'
+        });
+
+        sessionStore.perplexityAPIKey = 'synthetic-key';
+
+        const fetch401 = t.mock.method(globalThis, 'fetch', async () => new Response('Unauthorized', { status: 401 }));
+        assert.deepEqual(await handleSummarization({ content: 'Body' }), {
+            error: 'Invalid API key (401)'
+        });
+        fetch401.mock.restore();
+
+        const fetch429 = t.mock.method(globalThis, 'fetch', async () => new Response('Too Many Requests', { status: 429 }));
+        assert.deepEqual(await handleSummarization({ title: 'Doc', content: 'Body' }), {
+            error: 'Rate limit exceeded (429). Please try again later.'
+        });
+        fetch429.mock.restore();
+
+        const fetchHang = t.mock.method(globalThis, 'fetch', (_url, init) => new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => {
+                const err = new Error('The operation was aborted');
+                err.name = 'AbortError';
+                reject(err);
+            });
+        }));
+        assert.deepEqual(await handleSummarization({ title: 'Doc', content: 'Body' }, { timeoutMs: 10 }), {
+            error: 'Summarization request timed out'
+        });
+        fetchHang.mock.restore();
     });
 });

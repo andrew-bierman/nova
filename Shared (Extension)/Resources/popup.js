@@ -529,11 +529,19 @@ function displayError(message) {
 function copySummary() {
     const summaryText = document.getElementById('summaryText').textContent;
     const copyBtn = document.getElementById('copyBtn');
+    if (!copyBtn) {
+        return Promise.resolve();
+    }
 
-    navigator.clipboard.writeText(summaryText).then(() => {
+    const originalText = copyBtn.querySelector('span')?.textContent || 'Copy';
+
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        displayError('Clipboard is unavailable');
+        return Promise.resolve();
+    }
+
+    return navigator.clipboard.writeText(summaryText).then(() => {
         copyBtn.classList.add('copied');
-
-        const originalText = copyBtn.querySelector('span')?.textContent || 'Copy';
 
         copyBtn.innerHTML = `
             <svg viewBox="0 0 20 20" fill="currentColor">
@@ -549,9 +557,15 @@ function copySummary() {
                     <path d="M8 3a1 1 0 011-1h2a1 1 0 110 2H9a1 1 0 01-1-1z"/>
                     <path d="M6 3a2 2 0 00-2 2v11a2 2 0 002 2h8a2 2 0 002-2V5a2 2 0 00-2-2 3 3 0 01-3 3H9a3 3 0 01-3-3z"/>
                 </svg>
-                <span>${originalText}</span>
+                <span></span>
             `;
+            const restoredSpan = copyBtn.querySelector('span');
+            if (restoredSpan) {
+                restoredSpan.textContent = originalText;
+            }
         }, 2000);
+    }).catch(error => {
+        displayError(error?.message || 'Could not copy summary');
     });
 }
 
@@ -577,9 +591,13 @@ function hideSettings() {
  * @returns {Promise<void>}
  */
 async function loadAPIKey() {
-    const response = await browser.runtime.sendMessage({ action: 'getAPIKey' });
-    if (response.apiKey) {
-        document.getElementById('apiKey').value = response.apiKey;
+    try {
+        const response = await browser.runtime.sendMessage({ action: 'getAPIKey' });
+        if (response && typeof response.apiKey === 'string' && response.apiKey.trim()) {
+            document.getElementById('apiKey').value = response.apiKey.trim();
+        }
+    } catch (error) {
+        console.error('Error loading API key:', error);
     }
 }
 
@@ -588,26 +606,37 @@ async function loadAPIKey() {
  * @returns {Promise<void>}
  */
 async function saveAPIKey() {
-    const apiKey = document.getElementById('apiKey').value;
+    const apiKeyInput = document.getElementById('apiKey');
+    const apiKey = typeof apiKeyInput?.value === 'string' ? apiKeyInput.value.trim() : '';
     if (!apiKey) {
         alert('Please enter an API key');
         return;
     }
-    
-    await browser.runtime.sendMessage({
-        action: 'saveAPIKey',
-        apiKey: apiKey
-    });
-    
-    const saveBtn = document.getElementById('saveApiKey');
-    const originalText = saveBtn.textContent;
-    saveBtn.textContent = 'Saved!';
-    saveBtn.style.background = '#34C759';
-    
-    setTimeout(() => {
-        saveBtn.textContent = originalText;
-        saveBtn.style.background = '';
-    }, 2000);
+
+    try {
+        const response = await browser.runtime.sendMessage({
+            action: 'saveAPIKey',
+            apiKey: apiKey
+        });
+
+        if (!response || response.error || response.success === false) {
+            throw new Error(response?.error || 'Could not save API key');
+        }
+
+        apiKeyInput.value = apiKey;
+
+        const saveBtn = document.getElementById('saveApiKey');
+        const originalText = saveBtn.textContent;
+        saveBtn.textContent = 'Saved!';
+        saveBtn.style.background = '#34C759';
+
+        setTimeout(() => {
+            saveBtn.textContent = originalText;
+            saveBtn.style.background = '';
+        }, 2000);
+    } catch (error) {
+        displayError(error?.message || 'Could not save API key');
+    }
 }
 
 /**
