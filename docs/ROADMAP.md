@@ -1,6 +1,6 @@
 # Nova go-live roadmap
 
-The working sequence is the macOS app and its bundled Safari extension as the primary release target, followed by an internal TestFlight build. Andrew owns confirmation of the first platform, tester group, revised target date, and any public App Store release. [Release runbook](RELEASING.md)
+The working sequence is the macOS app and its bundled Safari extension as the primary release target, followed by TestFlight and App Store distribution. [Release runbook](RELEASING.md)
 
 ## Shipped scope and recent milestones
 
@@ -24,5 +24,5 @@ Recent merged work on `main`:
 
 1. **Fix iOS popup recursion and complete saved summaries** ([#58](https://github.com/andrew-bierman/nova/issues/58), [#59](https://github.com/andrew-bierman/nova/issues/59)): resolve the `PopupView` background color recursion on iOS and verify the full save, reopen, and delete flow for saved summaries across app relaunch.
 2. **Expand CI and portable JS test coverage** ([#60](https://github.com/andrew-bierman/nova/issues/60), [#61](https://github.com/andrew-bierman/nova/issues/61)): broaden `release-checks.yml` triggers and Release build verification, and add portable Node unit tests for `markdown-renderer.js`, `nova-shared.js`, `popup.js`, and `background.js`.
-3. **Qualify one Mac release candidate** ([#63](https://github.com/andrew-bierman/nova/issues/63)): record the candidate SHA, green CI across all workflows, Release build, embedded extension, and development-signed Safari smoke (including same-session API key changes and log redaction) per the [release runbook](RELEASING.md).
-4. **Distribute only with Andrew’s authorization** ([#63](https://github.com/andrew-bierman/nova/issues/63)): verify the Apple account, TestFlight signing, archive, and tester group, then record processing, installation, and Safari smoke on that exact TestFlight build before any public App Store release decision.
+3. **Qualify one Mac release candidate** ([#63](https://github.com/andrew-bierman/nova/issues/63)): record the candidate SHA, green CI across all workflows (`NovaTests`, `NovaUITests`, `Tests/*.test.mjs`), Release build, and embedded extension validation per the [release runbook](RELEASING.md).
+4. **Distribute to TestFlight and App Store** ([#63](https://github.com/andrew-bierman/nova/issues/63)): verify TestFlight/App Store Connect signing (`andrewbierman.nova` / `andrewbierman.nova.Extension`), archive, and canonical metadata (Privacy Policy URL `https://biermancollective.com/privacy-policy`, Support URL `https://github.com/andrew-bierman/nova/issues`), then upload and distribute.
