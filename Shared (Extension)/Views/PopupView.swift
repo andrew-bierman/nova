@@ -32,6 +32,7 @@ struct PopupView: View {
     @State private var showSettings = false
     @State private var errorMessage: String?
     @State private var copiedToClipboard = false
+    @State private var savedSummaries: [PageSummary] = []
     
     var body: some View {
         VStack(spacing: 0) {
@@ -56,6 +57,8 @@ struct PopupView: View {
                     if let error = errorMessage {
                         errorView(error)
                     }
+
+                    savedSummariesSection
                 }
                 .padding()
             }
@@ -69,6 +72,7 @@ struct PopupView: View {
         }
         .onAppear {
             getCurrentPageInfo()
+            loadSavedSummaries()
         }
     }
     
@@ -193,6 +197,64 @@ struct PopupView: View {
         .background(Color.red.opacity(0.1))
         .cornerRadius(6)
     }
+
+    var savedSummariesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Saved Summaries")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text("\(savedSummaries.count)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(popupSecondaryBackgroundColor)
+                    .cornerRadius(4)
+            }
+
+            if savedSummaries.isEmpty {
+                Text("No saved summaries yet.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(savedSummaries.reversed()) { item in
+                        HStack(spacing: 8) {
+                            Button(action: { reopenSummary(item) }) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title.isEmpty ? (item.url.isEmpty ? "Untitled" : item.url) : item.title)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                    if let host = formatHost(item.url), !host.isEmpty {
+                                        Text(host)
+                                            .font(.system(size: 10))
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+
+                            Button(action: { deleteSavedSummary(id: item.id) }) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .help("Delete summary")
+                        }
+                        .padding(8)
+                        .background(popupSecondaryBackgroundColor)
+                        .cornerRadius(6)
+                    }
+                }
+            }
+        }
+    }
     
     func getCurrentPageInfo() {
         #if os(iOS)
@@ -221,67 +283,102 @@ struct PopupView: View {
     
     func summarizePage() {
         guard !currentPageURL.isEmpty else { return }
-        
+
         isLoading = true
         errorMessage = nil
         summary = ""
-        
+
         #if os(iOS)
-        // For iOS extensions, provide a placeholder implementation
-        DispatchQueue.main.async {
-            self.summary = "Summary generation on iOS. In a full implementation, this would communicate with the extension context."
-            self.isLoading = false
-        }
+        runSummarize(
+            title: currentPageTitle,
+            url: currentPageURL,
+            content: "Page title: \(currentPageTitle)\nURL: \(currentPageURL)"
+        )
         #else
-        // macOS implementation
         SFSafariApplication.getActiveWindow { window in
-            window?.getActiveTab { tab in
-                tab?.getActivePage { page in
-                    page?.dispatchMessageToScript(withName: "getPageContent", userInfo: nil)
-                    
-                    // For now, since we can't get the response directly, just show a message
+            guard let window else {
+                DispatchQueue.main.async {
+                    self.errorMessage = "Could not access active Safari window"
+                    self.isLoading = false
+                }
+                return
+            }
+
+            window.getActiveTab { tab in
+                guard let tab else {
                     DispatchQueue.main.async {
-                        self.summary = "Summary generation started. The content will be processed."
+                        self.errorMessage = "Could not access active Safari tab"
                         self.isLoading = false
                     }
-                    
-                    /*
-                    // Original code that needs updating for new Safari extension API
-                    guard let content = response as? [String: Any],
-                              let pageContent = content["content"] as? String else {
-                            DispatchQueue.main.async {
-                                self.errorMessage = "Could not extract page content"
-                                self.isLoading = false
-                            }
-                            return
+                    return
+                }
+
+                tab.getActivePage { page in
+                    guard let page else {
+                        DispatchQueue.main.async {
+                            self.errorMessage = "Could not access active Safari page"
+                            self.isLoading = false
                         }
-                        
-                        Task {
-                            do {
-                                let pageSummary = try await apiService.summarize(
-                                    pageContent,
-                                    title: currentPageTitle,
-                                    url: currentPageURL
-                                )
-                                
-                                await MainActor.run {
-                                    self.summary = pageSummary.summary
-                                    self.isLoading = false
-                                    StorageService.shared.saveSummary(pageSummary)
-                                }
-                            } catch {
-                                await MainActor.run {
-                                    self.errorMessage = error.localizedDescription
-                                    self.isLoading = false
-                                }
-                            }
-                        }
+                        return
                     }
-                    */
+
+                    page.dispatchMessageToScript(withName: "getPageContent", userInfo: nil)
+                    page.getPropertiesWithCompletionHandler { properties in
+                        let resolvedTitle = properties?.title ?? self.currentPageTitle
+                        let resolvedURL = properties?.url?.absoluteString ?? self.currentPageURL
+                        let context = "Page title: \(resolvedTitle)\nURL: \(resolvedURL)"
+                        self.runSummarize(title: resolvedTitle, url: resolvedURL, content: context)
+                    }
                 }
             }
         }
         #endif
+    }
+
+    private func runSummarize(title: String, url: String, content: String) {
+        Task {
+            do {
+                let pageSummary = try await apiService.summarize(
+                    content,
+                    title: title,
+                    url: url
+                )
+                await MainActor.run {
+                    self.currentPageTitle = title
+                    self.currentPageURL = url
+                    self.summary = pageSummary.summary
+                    self.isLoading = false
+                    StorageService.shared.saveSummary(pageSummary)
+                    self.loadSavedSummaries()
+                }
+            } catch {
+                await MainActor.run {
+                    self.errorMessage = error.localizedDescription
+                    self.isLoading = false
+                }
+            }
+        }
+    }
+
+    private func loadSavedSummaries() {
+        savedSummaries = StorageService.shared.getSummaries()
+    }
+
+    private func reopenSummary(_ item: PageSummary) {
+        errorMessage = nil
+        currentPageTitle = item.title
+        currentPageURL = item.url
+        summary = item.summary
+    }
+
+    private func deleteSavedSummary(id: UUID) {
+        StorageService.shared.deleteSummary(id: id)
+        loadSavedSummaries()
+    }
+
+    private func formatHost(_ urlString: String) -> String? {
+        guard !urlString.isEmpty else { return nil }
+        return URL(string: urlString)?.host ?? urlString
     }
     
     func copySummary() {

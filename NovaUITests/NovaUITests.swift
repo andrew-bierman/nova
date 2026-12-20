@@ -222,7 +222,8 @@ import XCTest
 
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "A typed address should open in the browser")
-        safari.terminate()
+        // Bring Nova back without terminating Safari: on CI simulators
+        // `terminate()` can race Safari's launch and fail with pid 0.
         app.activate()
         XCTAssertTrue(app.staticTexts["Navigating to localhost"].waitForExistence(timeout: 10))
     }
