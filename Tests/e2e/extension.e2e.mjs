@@ -205,13 +205,11 @@ function installBrowserShim(config) {
 
                 if (msg.action === 'getAPIKey') {
                     const session = readBucket(window.sessionStorage, SESSION_PREFIX, ['perplexityAPIKey']);
-                    const local = readBucket(window.localStorage, LOCAL_PREFIX, ['perplexityAPIKey']);
-                    return { apiKey: session.perplexityAPIKey ?? local.perplexityAPIKey };
+                    return { apiKey: session.perplexityAPIKey };
                 }
 
                 if (msg.action === 'saveAPIKey') {
                     writeBucket(window.sessionStorage, SESSION_PREFIX, { perplexityAPIKey: msg.apiKey });
-                    writeBucket(window.localStorage, LOCAL_PREFIX, { perplexityAPIKey: msg.apiKey });
                     return { success: true };
                 }
 
@@ -330,7 +328,7 @@ describe('Nova Safari extension Playwright E2E', () => {
 
     it('newtab: Web/AI/Smart mode switching persists across reload', async () => {
         const context = await createExtensionContext(browserInstance, {
-            initialLocalStorage: { perplexityAPIKey: 'pplx-seeded' }
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
         });
         const page = await context.newPage();
 
@@ -361,7 +359,7 @@ describe('Nova Safari extension Playwright E2E', () => {
 
     it('newtab: Favorites and Collections add, open, and persist across reload', async () => {
         const context = await createExtensionContext(browserInstance, {
-            initialLocalStorage: { perplexityAPIKey: 'pplx-seeded' }
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
         });
         const page = await context.newPage();
 
@@ -406,8 +404,10 @@ describe('Nova Safari extension Playwright E2E', () => {
     it('newtab + popup: Search History persists across reload and clears from Settings', async () => {
         const context = await createExtensionContext(browserInstance, {
             initialLocalStorage: {
-                perplexityAPIKey: 'pplx-seeded',
                 searchMode: 'ai'
+            },
+            initialSessionStorage: {
+                perplexityAPIKey: 'pplx-seeded'
             }
         });
         const page = await context.newPage();
@@ -445,7 +445,7 @@ describe('Nova Safari extension Playwright E2E', () => {
 
     it('popup: Summarize Page and Ask Question render sanitized Markdown with XSS escaped', async () => {
         const context = await createExtensionContext(browserInstance, {
-            initialLocalStorage: { perplexityAPIKey: 'pplx-seeded' },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
             summaryAnswer:
                 '## Key Points\n\n**Safe** summary.\n\n<script>window.xssExecuted = true;</script><img src="x" onerror="window.xssExecuted = true">[Bad](javascript:alert(1))',
             questionAnswer: '**Answer**: The main topic is browser testing.'
@@ -478,7 +478,7 @@ describe('Nova Safari extension Playwright E2E', () => {
 
     it('popup: Save Summary -> Saved Summaries list -> Reopen -> Delete persists across reload', async () => {
         const context = await createExtensionContext(browserInstance, {
-            initialLocalStorage: { perplexityAPIKey: 'pplx-seeded' }
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
         });
         const page = await context.newPage();
 
