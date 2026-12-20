@@ -1,13 +1,12 @@
 //
 //  SafariWebExtensionHandlerTests.swift
-//  NovaTests
+//  NovaExtensionTests
 //
 //  Unit tests for SafariWebExtensionHandler message handling
 //
 
 import XCTest
 import SafariServices
-@testable import Nova
 
 
 final class SafariWebExtensionHandlerTests: XCTestCase {

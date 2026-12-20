@@ -1,12 +1,11 @@
 //
 //  StorageServiceTests.swift
-//  NovaTests
+//  NovaExtensionTests
 //
 //  Unit tests for StorageService
 //
 
 import XCTest
-@testable import Nova
 
 
 final class StorageServiceTests: XCTestCase {

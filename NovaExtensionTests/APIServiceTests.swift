@@ -1,12 +1,11 @@
 //
 //  APIServiceTests.swift
-//  NovaTests
+//  NovaExtensionTests
 //
 //  Unit tests for APIService and APIError
 //
 
 import XCTest
-@testable import Nova
 
 
 final class APIServiceTests: XCTestCase {
@@ -58,45 +57,13 @@ final class APIServiceTests: XCTestCase {
         XCTAssertFalse(error.localizedDescription.isEmpty)
     }
 
-    // MARK: - APIService Singleton
-
-    func testAPIServiceSharedInstance() {
-        let service = APIService.shared
-        XCTAssertNotNil(service)
-    }
-
-    func testAPIServiceIsSameInstance() {
-        let service1 = APIService.shared
-        let service2 = APIService.shared
-        XCTAssertTrue(service1 === service2)
-    }
-
-    // MARK: - API Key Management
-
-    func testSaveAndRetrieveAPIKey() {
-        let service = APIService.shared
-        let originalKey = service.apiKey
-
-        service.saveAPIKey("test-key-12345")
-        XCTAssertEqual(service.apiKey, "test-key-12345")
-
-        // Restore original key
-        if originalKey.isEmpty {
-            UserDefaults.standard.removeObject(forKey: "perplexityAPIKey")
-            service.saveAPIKey("")
-        } else {
-            service.saveAPIKey(originalKey)
-        }
-    }
-
     // MARK: - Search Without API Key
 
     func testSearchWithoutAPIKeyThrowsMissingAPIKey() async {
-        let service = APIService.shared
-        let originalKey = service.apiKey
-
-        service.saveAPIKey("")
-        UserDefaults.standard.removeObject(forKey: "perplexityAPIKey")
+        let service = APIService(apiKey: "") { _ in
+            XCTFail("Must not send a request without an API key")
+            throw URLError(.badURL)
+        }
 
         do {
             _ = try await service.search("test query")
@@ -111,19 +78,13 @@ final class APIServiceTests: XCTestCase {
         } catch {
             XCTFail("Expected APIError.missingAPIKey, got \(type(of: error)): \(error)")
         }
-
-        // Restore
-        if !originalKey.isEmpty {
-            service.saveAPIKey(originalKey)
-        }
     }
 
     func testSummarizeWithoutAPIKeyThrowsMissingAPIKey() async {
-        let service = APIService.shared
-        let originalKey = service.apiKey
-
-        service.saveAPIKey("")
-        UserDefaults.standard.removeObject(forKey: "perplexityAPIKey")
+        let service = APIService(apiKey: "") { _ in
+            XCTFail("Must not send a request without an API key")
+            throw URLError(.badURL)
+        }
 
         do {
             _ = try await service.summarize("content", title: "title", url: "https://example.com")
@@ -137,11 +98,6 @@ final class APIServiceTests: XCTestCase {
             }
         } catch {
             XCTFail("Expected APIError.missingAPIKey, got \(type(of: error)): \(error)")
-        }
-
-        // Restore
-        if !originalKey.isEmpty {
-            service.saveAPIKey(originalKey)
         }
     }
 

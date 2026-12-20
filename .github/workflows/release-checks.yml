@@ -14,6 +14,7 @@ on:
       - 'Nova.xcodeproj/**'
       - 'Tests/**'
       - 'NovaTests/**'
+      - 'NovaExtensionTests/**'
       - '.github/workflows/release-checks.yml'
   workflow_dispatch:
 permissions:
