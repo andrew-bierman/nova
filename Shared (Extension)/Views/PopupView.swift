@@ -25,7 +25,7 @@ private var popupSecondaryBackgroundColor: Color {
 
 struct PopupView: View {
     @StateObject private var apiService = APIService.shared
-    @State private var summary = ""
+    @State private var displayedSummary: PageSummary?
     @State private var isLoading = false
     @State private var currentPageTitle = ""
     @State private var currentPageURL = ""
@@ -50,8 +50,8 @@ struct PopupView: View {
                     
                     if isLoading {
                         loadingView
-                    } else if !summary.isEmpty {
-                        summaryView
+                    } else if let displayedSummary {
+                        summaryView(displayedSummary)
                     }
                     
                     if let error = errorMessage {
@@ -152,7 +152,7 @@ struct PopupView: View {
         .padding()
     }
     
-    var summaryView: some View {
+    private func summaryView(_ item: PageSummary) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Summary")
@@ -160,7 +160,7 @@ struct PopupView: View {
                 
                 Spacer()
                 
-                Button(action: copySummary) {
+                Button(action: { copySummary(item.summary) }) {
                     HStack(spacing: 4) {
                         Image(systemName: copiedToClipboard ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11))
@@ -172,7 +172,15 @@ struct PopupView: View {
                 .buttonStyle(PlainButtonStyle())
             }
             
-            Text(summary)
+            // A reopened summary may belong to a page other than the active tab.
+            if item.url != currentPageURL {
+                Text(displayTitle(item))
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+
+            Text(item.summary)
                 .font(.system(size: 13))
                 .lineSpacing(4)
                 .padding(12)
@@ -224,7 +232,7 @@ struct PopupView: View {
                         HStack(spacing: 8) {
                             Button(action: { reopenSummary(item) }) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title.isEmpty ? (item.url.isEmpty ? "Untitled" : item.url) : item.title)
+                                    Text(displayTitle(item))
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundColor(.primary)
                                         .lineLimit(1)
@@ -286,7 +294,7 @@ struct PopupView: View {
 
         isLoading = true
         errorMessage = nil
-        summary = ""
+        displayedSummary = nil
 
         #if os(iOS)
         runSummarize(
@@ -324,10 +332,12 @@ struct PopupView: View {
 
                     page.dispatchMessageToScript(withName: "getPageContent", userInfo: nil)
                     page.getPropertiesWithCompletionHandler { properties in
-                        let resolvedTitle = properties?.title ?? self.currentPageTitle
-                        let resolvedURL = properties?.url?.absoluteString ?? self.currentPageURL
-                        let context = "Page title: \(resolvedTitle)\nURL: \(resolvedURL)"
-                        self.runSummarize(title: resolvedTitle, url: resolvedURL, content: context)
+                        DispatchQueue.main.async {
+                            let resolvedTitle = properties?.title ?? self.currentPageTitle
+                            let resolvedURL = properties?.url?.absoluteString ?? self.currentPageURL
+                            let context = "Page title: \(resolvedTitle)\nURL: \(resolvedURL)"
+                            self.runSummarize(title: resolvedTitle, url: resolvedURL, content: context)
+                        }
                     }
                 }
             }
@@ -346,7 +356,7 @@ struct PopupView: View {
                 await MainActor.run {
                     self.currentPageTitle = title
                     self.currentPageURL = url
-                    self.summary = pageSummary.summary
+                    self.displayedSummary = pageSummary
                     self.isLoading = false
                     StorageService.shared.saveSummary(pageSummary)
                     self.loadSavedSummaries()
@@ -366,14 +376,20 @@ struct PopupView: View {
 
     private func reopenSummary(_ item: PageSummary) {
         errorMessage = nil
-        currentPageTitle = item.title
-        currentPageURL = item.url
-        summary = item.summary
+        displayedSummary = item
     }
 
     private func deleteSavedSummary(id: UUID) {
         StorageService.shared.deleteSummary(id: id)
+        if displayedSummary?.id == id {
+            displayedSummary = nil
+        }
         loadSavedSummaries()
+    }
+
+    private func displayTitle(_ item: PageSummary) -> String {
+        if !item.title.isEmpty { return item.title }
+        return item.url.isEmpty ? "Untitled" : item.url
     }
 
     private func formatHost(_ urlString: String) -> String? {
@@ -381,7 +397,7 @@ struct PopupView: View {
         return URL(string: urlString)?.host ?? urlString
     }
     
-    func copySummary() {
+    private func copySummary(_ summary: String) {
         #if os(iOS)
         UIPasteboard.general.string = summary
         #else
