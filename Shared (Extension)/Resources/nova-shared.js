@@ -171,18 +171,22 @@ export class NovaSearch {
                 const url = this.commonSites[query.trim().toLowerCase()];
                 return { type: 'navigate', url };
                 
-            case 'web':
-                if (/^(https?:\/\/|www\.)/.test(query)) {
-                    let url = query;
-                    if (!url.startsWith('http')) {
+            case 'web': {
+                const trimmedQuery = query.trim();
+                if (/^(https?:\/\/|www\.)/i.test(trimmedQuery)) {
+                    let url = trimmedQuery;
+                    if (!/^https?:\/\//i.test(url)) {
                         url = 'https://' + url;
+                    } else {
+                        url = url.replace(/^https?:\/\//i, match => match.toLowerCase());
                     }
                     return { type: 'navigate', url };
                 }
-                return { 
-                    type: 'search', 
-                    url: `https://www.google.com/search?q=${encodeURIComponent(query)}` 
+                return {
+                    type: 'search',
+                    url: `https://www.google.com/search?q=${encodeURIComponent(trimmedQuery)}`
                 };
+            }
                 
             case 'ai':
                 return { type: 'ai', query };
@@ -196,29 +200,70 @@ export class NovaSearch {
      * Performs an AI search using Perplexity API
      * @param {string} query - The search query
      * @param {string} apiKey - The Perplexity API key
+     * @param {{timeoutMs?: number}} [options] - Optional request settings
      * @returns {Promise<AISearchResult>} The AI search result
      * @throws {Error} If API key is missing or request fails
      */
-    async performAISearch(query, apiKey) {
-        return requestAISearch(query, apiKey);
+    async performAISearch(query, apiKey, options) {
+        return requestAISearch(query, apiKey, options);
     }
 }
 
-export async function requestAISearch(query, apiKey) {
+/**
+ * Validates that a URL uses an explicit http: or https: scheme with a non-empty hostname.
+ * @param {string} url - The URL to validate
+ * @returns {boolean} True if safe http/https URL
+ */
+export function isSafeHttpUrl(url) {
+    if (typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    try {
+        const parsed = new URL(trimmed);
+        return Boolean(parsed.hostname) && (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+    } catch {
+        return false;
+    }
+}
+
+export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {}) {
     if (!apiKey) {
         throw new Error('API key required for AI search');
     }
 
-    const response = await fetch('https://api.perplexity.ai/v1/agent', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${apiKey}`
-        },
-        body: JSON.stringify({ effort: 'fast', input: query })
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    let response;
+    try {
+        response = await fetch('https://api.perplexity.ai/v1/agent', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${apiKey}`
+            },
+            body: JSON.stringify({ effort: 'fast', input: query }),
+            signal: controller.signal
+        });
+    } catch (error) {
+        if (error?.name === 'AbortError') {
+            throw new Error('AI search request timed out');
+        }
+        throw error;
+    } finally {
+        clearTimeout(timeoutId);
+    }
 
     if (!response.ok) {
+        if (response.status === 401) {
+            throw new Error('Invalid or expired API key (401)');
+        }
+        if (response.status === 429) {
+            throw new Error('Rate limit exceeded. Please try again later (429)');
+        }
+        if (response.status >= 500 && response.status < 600) {
+            throw new Error(`Perplexity service unavailable (${response.status})`);
+        }
         throw new Error(`API request failed: ${response.status}`);
     }
 
