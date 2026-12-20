@@ -7,7 +7,7 @@
 | First platform and channel | macOS via TestFlight & App Store Connect (`NovaWave Search`, App ID `6751020702`, bundle ID `andrewbierman.nova`). [Roadmap](ROADMAP.md) |
 | Verified baseline | `343da4f8ac18b1b2d7f171f3294eb2c49f166ecb`, inventoried December 7, 2026 UTC. Four portable tests passed. [Baseline](https://github.com/andrew-bierman/nova/tree/343da4f8ac18b1b2d7f171f3294eb2c49f166ecb) |
 | Release-source candidate | Pending. Pin the full SHA after launch fixes merge and the exact source passes portable and native verification, green CI (`NovaTests`, `NovaUITests`, `Tests/*.test.mjs`), and the Release build. Record the merged PRs, check URLs, test results, and toolchain. A later documentation-only merge may retain that source SHA after comparing the trees. Requalify when release source or signing settings change. |
-| Build and upload | Checked-in version/build is `1.0.1 (1)`. Record the actual archive and uploaded versions because Xcode and App Store Connect can manage build numbers at distribution time. |
+| Build and upload | Checked-in version/build is `1.0.2 (1)`. Record the actual archive and uploaded versions because Xcode and App Store Connect can manage build numbers at distribution time. |
 | Automation | Qualification is gated by automated CI (`Tests/*.test.mjs`, `NovaTests`, `NovaUITests`) and Release build checks; no manual Safari or tester QA smoke gates are required. |
 
 ## Targets and prerequisites
