@@ -80,6 +80,35 @@ final class SearchServiceTests: XCTestCase {
         XCTAssertEqual(result.sources.first?.url.absoluteString, "https://example.com")
     }
 
+    func testIPv4AndLocalhostAreTreatedAsURL() async throws {
+        for (input, expected) in [
+            ("192.168.1.1", "https://192.168.1.1"),
+            ("localhost:8080/health", "http://localhost:8080/health"),
+            ("http://example.com", "http://example.com")
+        ] {
+            let result = try await offlineSearch.search(query: input, mode: .smart)
+            XCTAssertTrue(result.answer.starts(with: "Navigating to"), "Expected \(input) to navigate")
+            XCTAssertEqual(result.sources.first?.url.absoluteString, expected)
+        }
+    }
+
+    func testNonURLDotStringsAndFTPAreNotTreatedAsURL() async throws {
+        for query in ["e.g.", "v1.2", "1.5", "foo..bar", ".example.com", "example.com.", "ftp://example.com"] {
+            var requested = false
+            let search = SearchService(loadAPIKey: { "" }) { request in
+                requested = true
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+                ))
+                return (Data(#"{"AbstractText":"Web result"}"#.utf8), response)
+            }
+            let result = try await search.search(query: query, mode: .smart)
+            XCTAssertTrue(requested, "Expected '\(query)' to trigger web search instead of URL navigation")
+            XCTAssertEqual(result.answer, "Web result")
+        }
+    }
+
     // MARK: - Search Error Tests
 
     func testSearchErrorDescriptions() {
@@ -94,6 +123,26 @@ final class SearchServiceTests: XCTestCase {
         XCTAssertEqual(
             SearchService.SearchError.networkError("timeout").errorDescription,
             "Network error: timeout"
+        )
+        XCTAssertEqual(
+            SearchService.SearchError.invalidResponse.errorDescription,
+            "Invalid response from server"
+        )
+        XCTAssertEqual(
+            SearchService.SearchError.httpError(statusCode: 401).errorDescription,
+            "Invalid API key (401 Unauthorized)"
+        )
+        XCTAssertEqual(
+            SearchService.SearchError.httpError(statusCode: 403).errorDescription,
+            "Access denied (403 Forbidden)"
+        )
+        XCTAssertEqual(
+            SearchService.SearchError.httpError(statusCode: 429).errorDescription,
+            "Rate limit exceeded — please try again later"
+        )
+        XCTAssertEqual(
+            SearchService.SearchError.httpError(statusCode: 502).errorDescription,
+            "Server error (502) — please try again later"
         )
     }
 
@@ -212,5 +261,61 @@ final class SearchServiceTests: XCTestCase {
         } catch {
             XCTFail("Unexpected error type: \(error)")
         }
+    }
+
+    func testSmartModeNormalizesWhitespaceAndCase() async {
+        for query in ["  What is Swift", "\tHOW to test", "WHY does this work"] {
+            do {
+                _ = try await offlineSearch.search(query: query, mode: .smart)
+                XCTFail("Expected noAPIKey error for '\(query)' in smart mode")
+            } catch {
+                XCTAssertEqual(error as? SearchService.SearchError, .noAPIKey)
+            }
+        }
+    }
+
+    // MARK: - Web Search Hardening Tests
+
+    func testWebSearchSetsTimeoutAndRejectsHTTPAndNonHTTPResponses() async {
+        let nonHTTP = SearchService(loadAPIKey: { "" }) { request in
+            XCTAssertGreaterThan(request.timeoutInterval, 0)
+            let url = try XCTUnwrap(request.url)
+            return (Data(), URLResponse(url: url, mimeType: nil, expectedContentLength: 0, textEncodingName: nil))
+        }
+        do {
+            _ = try await nonHTTP.search(query: "swift", mode: .web)
+            XCTFail("Expected invalidResponse for non-HTTP response")
+        } catch {
+            XCTAssertEqual(error as? SearchService.SearchError, .invalidResponse)
+        }
+
+        for status in [401, 403, 429, 500] {
+            let failing = SearchService(loadAPIKey: { "" }) { request in
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: url, statusCode: status, httpVersion: nil, headerFields: nil
+                ))
+                return (Data(), response)
+            }
+            do {
+                _ = try await failing.search(query: "swift", mode: .web)
+                XCTFail("Expected httpError for status \(status)")
+            } catch {
+                XCTAssertEqual(error as? SearchService.SearchError, .httpError(statusCode: status))
+            }
+        }
+    }
+
+    func testWebSearchFallbackOnMalformedJSON() async throws {
+        let search = SearchService(loadAPIKey: { "" }) { request in
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+            ))
+            return (Data("not-json".utf8), response)
+        }
+        let result = try await search.search(query: "swift", mode: .web)
+        XCTAssertTrue(result.answer.contains("Search for 'swift' completed"))
+        XCTAssertEqual(result.sources.count, 2)
     }
 }

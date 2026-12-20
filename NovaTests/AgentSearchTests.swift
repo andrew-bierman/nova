@@ -62,7 +62,8 @@ final class AgentSearchTests: XCTestCase {
     }
 
     func testRejectsMalformedOutput() async {
-        for body in ["{", #"{"output":[{"type":"reasoning"}]}"#] {
+        let emptyOutputText = #"{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"   \n "}]}]}"#
+        for body in ["{", #"{"output":[{"type":"reasoning"}]}"#, emptyOutputText] {
             do {
                 _ = try await search(apiKey: "synthetic-key") { request in
                     (Data(body.utf8), try self.response(for: request, status: 200))
@@ -72,26 +73,69 @@ final class AgentSearchTests: XCTestCase {
                 #if NOVA_EXTENSION_SEARCH_TEST
                 XCTAssertEqual(error as? APIError, .invalidResponse)
                 #else
-                XCTAssertEqual(error.localizedDescription, "Network error: Invalid response format")
+                XCTAssertEqual(error as? SearchService.SearchError, .invalidResponse)
                 #endif
             }
         }
     }
 
     func testRejectsNonSuccessStatus() async {
-        do {
-            _ = try await search(apiKey: "synthetic-key") { request in
-                (Data(), try self.response(for: request, status: 429))
+        for status in [401, 403, 429, 500, 503] {
+            do {
+                _ = try await search(apiKey: "synthetic-key") { request in
+                    (Data(), try self.response(for: request, status: status))
+                }
+                XCTFail("Expected an HTTP error for status \(status)")
+            } catch {
+                #if NOVA_EXTENSION_SEARCH_TEST
+                XCTAssertEqual(error as? APIError, .httpError(statusCode: status))
+                #else
+                XCTAssertEqual(error as? SearchService.SearchError, .httpError(statusCode: status))
+                #endif
             }
-            XCTFail("Expected an HTTP error")
+        }
+    }
+
+    func testSetsRequestTimeoutInterval() async throws {
+        let fixture = Data("""
+        {"output":[{"type":"message","role":"assistant","content":[
+          {"type":"output_text","text":"Timed response"}
+        ]}]}
+        """.utf8)
+
+        _ = try await search(apiKey: "synthetic-key") { request in
+            XCTAssertGreaterThan(request.timeoutInterval, 0)
+            XCTAssertLessThanOrEqual(request.timeoutInterval, 60)
+            return (fixture, try self.response(for: request, status: 200))
+        }
+    }
+
+    func testMapsTimeoutToNetworkErrorAndPropagatesCancellation() async {
+        do {
+            _ = try await search(apiKey: "synthetic-key") { _ in
+                throw URLError(.timedOut)
+            }
+            XCTFail("Expected network error for timeout")
         } catch {
             #if NOVA_EXTENSION_SEARCH_TEST
-            XCTAssertEqual(error as? APIError, .invalidResponse)
+            XCTAssertEqual(error as? APIError, .networkError)
             #else
-            guard case .httpError(statusCode: 429) = error as? SearchService.SearchError else {
-                return XCTFail("Expected HTTP 429, got \(error)")
+            guard case .networkError(let message) = error as? SearchService.SearchError else {
+                return XCTFail("Expected SearchError.networkError, got \(error)")
             }
+            XCTAssertFalse(message.isEmpty)
             #endif
+        }
+
+        do {
+            _ = try await search(apiKey: "synthetic-key") { _ in
+                throw CancellationError()
+            }
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
         }
     }
 
