@@ -20,60 +20,63 @@ struct NewTabView: View {
             )
             .ignoresSafeArea()
             
-            VStack(spacing: 32) {
-                Spacer()
-                
-                VStack(spacing: 16) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkle")
-                            .font(.system(size: 32, weight: .light))
-                            .foregroundColor(.white.opacity(0.9))
-                        Text("Nova")
-                            .font(.system(size: 48, weight: .light, design: .rounded))
-                            .foregroundColor(.white)
+            ScrollView {
+                VStack(spacing: 32) {
+                    Spacer()
+                    
+                    VStack(spacing: 16) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 32, weight: .light))
+                                .foregroundColor(.white.opacity(0.9))
+                            Text("Nova")
+                                .font(.system(size: 48, weight: .light, design: .rounded))
+                                .foregroundColor(.white)
+                        }
+                        
+                        Text("Your AI-powered browsing companion")
+                            .font(.system(size: 14))
+                            .foregroundColor(.white.opacity(0.6))
                     }
                     
-                    Text("Your AI-powered browsing companion")
-                        .font(.system(size: 14))
-                        .foregroundColor(.white.opacity(0.6))
-                }
-                
-                VStack(spacing: 20) {
-                    SearchBar(text: $searchQuery, onSearch: performSearch)
-                        .frame(maxWidth: 600)
-                    
-                    if !recentSearches.isEmpty && searchResults.isEmpty {
-                        RecentSearchesView(searches: recentSearches) { query in
-                            searchQuery = query
-                            performSearch()
+                    VStack(spacing: 20) {
+                        SearchBar(text: $searchQuery, onSearch: performSearch)
+                            .frame(maxWidth: 600)
+                        
+                        if !recentSearches.isEmpty && searchResults.isEmpty {
+                            RecentSearchesView(searches: recentSearches) { query in
+                                searchQuery = query
+                                performSearch()
+                            }
                         }
                     }
+                    
+                    if isLoading {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                            .scaleEffect(1.2)
+                            .padding()
+                    }
+                    
+                    if !searchResults.isEmpty {
+                        SearchResultsView(results: searchResults)
+                            .frame(maxWidth: 800)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                    
+                    if let error = errorMessage {
+                        Text(error)
+                            .foregroundColor(.red)
+                            .padding()
+                            .background(Color.red.opacity(0.1))
+                            .cornerRadius(8)
+                    }
+                    
+                    Spacer()
                 }
-                
-                if isLoading {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                        .scaleEffect(1.2)
-                        .padding()
-                }
-                
-                if !searchResults.isEmpty {
-                    SearchResultsView(results: searchResults)
-                        .frame(maxWidth: 800)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-                
-                if let error = errorMessage {
-                    Text(error)
-                        .foregroundColor(.red)
-                        .padding()
-                        .background(Color.red.opacity(0.1))
-                        .cornerRadius(8)
-                }
-                
-                Spacer()
+                .frame(maxWidth: .infinity)
+                .padding()
             }
-            .padding()
         }
         .onAppear {
             recentSearches = StorageService.shared.getSearchHistory()
@@ -156,27 +159,30 @@ struct RecentSearchesView: View {
                 .foregroundColor(.white.opacity(0.6))
                 .padding(.horizontal, 4)
             
-            HStack(spacing: 8) {
-                ForEach(searches, id: \.self) { search in
-                    Button(action: {
-                        onSelect(search)
-                    }) {
-                        Text(search)
-                            .font(.system(size: 14))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.1))
-                            .foregroundColor(.white.opacity(0.9))
-                            .cornerRadius(20)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 20)
-                                    .stroke(Color.white.opacity(0.2), lineWidth: 1)
-                            )
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(searches, id: \.self) { search in
+                        Button(action: {
+                            onSelect(search)
+                        }) {
+                            Text(search)
+                                .font(.system(size: 14))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.1))
+                                .foregroundColor(.white.opacity(0.9))
+                                .cornerRadius(20)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 20)
+                                        .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .hoverEffect()
                     }
-                    .buttonStyle(PlainButtonStyle())
-                    .hoverEffect()
                 }
             }
+            .scrollIndicators(.hidden)
         }
     }
 }

@@ -63,7 +63,9 @@ struct PopupView: View {
                 .padding()
             }
         }
+        #if os(macOS)
         .frame(width: 350, height: 500)
+        #endif
         .background(popupBackgroundColor)
         .sheet(isPresented: $showSettings) {
             SettingsView()
