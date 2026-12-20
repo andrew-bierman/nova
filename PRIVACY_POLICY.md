@@ -49,7 +49,7 @@ Nova is not directed to children under 13. We don't knowingly collect informatio
 We may update this privacy policy from time to time. Changes will be noted with an updated "Last Updated" date.
 
 ## Contact
-For questions about this privacy policy, please contact: [your-email@example.com]
+For questions about this privacy policy or support inquiries, please open an issue at [github.com/andrew-bierman/nova/issues](https://github.com/andrew-bierman/nova/issues). The canonical hosted privacy policy is available at [biermancollective.com/privacy-policy](https://biermancollective.com/privacy-policy).
 
 ## Your Rights
 You have the right to:
