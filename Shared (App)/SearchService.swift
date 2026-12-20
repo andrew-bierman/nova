@@ -11,6 +11,7 @@ import FoundationNetworking
 #endif
 
 class SearchService {
+    static let requestTimeoutInterval: TimeInterval = 30
     static let shared = SearchService()
     private let loadAPIKey: () -> String
     private let send: (URLRequest) async throws -> (Data, URLResponse)
@@ -23,9 +24,10 @@ class SearchService {
         self.send = send
     }
 
-    enum SearchError: LocalizedError {
+    enum SearchError: LocalizedError, Equatable {
         case noAPIKey
         case invalidURL
+        case invalidResponse
         case networkError(String)
         case httpError(statusCode: Int)
 
@@ -35,6 +37,8 @@ class SearchService {
                 return "Please configure your API key in settings"
             case .invalidURL:
                 return "Invalid URL format"
+            case .invalidResponse:
+                return "Invalid response from server"
             case .networkError(let message):
                 return "Network error: \(message)"
             case .httpError(let statusCode):
@@ -78,7 +82,11 @@ class SearchService {
     
     private func performSmartSearch(query: String) async throws -> SearchResult {
         // Smart search decides between AI and web search
-        if query.contains("?") || query.starts(with: "what") || query.starts(with: "how") || query.starts(with: "why") {
+        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized.contains("?")
+            || normalized.hasPrefix("what")
+            || normalized.hasPrefix("how")
+            || normalized.hasPrefix("why") {
             return try await performAISearch(query: query)
         } else {
             return try await performWebSearch(query: query)
@@ -94,20 +102,20 @@ class SearchService {
         let url = URL(string: "\(Self.origin("https://api.perplexity.ai", testPortVariable: "NOVA_AI_TEST_PORT"))/v1/agent")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.timeoutInterval = Self.requestTimeoutInterval
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["effort": "fast", "input": query])
 
-        let (data, response) = try await send(request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw SearchError.networkError("Invalid response format")
+        let data = try await performRequest(request)
+        let result: AgentResponse
+        do {
+            result = try JSONDecoder().decode(AgentResponse.self, from: data)
+        } catch {
+            throw SearchError.invalidResponse
         }
-        guard (200..<300).contains(httpResponse.statusCode) else {
-            throw SearchError.httpError(statusCode: httpResponse.statusCode)
-        }
-        guard let result = try? JSONDecoder().decode(AgentResponse.self, from: data),
-              !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw SearchError.networkError("Invalid response format")
+        guard !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SearchError.invalidResponse
         }
 
         return SearchResult(
@@ -128,13 +136,11 @@ class SearchService {
             throw SearchError.invalidURL
         }
         
-        let (data, response) = try await send(URLRequest(url: url))
+        var request = URLRequest(url: url)
+        request.timeoutInterval = Self.requestTimeoutInterval
+        let data = try await performRequest(request)
 
-        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
-            throw SearchError.httpError(statusCode: httpResponse.statusCode)
-        }
-
-        if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let abstract = json["AbstractText"] as? String ?? ""
             let abstractURL = json["AbstractURL"] as? String ?? ""
             
@@ -165,15 +171,46 @@ class SearchService {
         }
         
         // Fallback response
+        var fallbackSources: [SearchSource] = []
+        if let googleURL = URL(string: "https://google.com/search?q=\(encodedQuery)") {
+            fallbackSources.append(SearchSource(title: "Search on Google", url: googleURL))
+        }
+        if let ddgURL = URL(string: "https://duckduckgo.com/?q=\(encodedQuery)") {
+            fallbackSources.append(SearchSource(title: "Search on DuckDuckGo", url: ddgURL))
+        }
         return SearchResult(
             query: query,
             answer: "Search for '\(query)' completed. Please check the web for more information.",
-            sources: [
-                SearchSource(title: "Search on Google", url: URL(string: "https://google.com/search?q=\(encodedQuery)")!),
-                SearchSource(title: "Search on DuckDuckGo", url: URL(string: "https://duckduckgo.com/?q=\(encodedQuery)")!)
-            ],
+            sources: fallbackSources,
             suggestions: generateSuggestions(for: query)
         )
+    }
+
+    private func performRequest(_ request: URLRequest) async throws -> Data {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await send(request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as SearchError {
+            throw error
+        } catch let urlError as URLError {
+            if urlError.code == .cancelled {
+                throw urlError
+            }
+            throw SearchError.networkError(urlError.localizedDescription)
+        } catch {
+            throw SearchError.networkError(error.localizedDescription)
+        }
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw SearchError.invalidResponse
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw SearchError.httpError(statusCode: httpResponse.statusCode)
+        }
+        return data
     }
     
     /// Debug simulator builds can point a provider at a loopback test server.
@@ -189,33 +226,74 @@ class SearchService {
 
     private func detectURL(from query: String) -> URL? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Must have a protocol prefix OR contain a dot to be considered a URL.
-        // This prevents bare words like "weather" or "news" from being treated as URLs.
-
-        // If it already has a protocol, validate it directly
-        if trimmed.range(of: "^(https?|ftp)://", options: .regularExpression, range: nil, locale: nil) != nil {
-            if let url = URL(string: trimmed), url.host != nil {
-                return url
-            }
+        guard !trimmed.isEmpty,
+              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            return nil
         }
 
-        // If it contains a dot (e.g. "example.com", "192.168.1.1"), try adding https://
-        if trimmed.contains(".") && !trimmed.contains(" ") {
-            let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
-            if let url = URL(string: candidate), url.host != nil {
+        // Only allow http/https schemes when a scheme is explicitly provided.
+        if trimmed.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil {
+            if let url = URL(string: trimmed),
+               let host = url.host,
+               Self.isValidHost(host) {
                 return url
             }
+            return nil
         }
 
-        // Check for localhost with optional port
-        if trimmed.range(of: "^localhost(:\\d+)?(/|$)", options: .regularExpression, range: nil, locale: nil) != nil {
-            if let url = URL(string: "http://\(trimmed)") {
-                return url
-            }
+        // Reject other explicit schemes such as ftp:// or file://.
+        if trimmed.contains("://") {
+            return nil
+        }
+
+        // Check for localhost with optional port and path.
+        if trimmed.range(of: "^localhost(:\\d+)?(/.*)?$", options: [.regularExpression, .caseInsensitive]) != nil {
+            return URL(string: "http://\(trimmed)")
+        }
+
+        // Check for bare domains or IPv4 addresses (e.g. "example.com", "192.168.1.1").
+        if trimmed.contains("."),
+           let url = URL(string: "https://\(trimmed)"),
+           let host = url.host,
+           Self.isValidHost(host) {
+            return url
         }
 
         return nil
+    }
+
+    private static func isValidHost(_ host: String) -> Bool {
+        if host.caseInsensitiveCompare("localhost") == .orderedSame {
+            return true
+        }
+        guard !host.isEmpty,
+              !host.hasPrefix("."),
+              !host.hasSuffix("."),
+              !host.contains("..") else {
+            return false
+        }
+
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }) else {
+            return false
+        }
+
+        // Accept valid IPv4 addresses (4 octets in 0...255).
+        if labels.count == 4,
+           labels.allSatisfy({ label in
+               guard let value = Int(label), (0...255).contains(value) else { return false }
+               return String(value) == label
+           }) {
+            return true
+        }
+
+        // Otherwise require valid DNS labels and an alphabetic (or punycode) TLD of length >= 2.
+        let labelPattern = "^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$"
+        guard labels.allSatisfy({ String($0).range(of: labelPattern, options: .regularExpression) != nil }) else {
+            return false
+        }
+        let tld = String(labels.last!)
+        return tld.range(of: "^([A-Za-z]{2,}|xn--[A-Za-z0-9-]+)$", options: [.regularExpression, .caseInsensitive]) != nil
     }
     
     private func generateSuggestions(for query: String) -> [String] {
