@@ -115,7 +115,7 @@ function loadPopupHarness(options = {}) {
             timers.push({ fn, ms });
             return timers.length;
         },
-        navigator: {
+        navigator: options.navigator || {
             clipboard: {
                 writeText: async () => {}
             }
@@ -242,5 +242,57 @@ describe('popup.js', () => {
         await Promise.resolve();
         assert.equal(rejected.elements.get('newTabStatus').textContent, 'Not enabled');
         assert.equal(rejected.elements.get('enableNewTab').style.display, 'block');
+    });
+
+    it('copySummary restores label without HTML interpolation and handles clipboard failures', async () => {
+        const xssHarness = loadPopupHarness();
+        xssHarness.elements.get('summaryText').textContent = 'Summary body';
+        xssHarness.elements.get('copyBtn').querySelector('span').textContent = '<img src=x onerror=alert(1)>';
+
+        await xssHarness.context.copySummary();
+        xssHarness.timers[0].fn();
+        assert.doesNotMatch(xssHarness.elements.get('copyBtn').innerHTML, /<img/);
+        assert.equal(xssHarness.elements.get('copyBtn').querySelector('span').textContent, '<img src=x onerror=alert(1)>');
+
+        const rejectHarness = loadPopupHarness({
+            navigator: {
+                clipboard: {
+                    writeText: async () => { throw new Error('Clipboard write denied'); }
+                }
+            }
+        });
+        rejectHarness.elements.get('summaryText').textContent = 'Summary body';
+        await rejectHarness.context.copySummary();
+        assert.equal(rejectHarness.elements.get('errorMessage').textContent, 'Clipboard write denied');
+        assert.equal(rejectHarness.elements.get('errorContainer').style.display, 'flex');
+
+        const noClipboard = loadPopupHarness({ navigator: {} });
+        noClipboard.elements.get('summaryText').textContent = 'Summary body';
+        await noClipboard.context.copySummary();
+        assert.equal(noClipboard.elements.get('errorMessage').textContent, 'Clipboard is unavailable');
+    });
+
+    it('loadAPIKey and saveAPIKey guard undefined responses and trim whitespace', async () => {
+        const undefinedLoad = loadPopupHarness({ runtimeSendMessage: async () => undefined });
+        await undefinedLoad.context.loadAPIKey();
+        assert.equal(undefinedLoad.elements.get('apiKey').value, '');
+
+        const whitespaceSave = loadPopupHarness();
+        whitespaceSave.elements.get('apiKey').value = '   ';
+        await whitespaceSave.context.saveAPIKey();
+        assert.deepEqual(whitespaceSave.alerts, ['Please enter an API key']);
+        assert.equal(whitespaceSave.runtimeMessages.length, 0);
+
+        const trimmedSave = loadPopupHarness();
+        trimmedSave.elements.get('apiKey').value = '  sk-trimmed  ';
+        await trimmedSave.context.saveAPIKey();
+        assert.deepEqual(trimmedSave.runtimeMessages, [{ action: 'saveAPIKey', apiKey: 'sk-trimmed' }]);
+        assert.equal(trimmedSave.elements.get('apiKey').value, 'sk-trimmed');
+
+        const failedSave = loadPopupHarness({ runtimeSendMessage: async () => undefined });
+        failedSave.elements.get('apiKey').value = 'sk-valid';
+        await failedSave.context.saveAPIKey();
+        assert.equal(failedSave.elements.get('errorMessage').textContent, 'Could not save API key');
+        assert.equal(failedSave.elements.get('errorContainer').style.display, 'flex');
     });
 });
