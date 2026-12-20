@@ -7,7 +7,15 @@ function getPageContent() {
     
     const title = document.title;
     const url = window.location.href;
-    
+
+    if (!article) {
+        return {
+            title: title || '',
+            url: url || '',
+            content: ''
+        };
+    }
+
     const clonedNode = article.cloneNode(true);
     
     const elementsToRemove = clonedNode.querySelectorAll(
@@ -29,17 +37,17 @@ function getPageContent() {
 }
 
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    console.log("Received request: ", request);
-    
-    if (request.action === "getPageContent") {
-        const pageData = getPageContent();
-        sendResponse(pageData);
-    } else if (request.message === "getContent") {
-        const pageData = getPageContent();
-        sendResponse(pageData);
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+        return false;
     }
-    
-    return true;
+
+    if (request.action === "getPageContent" || request.message === "getContent") {
+        const pageData = getPageContent();
+        sendResponse(pageData);
+        return true;
+    }
+
+    return false;
 });
 
 if (typeof safari !== 'undefined' && safari.extension) {
