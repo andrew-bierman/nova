@@ -1,4 +1,4 @@
-import { NovaSearch, NovaStorage } from './nova-shared.js';
+import { NovaSearch, NovaStorage, isSafeHttpUrl } from './nova-shared.js';
 
 // Nova - AI-Powered New Tab with Safari-style Interface
 
@@ -11,7 +11,7 @@ import { NovaSearch, NovaStorage } from './nova-shared.js';
  */
 
 /** @class NovaApp - Main application class for the new tab page */
-class NovaApp {
+export class NovaApp {
     constructor() {
         /** @type {string[]} Recent search queries */
         this.searchHistory = [];
@@ -55,14 +55,13 @@ class NovaApp {
     async loadData() {
         try {
             const data = await browser.storage.local.get([
-                'searchHistory', 
-                'searchMode',
-                'perplexityAPIKey'
+                'searchHistory',
+                'searchMode'
             ]);
-            
+
             this.searchHistory = data.searchHistory || [];
             this.searchMode = data.searchMode || 'smart';
-            this.apiKey = data.perplexityAPIKey;
+            this.apiKey = await this.getAPIKey();
             
             // Load from shared storage
             this.collections = await this.storage.getCollections();
@@ -164,17 +163,22 @@ class NovaApp {
                     <button class="section-action" id="editFavorites">Edit</button>
                 </div>
                 <div class="favorites-grid">
-                    ${this.favorites.slice(0, 12).map(fav => `
-                        <a href="${fav.url}" class="favorite-item" data-id="${fav.id}">
+                    ${this.favorites.slice(0, 12).map(fav => {
+                        const safeHref = this.safeUrl(fav.url);
+                        const domain = this.extractDomain(safeHref);
+                        const title = fav.title || domain;
+                        return `
+                        <a href="${this.escapeHtml(safeHref)}" class="favorite-item" data-id="${this.escapeHtml(fav.id)}">
                             <div class="favorite-icon">
                                 ${fav.icon ? 
-                                    `<span class="emoji-icon">${fav.icon}</span>` : 
-                                    `<img src="https://www.google.com/s2/favicons?domain=${this.extractDomain(fav.url)}&sz=64" alt="${fav.title}">`
+                                    `<span class="emoji-icon">${this.escapeHtml(fav.icon)}</span>` : 
+                                    `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64" alt="${this.escapeHtml(title)}">`
                                 }
                             </div>
-                            <div class="favorite-title">${this.escapeHtml(fav.title)}</div>
+                            <div class="favorite-title">${this.escapeHtml(title)}</div>
                         </a>
-                    `).join('')}
+                    `;
+                    }).join('')}
                     <button class="favorite-item add-favorite" id="addFavorite">
                         <div class="favorite-icon">
                             <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.3">
@@ -203,18 +207,23 @@ class NovaApp {
                     <h2 class="section-title">Frequently Visited</h2>
                 </div>
                 <div class="site-preview-grid">
-                    ${topSites.map(site => `
-                        <a href="${site.url}" class="site-preview" data-url="${site.url}">
+                    ${topSites.map(site => {
+                        const safeHref = this.safeUrl(site.url);
+                        const domain = this.extractDomain(safeHref);
+                        const title = site.title || domain;
+                        const fallbackInitial = (title.trim().charAt(0) || '?').toUpperCase();
+                        return `
+                        <a href="${this.escapeHtml(safeHref)}" class="site-preview" data-url="${this.escapeHtml(safeHref)}">
                             <div class="site-preview-image">
-                                <img src="https://www.google.com/s2/favicons?domain=${this.extractDomain(site.url)}&sz=128" 
-                                     alt="${site.title}" 
-                                     onerror="this.style.display='none'">
-                                <div class="site-preview-fallback">${site.title.charAt(0).toUpperCase()}</div>
+                                <img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128" 
+                                     alt="${this.escapeHtml(title)}">
+                                <div class="site-preview-fallback">${this.escapeHtml(fallbackInitial)}</div>
                             </div>
-                            <div class="site-preview-title">${this.escapeHtml(site.title)}</div>
-                            <div class="site-preview-url">${this.extractDomain(site.url)}</div>
+                            <div class="site-preview-title">${this.escapeHtml(title)}</div>
+                            <div class="site-preview-url">${this.escapeHtml(domain)}</div>
                         </a>
-                    `).join('')}
+                    `;
+                    }).join('')}
                 </div>
             </section>
         `;
@@ -235,12 +244,12 @@ class NovaApp {
                 </div>
                 <div class="collections-grid">
                     ${this.collections.map(collection => `
-                        <div class="collection-card" data-collection-id="${collection.id}">
+                        <div class="collection-card" data-collection-id="${this.escapeHtml(collection.id)}">
                             <div class="collection-header">
-                                <div class="collection-icon">${collection.icon}</div>
+                                <div class="collection-icon">${this.escapeHtml(collection.icon)}</div>
                                 <div class="collection-info">
                                     <div class="collection-name">${this.escapeHtml(collection.name)}</div>
-                                    <div class="collection-count">${collection.count} items</div>
+                                    <div class="collection-count">${Number(collection.count) || 0} items</div>
                                 </div>
                             </div>
                         </div>
@@ -348,6 +357,13 @@ class NovaApp {
             }
         });
 
+        // Hide broken site preview favicons without inline onerror
+        document.querySelectorAll('.site-preview-image img').forEach(img => {
+            img.addEventListener('error', () => {
+                img.style.display = 'none';
+            });
+        });
+
         // Track site visits
         document.querySelectorAll('a[href]').forEach(link => {
             link.addEventListener('click', (e) => {
@@ -426,9 +442,10 @@ class NovaApp {
         try {
             const result = await this.search.performSearch(query, this.searchMode);
             
-            if (result.type === 'navigate') {
-                window.location.href = result.url;
-            } else if (result.type === 'search') {
+            if (result.type === 'navigate' || result.type === 'search') {
+                if (!isSafeHttpUrl(result.url)) {
+                    throw new Error('Blocked unsafe navigation URL');
+                }
                 window.location.href = result.url;
             } else if (result.type === 'ai') {
                 await this.performAISearch(query);
@@ -549,21 +566,23 @@ class NovaApp {
     createSourceCardElement(source) {
         const link = document.createElement('a');
         link.target = '_blank';
+        link.rel = 'noopener noreferrer';
         link.className = 'source-card';
 
-        let url, title;
+        let rawUrl, title;
         if (typeof source === 'string') {
-            url = source;
+            rawUrl = source;
             title = this.extractDomain(source);
         } else {
-            url = source.url || '#';
-            title = source.title || 'Source';
+            rawUrl = source?.url || '#';
+            title = source?.title || 'Source';
         }
 
-        link.href = url;
+        const safeHref = this.safeUrl(rawUrl);
+        link.href = safeHref;
 
         const img = document.createElement('img');
-        img.src = `https://www.google.com/s2/favicons?domain=${this.extractDomain(url)}&sz=32`;
+        img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(this.extractDomain(safeHref))}&sz=32`;
         img.className = 'source-icon';
         img.alt = '';
         link.appendChild(img);
@@ -575,7 +594,7 @@ class NovaApp {
 
         const domainDiv = document.createElement('div');
         domainDiv.className = 'source-domain';
-        domainDiv.textContent = this.truncate(url, 30);
+        domainDiv.textContent = this.truncate(safeHref, 30);
         link.appendChild(domainDiv);
 
         return link;
@@ -698,12 +717,18 @@ class NovaApp {
      * @returns {Promise<void>}
      */
     async addNewFavorite() {
-        const url = prompt('Website URL:');
-        if (!url) return;
-        
+        const rawUrl = prompt('Website URL:');
+        if (!rawUrl) return;
+
+        const url = rawUrl.trim();
+        if (!isSafeHttpUrl(url)) {
+            alert('Please enter a valid http:// or https:// URL.');
+            return;
+        }
+
         const title = prompt('Title:', this.extractDomain(url));
         if (!title) return;
-        
+
         await this.storage.addFavorite({ url, title });
         this.favorites = await this.storage.getFavorites();
         this.render();
@@ -755,41 +780,82 @@ class NovaApp {
         const modal = document.getElementById('collectionModal');
         const title = document.getElementById('collectionTitle');
         const content = document.getElementById('collectionContent');
-        
+
         title.textContent = 'Manage Collections';
-        
+        content.innerHTML = '';
+
         if (this.collections.length === 0) {
-            content.innerHTML = `
-                <div class="empty-collection">
-                    <p>No collections yet.</p>
-                    <button class="quick-action" onclick="app.createNewCollection()">Create First Collection</button>
-                </div>
-            `;
+            const empty = document.createElement('div');
+            empty.className = 'empty-collection';
+
+            const p = document.createElement('p');
+            p.textContent = 'No collections yet.';
+            empty.appendChild(p);
+
+            const createBtn = document.createElement('button');
+            createBtn.className = 'quick-action';
+            createBtn.textContent = 'Create First Collection';
+            createBtn.addEventListener('click', () => this.createNewCollection());
+            empty.appendChild(createBtn);
+
+            content.appendChild(empty);
         } else {
-            content.innerHTML = `
-                <div class="collection-queries">
-                    ${this.collections.map(c => `
-                        <div class="query-item">
-                            <div class="collection-header">
-                                <div class="collection-icon">${c.icon}</div>
-                                <div class="collection-info">
-                                    <div class="collection-name">${this.escapeHtml(c.name)}</div>
-                                    <div class="collection-count">${c.count} items</div>
-                                </div>
-                            </div>
-                            <button class="quick-action" style="background: #ff3b30; color: white;" 
-                                    onclick="app.deleteCollection(${c.id})">
-                                Delete
-                            </button>
-                        </div>
-                    `).join('')}
-                </div>
-                <div style="margin-top: 20px;">
-                    <button class="quick-action" onclick="app.createNewCollection()">+ Add New Collection</button>
-                </div>
-            `;
+            const list = document.createElement('div');
+            list.className = 'collection-queries';
+
+            this.collections.forEach(c => {
+                const item = document.createElement('div');
+                item.className = 'query-item';
+
+                const header = document.createElement('div');
+                header.className = 'collection-header';
+
+                const iconEl = document.createElement('div');
+                iconEl.className = 'collection-icon';
+                iconEl.textContent = c.icon || '📁';
+                header.appendChild(iconEl);
+
+                const info = document.createElement('div');
+                info.className = 'collection-info';
+
+                const nameEl = document.createElement('div');
+                nameEl.className = 'collection-name';
+                nameEl.textContent = c.name || '';
+                info.appendChild(nameEl);
+
+                const countEl = document.createElement('div');
+                countEl.className = 'collection-count';
+                countEl.textContent = `${Number(c.count) || 0} items`;
+                info.appendChild(countEl);
+
+                header.appendChild(info);
+                item.appendChild(header);
+
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'quick-action';
+                deleteBtn.style.background = '#ff3b30';
+                deleteBtn.style.color = 'white';
+                deleteBtn.textContent = 'Delete';
+                deleteBtn.addEventListener('click', () => this.deleteCollection(c.id));
+                item.appendChild(deleteBtn);
+
+                list.appendChild(item);
+            });
+
+            content.appendChild(list);
+
+            const footer = document.createElement('div');
+            footer.style.marginTop = '20px';
+
+            const addBtn = document.createElement('button');
+            addBtn.className = 'quick-action';
+            addBtn.textContent = '+ Add New Collection';
+            addBtn.addEventListener('click', () => this.createNewCollection());
+            footer.appendChild(addBtn);
+
+            content.appendChild(footer);
         }
-        
+
         modal.style.display = 'flex';
     }
 
@@ -834,7 +900,7 @@ class NovaApp {
      * @returns {Promise<string|undefined>} The API key if exists
      */
     async getAPIKey() {
-        const result = await browser.storage.local.get(['perplexityAPIKey']);
+        const result = await browser.storage.session.get(['perplexityAPIKey']);
         return result.perplexityAPIKey;
     }
 
@@ -866,7 +932,7 @@ class NovaApp {
                         <input type="password" id="apiKeyInput" placeholder="Enter your Perplexity API key" />
                         <button id="saveApiKeyBtn" class="save-key-btn">Save & Start</button>
                     </div>
-                    <a href="https://www.perplexity.ai/settings/api" target="_blank" class="get-key-link">
+                    <a href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer" class="get-key-link">
                         Get your API key →
                     </a>
                 </div>
@@ -878,9 +944,9 @@ class NovaApp {
         document.body.appendChild(promptDiv.firstElementChild);
         
         document.getElementById('saveApiKeyBtn').addEventListener('click', async () => {
-            const apiKey = document.getElementById('apiKeyInput').value;
+            const apiKey = document.getElementById('apiKeyInput').value.trim();
             if (apiKey) {
-                await browser.storage.local.set({ perplexityAPIKey: apiKey });
+                await browser.storage.session.set({ perplexityAPIKey: apiKey });
                 location.reload();
             }
         });
@@ -933,14 +999,29 @@ class NovaApp {
      */
     showError(message) {
         const resultsSection = document.getElementById('resultsSection');
-        resultsSection.innerHTML = `
-            <div class="result-card">
-                <div style="color: var(--text-secondary); text-align: center; padding: 20px;">
-                    <p style="margin-bottom: 10px;">⚠️ ${this.escapeHtml(message)}</p>
-                    <button class="quick-action" onclick="location.reload()">Try Again</button>
-                </div>
-            </div>
-        `;
+        resultsSection.innerHTML = '';
+
+        const card = document.createElement('div');
+        card.className = 'result-card';
+
+        const inner = document.createElement('div');
+        inner.style.color = 'var(--text-secondary)';
+        inner.style.textAlign = 'center';
+        inner.style.padding = '20px';
+
+        const p = document.createElement('p');
+        p.style.marginBottom = '10px';
+        p.textContent = `⚠️ ${message}`;
+        inner.appendChild(p);
+
+        const retryBtn = document.createElement('button');
+        retryBtn.className = 'quick-action';
+        retryBtn.textContent = 'Try Again';
+        retryBtn.addEventListener('click', () => location.reload());
+        inner.appendChild(retryBtn);
+
+        card.appendChild(inner);
+        resultsSection.appendChild(card);
     }
 
     /**
@@ -998,14 +1079,26 @@ class NovaApp {
     }
 
     /**
+     * Returns the URL if it uses a safe http/https scheme, otherwise '#'
+     * @param {string} url - The URL to validate
+     * @returns {string} Safe URL or '#'
+     */
+    safeUrl(url) {
+        return isSafeHttpUrl(url) ? url.trim() : '#';
+    }
+
+    /**
      * Escapes HTML special characters
      * @param {string} text - The text to escape
      * @returns {string} Escaped HTML
      */
     escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
+        return String(text ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 }
 
