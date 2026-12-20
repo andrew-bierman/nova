@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
+import { isSafeHttpUrl, NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
 
 describe('NovaSearch', () => {
     const search = new NovaSearch();
@@ -73,6 +73,14 @@ describe('NovaSearch', () => {
             type: 'navigate',
             url: 'http://example.org'
         });
+        assert.deepEqual(await search.performSearch('  HTTPS://EXAMPLE.COM/path  ', 'smart'), {
+            type: 'navigate',
+            url: 'https://EXAMPLE.COM/path'
+        });
+        assert.deepEqual(await search.performSearch('  WWW.EXAMPLE.COM  ', 'smart'), {
+            type: 'navigate',
+            url: 'https://WWW.EXAMPLE.COM'
+        });
         assert.deepEqual(await search.performSearch('site:apple.com swift', 'smart'), {
             type: 'search',
             url: 'https://www.google.com/search?q=site%3Aapple.com%20swift'
@@ -120,6 +128,55 @@ describe('NovaSearch', () => {
             answer: 'Filtered answer',
             sources: ['https://valid.example/a', 'http://valid.example/b']
         });
+    });
+
+    it('surfaces specific errors for 401, 429, and 5xx responses and aborts on timeout', async t => {
+        t.mock.method(globalThis, 'fetch', async () => new Response('Unauthorized', { status: 401 }));
+        await assert.rejects(
+            requestAISearch('test', 'bad-key'),
+            /Invalid or expired API key \(401\)/
+        );
+
+        t.mock.restoreAll();
+        t.mock.method(globalThis, 'fetch', async () => new Response('Too Many Requests', { status: 429 }));
+        await assert.rejects(
+            requestAISearch('test', 'key'),
+            /Rate limit exceeded.*429/
+        );
+
+        t.mock.restoreAll();
+        t.mock.method(globalThis, 'fetch', async () => new Response('Bad Gateway', { status: 502 }));
+        await assert.rejects(
+            requestAISearch('test', 'key'),
+            /Perplexity service unavailable \(502\)/
+        );
+
+        t.mock.restoreAll();
+        t.mock.method(globalThis, 'fetch', (_url, init) => new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => {
+                const err = new Error('The operation was aborted');
+                err.name = 'AbortError';
+                reject(err);
+            });
+        }));
+        await assert.rejects(
+            requestAISearch('test', 'key', { timeoutMs: 10 }),
+            /timed out/
+        );
+    });
+});
+
+describe('isSafeHttpUrl', () => {
+    it('allows http and https URLs and rejects unsafe schemes', () => {
+        assert.equal(isSafeHttpUrl('https://example.com'), true);
+        assert.equal(isSafeHttpUrl('  HTTP://example.com/path?x=1  '), true);
+        assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+        assert.equal(isSafeHttpUrl('data:text/html,<script>alert(1)</script>'), false);
+        assert.equal(isSafeHttpUrl('file:///etc/passwd'), false);
+        assert.equal(isSafeHttpUrl('vbscript:msgbox(1)'), false);
+        assert.equal(isSafeHttpUrl('not-a-url'), false);
+        assert.equal(isSafeHttpUrl(''), false);
+        assert.equal(isSafeHttpUrl(null), false);
     });
 });
 
