@@ -227,4 +227,42 @@ import XCTest
         app.activate()
         XCTAssertTrue(app.staticTexts["Navigating to localhost"].waitForExistence(timeout: 10))
     }
+
+    func testWebSearchPreservesReservedCharactersAndKeepsEmailsInSearch() throws {
+        continueAfterFailure = false
+        let provider = try LoopbackProvider { request, reply in
+            switch request.query {
+            case "AT&T + C++" where request.path.contains("%26")
+                && request.path.contains("%2B")
+                && !request.path.contains("+"):
+                reply.send(json: #"{"AbstractText":"Encoded query intact."}"#)
+            case "user@example.com":
+                reply.send(json: #"{"AbstractText":"Email stayed in search."}"#)
+            default:
+                reply.send(status: 400, json: "{}")
+            }
+        }
+        let port = provider.start(testCase: self)
+        defer { provider.stop() }
+
+        let app = launch(["NOVA_WEB_TEST_PORT": port])
+        let search = app.textFields["nova-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+
+        app.segmentedControls.buttons["Web"].tap()
+        search.tap()
+        search.typeText("AT&T + C++\n")
+        XCTAssertTrue(app.staticTexts["Encoded query intact."].waitForExistence(timeout: 10))
+
+        app.segmentedControls.buttons["Smart"].tap()
+        replaceSearch("user@example.com", in: app)
+        XCTAssertTrue(app.staticTexts["Email stayed in search."].waitForExistence(timeout: 10))
+
+        replaceSearch("   ", in: app)
+        XCTAssertFalse(app.staticTexts["Error"].waitForExistence(timeout: 2),
+                       "Whitespace-only submission must not trigger a search error")
+        XCTAssertTrue(app.staticTexts["Email stayed in search."].exists,
+                      "Whitespace-only submission must keep the previous result")
+        XCTAssertEqual(provider.requests.count, 2, "Whitespace-only submission must not fire a provider request")
+    }
 }

@@ -191,6 +191,18 @@ final class APIServiceTests: XCTestCase {
         } catch {
             XCTFail("Expected CancellationError, got \(error)")
         }
+
+        let urlCancelledService = APIService(apiKey: "synthetic-key") { _ in
+            throw URLError(.cancelled)
+        }
+        do {
+            _ = try await urlCancelledService.summarize("Body", title: "Example", url: "https://example.com")
+            XCTFail("Expected URLError(.cancelled)")
+        } catch let urlError as URLError {
+            XCTAssertEqual(urlError.code, .cancelled)
+        } catch {
+            XCTFail("Expected URLError(.cancelled), got \(error)")
+        }
     }
 
     // MARK: - Legacy Key Migration

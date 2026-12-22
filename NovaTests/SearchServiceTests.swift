@@ -318,4 +318,76 @@ final class SearchServiceTests: XCTestCase {
         XCTAssertTrue(result.answer.contains("Search for 'swift' completed"))
         XCTAssertEqual(result.sources.count, 2)
     }
+
+    func testWebSearchEncodesReservedQueryCharactersWithoutInjection() async throws {
+        for query in ["AT&T + C++ = 100%", "foo&format=xml"] {
+            var capturedURL: URL?
+            let search = SearchService(loadAPIKey: { "" }) { request in
+                let url = try XCTUnwrap(request.url)
+                capturedURL = url
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+                ))
+                return (Data(#"{"AbstractText":"Encoded result"}"#.utf8), response)
+            }
+
+            let result = try await search.search(query: query, mode: .web)
+            XCTAssertEqual(result.answer, "Encoded result")
+
+            let url = try XCTUnwrap(capturedURL)
+            let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            let items = try XCTUnwrap(components.queryItems)
+            XCTAssertEqual(items.count, 3)
+            XCTAssertEqual(items.first(where: { $0.name == "q" })?.value, query)
+            XCTAssertEqual(items.first(where: { $0.name == "format" })?.value, "json")
+            XCTAssertEqual(items.first(where: { $0.name == "no_html" })?.value, "1")
+            if query.contains("+") {
+                XCTAssertTrue(components.percentEncodedQuery?.contains("%2B") == true)
+            }
+            if query.contains("&") {
+                XCTAssertTrue(components.percentEncodedQuery?.contains("%26") == true)
+            }
+        }
+    }
+
+    func testEmailAddressesAreNotTreatedAsURLs() async throws {
+        for email in ["user@example.com", "mailto:user@example.com", "@example.com", "@jay.bsky.social"] {
+            var requested = false
+            let search = SearchService(loadAPIKey: { "" }) { request in
+                requested = true
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+                ))
+                return (Data(#"{"AbstractText":"Email search result"}"#.utf8), response)
+            }
+            let result = try await search.search(query: email, mode: .smart)
+            XCTAssertTrue(requested, "Expected '\(email)' to stay on search instead of URL navigation")
+            XCTAssertEqual(result.answer, "Email search result")
+        }
+
+        let profileResult = try await offlineSearch.search(query: "example.com/@nova", mode: .smart)
+        XCTAssertTrue(profileResult.answer.starts(with: "Navigating to"))
+        XCTAssertEqual(profileResult.sources.first?.url.absoluteString, "https://example.com/@nova")
+    }
+
+    func testWebSearchReturnsFallbackLinksWhenDuckDuckGoJSONIsEmpty() async throws {
+        let query = "AT&T + C++"
+        for payload in [#"{"AbstractText":"","RelatedTopics":[]}"#, #"{"AbstractText":"   \n","RelatedTopics":[]}"#] {
+            let search = SearchService(loadAPIKey: { "" }) { request in
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+                ))
+                return (Data(payload.utf8), response)
+            }
+            let result = try await search.search(query: query, mode: .web)
+            XCTAssertEqual(result.sources.count, 2)
+            XCTAssertEqual(result.sources.map(\.title), ["Search on Google", "Search on DuckDuckGo"])
+            for source in result.sources {
+                let components = try XCTUnwrap(URLComponents(url: source.url, resolvingAgainstBaseURL: false))
+                XCTAssertEqual(components.queryItems?.first(where: { $0.name == "q" })?.value, query)
+            }
+        }
+    }
 }

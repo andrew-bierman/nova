@@ -118,6 +118,8 @@ class APIService: ObservableObject {
             (data, response) = try await sendSearch(request)
         } catch is CancellationError {
             throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw urlError
         } catch let error as APIError {
             throw error
         } catch {

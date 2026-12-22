@@ -128,11 +128,16 @@ class SearchService {
 
     private func performWebSearch(query: String) async throws -> SearchResult {
         // For web search, we'll use DuckDuckGo instant answer API (no key required)
-        let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let origin = Self.origin("https://api.duckduckgo.com", testPortVariable: "NOVA_WEB_TEST_PORT")
-        let urlString = "\(origin)/?q=\(encodedQuery)&format=json&no_html=1"
-        
-        guard let url = URL(string: urlString) else {
+        guard let url = Self.queryURL(
+            origin: origin,
+            path: "/",
+            queryItems: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "format", value: "json"),
+                URLQueryItem(name: "no_html", value: "1")
+            ]
+        ) else {
             throw SearchError.invalidURL
         }
         
@@ -141,7 +146,7 @@ class SearchService {
         let data = try await performRequest(request)
 
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let abstract = json["AbstractText"] as? String ?? ""
+            let abstract = (json["AbstractText"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let abstractURL = json["AbstractURL"] as? String ?? ""
             
             var sources: [SearchSource] = []
@@ -160,22 +165,32 @@ class SearchService {
                 }
             }
             
-            let answer = abstract.isEmpty ? "Search for '\(query)' - Visit the sources below for more information." : abstract
-            
-            return SearchResult(
-                query: query,
-                answer: answer,
-                sources: sources,
-                suggestions: generateSuggestions(for: query)
-            )
+            if !abstract.isEmpty || !sources.isEmpty {
+                let answer = abstract.isEmpty ? "Search for '\(query)' - Visit the sources below for more information." : abstract
+
+                return SearchResult(
+                    query: query,
+                    answer: answer,
+                    sources: sources,
+                    suggestions: generateSuggestions(for: query)
+                )
+            }
         }
         
         // Fallback response
         var fallbackSources: [SearchSource] = []
-        if let googleURL = URL(string: "https://google.com/search?q=\(encodedQuery)") {
+        if let googleURL = Self.queryURL(
+            origin: "https://google.com",
+            path: "/search",
+            queryItems: [URLQueryItem(name: "q", value: query)]
+        ) {
             fallbackSources.append(SearchSource(title: "Search on Google", url: googleURL))
         }
-        if let ddgURL = URL(string: "https://duckduckgo.com/?q=\(encodedQuery)") {
+        if let ddgURL = Self.queryURL(
+            origin: "https://duckduckgo.com",
+            path: "/",
+            queryItems: [URLQueryItem(name: "q", value: query)]
+        ) {
             fallbackSources.append(SearchSource(title: "Search on DuckDuckGo", url: ddgURL))
         }
         return SearchResult(
@@ -184,6 +199,31 @@ class SearchService {
             sources: fallbackSources,
             suggestions: generateSuggestions(for: query)
         )
+    }
+
+    private static let queryValueAllowedCharacters =
+        CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=#?"))
+
+    private static func queryURL(origin: String, path: String, queryItems: [URLQueryItem]) -> URL? {
+        guard var components = URLComponents(string: origin) else { return nil }
+        components.path = path
+        var encodedPairs: [String] = []
+        encodedPairs.reserveCapacity(queryItems.count)
+        for item in queryItems {
+            guard let encodedName = item.name.addingPercentEncoding(withAllowedCharacters: queryValueAllowedCharacters) else {
+                return nil
+            }
+            if let value = item.value {
+                guard let encodedValue = value.addingPercentEncoding(withAllowedCharacters: queryValueAllowedCharacters) else {
+                    return nil
+                }
+                encodedPairs.append("\(encodedName)=\(encodedValue)")
+            } else {
+                encodedPairs.append(encodedName)
+            }
+        }
+        components.percentEncodedQuery = encodedPairs.joined(separator: "&")
+        return components.url
     }
 
     private func performRequest(_ request: URLRequest) async throws -> Data {
@@ -252,8 +292,13 @@ class SearchService {
         }
 
         // Check for bare domains or IPv4 addresses (e.g. "example.com", "192.168.1.1").
+        // Reject "@" in the authority portion so email addresses and @-handles are not misparsed as URLs.
+        let authority = trimmed.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
         if trimmed.contains("."),
+           !authority.contains("@"),
            let url = URL(string: "https://\(trimmed)"),
+           url.user == nil,
+           url.password == nil,
            let host = url.host,
            Self.isValidHost(host) {
             return url
