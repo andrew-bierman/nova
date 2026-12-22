@@ -104,7 +104,7 @@ export class NovaApp {
                                 type="text" 
                                 class="search-input" 
                                 id="searchInput" 
-                                placeholder="Search or enter website name"
+                                placeholder="${this.escapeHtml(this.getSearchPlaceholder())}"
                                 autocomplete="off"
                                 autofocus
                             >
@@ -154,13 +154,11 @@ export class NovaApp {
      * @returns {string} HTML string for favorites
      */
     renderFavorites() {
-        if (this.favorites.length === 0) return '';
-        
         return `
             <section class="favorites-section">
                 <div class="section-header">
                     <h2 class="section-title">Favorites</h2>
-                    <button class="section-action" id="editFavorites">Edit</button>
+                    ${this.favorites.length > 0 ? '<button class="section-action" id="editFavorites">Edit</button>' : ''}
                 </div>
                 <div class="favorites-grid">
                     ${this.favorites.slice(0, 12).map(fav => {
@@ -234,8 +232,6 @@ export class NovaApp {
      * @returns {string} HTML string for collections
      */
     renderCollections() {
-        if (this.collections.length === 0) return '';
-        
         return `
             <section class="collections-section">
                 <div class="section-header">
@@ -357,11 +353,19 @@ export class NovaApp {
             }
         });
 
-        // Hide broken site preview favicons without inline onerror
+        // Hide broken site preview favicons and reveal fallback initial without inline onerror
         document.querySelectorAll('.site-preview-image img').forEach(img => {
-            img.addEventListener('error', () => {
+            const revealFallback = () => {
                 img.style.display = 'none';
-            });
+                const fallback = img.parentElement?.querySelector('.site-preview-fallback');
+                if (fallback) {
+                    fallback.style.display = 'block';
+                }
+            };
+            img.addEventListener('error', revealFallback);
+            if (img.complete && img.naturalWidth === 0) {
+                revealFallback();
+            }
         });
 
         // Track site visits
@@ -868,9 +872,9 @@ export class NovaApp {
         if (confirm('Are you sure you want to delete this collection?')) {
             await this.storage.deleteCollection(id);
             this.collections = await this.storage.getCollections();
-            this.manageCollections(); // Refresh the modal
             this.render();
             this.attachEventListeners();
+            this.manageCollections(); // Keep modal open with updated list
         }
     }
 
@@ -881,17 +885,35 @@ export class NovaApp {
      * @returns {Promise<void>}
      */
     async showCollectionPicker(query, answer) {
+        if (this.collections.length === 0) {
+            alert('No collections yet. Create a collection first.');
+            return;
+        }
+
         const collectionId = prompt(
             'Add to collection:\n' + 
             this.collections.map((c, i) => `${i+1}. ${c.icon} ${c.name}`).join('\n') +
             '\n\nEnter number:'
         );
         
-        const index = parseInt(collectionId) - 1;
+        const index = parseInt(collectionId, 10) - 1;
         if (index >= 0 && index < this.collections.length) {
-            await this.storage.addToCollection(this.collections[index].id, query);
+            const targetId = this.collections[index].id;
+            const targetName = this.collections[index].name;
+            await this.storage.addToCollection(targetId, query);
             this.collections = await this.storage.getCollections();
-            alert(`Added to ${this.collections[index].name}`);
+            const updated = this.collections.find(c => c.id === targetId);
+            if (updated) {
+                document.querySelectorAll('.collection-card[data-collection-id]').forEach(card => {
+                    if (card.dataset?.collectionId === String(updated.id)) {
+                        const countEl = card.querySelector('.collection-count');
+                        if (countEl) {
+                            countEl.textContent = `${Number(updated.count) || 0} items`;
+                        }
+                    }
+                });
+            }
+            alert(`Added to ${targetName}`);
         }
     }
 

@@ -85,6 +85,17 @@ describe('NovaSearch', () => {
             type: 'search',
             url: 'https://www.google.com/search?q=site%3Aapple.com%20swift'
         });
+
+        for (const phrase of ['https://example.com is down', 'www.example.com login help', 'http://', 'www.']) {
+            assert.deepEqual(await search.performSearch(phrase, 'smart'), {
+                type: 'search',
+                url: `https://www.google.com/search?q=${encodeURIComponent(phrase)}`
+            });
+            assert.deepEqual(await search.performSearch(phrase, 'web'), {
+                type: 'search',
+                url: `https://www.google.com/search?q=${encodeURIComponent(phrase)}`
+            });
+        }
     });
 
     it('routes questions and multi-word queries to AI, and single non-domain words to web', () => {

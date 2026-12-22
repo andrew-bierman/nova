@@ -648,6 +648,12 @@ body {
     50% { transform: rotate(1deg); }
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .favorites-grid.edit-mode .favorite-item {
+        animation: none;
+    }
+}
+
 /* Frequently Visited */
 .frequently-visited-section {
     margin-bottom: 40px;
@@ -694,6 +700,7 @@ body {
 }
 
 .site-preview-fallback {
+    display: none;
     position: absolute;
     font-size: 48px;
     font-weight: 300;

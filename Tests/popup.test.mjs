@@ -68,6 +68,7 @@ function loadPopupHarness(options = {}) {
 
     const alerts = [];
     const timers = [];
+    const clearedTimers = [];
     const runtimeMessages = [];
     const tabMessages = [];
     const removedStorageKeys = [];
@@ -115,6 +116,9 @@ function loadPopupHarness(options = {}) {
             timers.push({ fn, ms });
             return timers.length;
         },
+        clearTimeout: id => {
+            clearedTimers.push(id);
+        },
         navigator: options.navigator || {
             clipboard: {
                 writeText: async () => {}
@@ -125,7 +129,7 @@ function loadPopupHarness(options = {}) {
     vm.runInContext(rendererSource, context, { filename: rendererPath });
     vm.runInContext(popupSource, context, { filename: popupPath });
 
-    return { context, elements, loadingP, alerts, timers, runtimeMessages, tabMessages, removedStorageKeys };
+    return { context, elements, loadingP, alerts, timers, clearedTimers, runtimeMessages, tabMessages, removedStorageKeys };
 }
 
 describe('popup.js', () => {
@@ -168,6 +172,20 @@ describe('popup.js', () => {
         await generalQ.context.summarizePage();
         assert.equal(generalQ.tabMessages.length, 0);
         assert.equal(generalQ.runtimeMessages[0].query, 'Explain quantum entanglement');
+
+        const placeholderQ = loadPopupHarness();
+        placeholderQ.elements.get('aiQuery').value = 'What are the key points?';
+        await placeholderQ.context.summarizePage();
+        assert.equal(placeholderQ.tabMessages.length, 1);
+        assert.match(placeholderQ.runtimeMessages[0].query, /Context from page "Nova Docs":/);
+
+        for (const nonPageQuery of ['Where is Paris?', 'How to build a website?', 'Is there water on Mars?']) {
+            const h = loadPopupHarness();
+            h.elements.get('aiQuery').value = nonPageQuery;
+            await h.context.summarizePage();
+            assert.equal(h.tabMessages.length, 0, `should not leak tab content for: ${nonPageQuery}`);
+            assert.equal(h.runtimeMessages[0].query, nonPageQuery);
+        }
     });
 
     it('summarizePage surfaces errors when tab, content, or AI response fails', async () => {
@@ -184,6 +202,10 @@ describe('popup.js', () => {
         const apiErr = loadPopupHarness({ runtimeSendMessage: async () => ({ error: 'API key not configured' }) });
         await apiErr.context.summarizePage();
         assert.equal(apiErr.elements.get('errorMessage').textContent, 'API key not configured');
+
+        const undefinedResp = loadPopupHarness({ runtimeSendMessage: async () => undefined });
+        await undefinedResp.context.summarizePage();
+        assert.equal(undefinedResp.elements.get('errorMessage').textContent, 'Could not get AI response');
     });
 
     it('loadAPIKey populates the input field when a key is stored', async () => {
@@ -294,5 +316,33 @@ describe('popup.js', () => {
         await failedSave.context.saveAPIKey();
         assert.equal(failedSave.elements.get('errorMessage').textContent, 'Could not save API key');
         assert.equal(failedSave.elements.get('errorContainer').style.display, 'flex');
+    });
+
+    it('double-clicking copySummary, clearSearchHistory, or saveAPIKey cancels prior timers and restores original labels', async () => {
+        const copyHarness = loadPopupHarness();
+        copyHarness.elements.get('summaryText').textContent = 'Summary body';
+        await copyHarness.context.copySummary();
+        copyHarness.elements.get('copyBtn').querySelector('span').textContent = 'Copied!';
+        await copyHarness.context.copySummary();
+        assert.deepEqual(copyHarness.clearedTimers, [1]);
+        copyHarness.timers.at(-1).fn();
+        assert.equal(copyHarness.elements.get('copyBtn').querySelector('span').textContent, 'Copy');
+
+        const clearHarness = loadPopupHarness();
+        await clearHarness.context.clearSearchHistory();
+        await clearHarness.context.clearSearchHistory();
+        assert.deepEqual(clearHarness.clearedTimers, [1]);
+        assert.equal(clearHarness.elements.get('clearHistory').textContent, 'Cleared!');
+        clearHarness.timers.at(-1).fn();
+        assert.equal(clearHarness.elements.get('clearHistory').textContent, 'Clear Search History');
+
+        const saveHarness = loadPopupHarness();
+        saveHarness.elements.get('apiKey').value = 'sk-key-1';
+        await saveHarness.context.saveAPIKey();
+        await saveHarness.context.saveAPIKey();
+        assert.deepEqual(saveHarness.clearedTimers, [1]);
+        assert.equal(saveHarness.elements.get('saveApiKey').textContent, 'Saved!');
+        saveHarness.timers.at(-1).fn();
+        assert.equal(saveHarness.elements.get('saveApiKey').textContent, 'Save Key');
     });
 });
