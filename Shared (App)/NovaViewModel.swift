@@ -33,7 +33,7 @@ class NovaViewModel: ObservableObject {
     
     // MARK: - Search
     func performSearch() {
-        let query = searchQuery
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let mode = searchMode
         guard !query.isEmpty else { return }
 
