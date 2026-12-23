@@ -173,14 +173,16 @@ export class NovaSearch {
                 
             case 'web': {
                 const trimmedQuery = query.trim();
-                if (/^(https?:\/\/|www\.)/i.test(trimmedQuery)) {
+                if (/^(https?:\/\/|www\.)/i.test(trimmedQuery) && !/\s/.test(trimmedQuery) && !/^www\.?$/i.test(trimmedQuery)) {
                     let url = trimmedQuery;
                     if (!/^https?:\/\//i.test(url)) {
                         url = 'https://' + url;
                     } else {
                         url = url.replace(/^https?:\/\//i, match => match.toLowerCase());
                     }
-                    return { type: 'navigate', url };
+                    if (isSafeHttpUrl(url)) {
+                        return { type: 'navigate', url };
+                    }
                 }
                 return {
                     type: 'search',

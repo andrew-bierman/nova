@@ -143,4 +143,35 @@ describe('content.js', () => {
         assert.equal(messageListener({ action: 'unknownAction' }, {}, sendResponse), false);
         assert.equal(responses.length, 0);
     });
+
+    it('collects multiple top-level articles without duplicating nested articles', () => {
+        const nested = createFakeElement({ text: 'Nested comment' });
+        const first = {
+            ...createFakeElement({ text: 'First article with Nested comment' }),
+            contains: el => el === nested
+        };
+        const second = {
+            ...createFakeElement({ text: 'Second article' }),
+            contains: () => false
+        };
+        nested.contains = () => false;
+
+        let messageListener;
+        const context = vm.createContext({
+            document: {
+                title: 'Feed',
+                body: createFakeElement({ text: 'Body' }),
+                querySelector: () => first,
+                querySelectorAll: sel => (sel === 'article' ? [first, nested, second] : [])
+            },
+            window: { location: { href: 'https://example.com/feed' } },
+            browser: { runtime: { onMessage: { addListener: cb => { messageListener = cb; } } } },
+            console: { log() {}, error() {}, warn() {} }
+        });
+        vm.runInContext(contentSource, context, { filename: contentPath });
+
+        const result = structuredClone(context.getPageContent());
+        assert.equal(result.content, 'First article with Nested comment Second article');
+        assert.equal(typeof messageListener, 'function');
+    });
 });
