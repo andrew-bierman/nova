@@ -341,4 +341,47 @@ describe('NovaApp (newtab.js)', () => {
         assert.equal(localStore.perplexityAPIKey, 'stale-local-key');
         assert.equal(reloads, 1);
     });
+
+    it('keeps Add/Manage controls when Favorites or Collections are empty and preserves persisted placeholder', () => {
+        const app = createBareApp();
+        app.searchMode = 'ai';
+        app.favorites = [];
+        app.collections = [];
+
+        const favHtml = app.renderFavorites();
+        assert.ok(favHtml.includes('id="addFavorite"'));
+        assert.equal(favHtml.includes('id="editFavorites"'), false);
+
+        const colHtml = app.renderCollections();
+        assert.ok(colHtml.includes('id="addCollection"'));
+        assert.ok(colHtml.includes('id="manageCollections"'));
+
+        app.render();
+        assert.ok(elements.get('nova-app').innerHTML.includes('placeholder="Ask AI anything..."'));
+    });
+
+    it('deleteCollection re-renders before refreshing Manage Collections so the modal remains open', async () => {
+        const app = createBareApp();
+        app.collections = [{ id: 1, name: 'Work', icon: '💼', count: 0, queries: [] }];
+        app.storage = {
+            deleteCollection: async () => {
+                app.collections = [];
+                return [];
+            },
+            getCollections: async () => []
+        };
+        const callOrder = [];
+        app.render = () => callOrder.push('render');
+        app.attachEventListeners = () => callOrder.push('attachEventListeners');
+        const origManage = app.manageCollections.bind(app);
+        app.manageCollections = () => {
+            callOrder.push('manageCollections');
+            origManage();
+        };
+
+        await app.deleteCollection(1);
+        assert.deepEqual(callOrder, ['render', 'attachEventListeners', 'manageCollections']);
+        assert.equal(elements.get('collectionModal').style.display, 'flex');
+        assert.ok(collectText(elements.get('collectionContent')).includes('No collections yet.'));
+    });
 });

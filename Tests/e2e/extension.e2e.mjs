@@ -135,17 +135,20 @@ function installBrowserShim(config) {
         window.sessionStorage.setItem(SEEDED_FLAG, '1');
     }
 
-    const activeTab = config.activeTab || {
-        id: 7,
-        active: true,
-        title: 'Playwright Documentation',
-        url: 'https://playwright.dev/docs/intro'
-    };
+    const activeTab = config.activeTab === null
+        ? null
+        : (config.activeTab || {
+            id: 7,
+            active: true,
+            title: 'Playwright Documentation',
+            url: 'https://playwright.dev/docs/intro'
+        });
 
-    const pageContent = config.pageContent || 'Playwright enables reliable end-to-end testing for modern web apps.';
+    const pageContent = config.pageContent ?? 'Playwright enables reliable end-to-end testing for modern web apps.';
 
     window.__novaTestEvents = {
         tabsCreated: [],
+        tabMessages: [],
         runtimeMessages: []
     };
 
@@ -176,14 +179,15 @@ function installBrowserShim(config) {
         },
         tabs: {
             async query() {
-                return [activeTab];
+                return activeTab ? [activeTab] : [];
             },
             async sendMessage(_tabId, msg) {
+                window.__novaTestEvents.tabMessages.push(msg);
                 if (msg && msg.action === 'getPageContent') {
                     return {
                         content: pageContent,
-                        title: activeTab.title,
-                        url: activeTab.url
+                        title: activeTab?.title || '',
+                        url: activeTab?.url || ''
                     };
                 }
                 return {};
@@ -218,6 +222,12 @@ function installBrowserShim(config) {
                 }
 
                 if (msg.action === 'askAI') {
+                    if (config.askAIUndefined) {
+                        return undefined;
+                    }
+                    if (config.askAIError) {
+                        return { error: config.askAIError };
+                    }
                     if (msg.query && msg.query.includes('What is the main topic?')) {
                         return { answer: config.questionAnswer || '**Topic**: Automated browser verification.' };
                     }
@@ -259,6 +269,11 @@ async function createExtensionContext(browserInstance, config = {}) {
     await context.addInitScript(installBrowserShim, config);
 
     await context.route('https://www.google.com/s2/favicons**', async (route) => {
+        const reqUrl = route.request().url();
+        if (config.brokenFaviconDomain && reqUrl.includes(config.brokenFaviconDomain)) {
+            await route.fulfill({ status: 404, body: 'Not Found' });
+            return;
+        }
         await route.fulfill({
             status: 200,
             contentType: 'image/png',
@@ -267,6 +282,14 @@ async function createExtensionContext(browserInstance, config = {}) {
     });
 
     await context.route('https://api.perplexity.ai/**', async (route) => {
+        if (config.perplexityStatus && config.perplexityStatus !== 200) {
+            await route.fulfill({
+                status: config.perplexityStatus,
+                contentType: 'application/json',
+                body: JSON.stringify({ error: 'Mock provider error' })
+            });
+            return;
+        }
         const answerText = config.perplexityAnswer || '**Playwright** automates Chromium, Firefox, and WebKit.';
         await route.fulfill({
             status: 200,
@@ -503,6 +526,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.click('.saved-summary-delete');
         assert.equal(await page.locator('#savedSummariesCount').textContent(), '0');
         assert.equal(await page.locator('#savedSummariesEmpty').isVisible(), true);
+        assert.equal(await page.locator('#saveSummaryBtn span').textContent(), 'Save Summary');
 
         await page.reload();
         assert.equal(await page.locator('#savedSummariesCount').textContent(), '0');
@@ -531,5 +555,293 @@ describe('Nova Safari extension Playwright E2E', () => {
         assert.equal(await page.locator('#apiKey').inputValue(), 'pplx-popup-key-999');
 
         await context.close();
+    });
+
+    it('content.js: extracts visible multi-article text in Chromium while skipping hidden elements and preserving block spacing', async () => {
+        const context = await browserInstance.newContext();
+        const page = await context.newPage();
+
+        await page.setContent(`
+            <!doctype html>
+            <html>
+                <head>
+                    <title>Multi Article Feed</title>
+                    <style>.is-hidden { display: none; }</style>
+                </head>
+                <body>
+                    <nav>Site Navigation</nav>
+                    <div style="display: none"><article><p>Hidden modal article</p></article></div>
+                    <aside><article><p>Sidebar promo article</p></article></aside>
+                    <article>
+                        <h1>First Heading</h1><p>First paragraph.</p>
+                        <ul><li>Alpha</li><li>Beta</li></ul>
+                        <div class="is-hidden">Hidden CSS secret</div>
+                        <div style="visibility: hidden">Invisible secret</div>
+                        <div hidden>Hidden attr secret</div>
+                        <noscript>NoScript fallback</noscript>
+                        <template>Template secret</template>
+                        <article><p>Nested reply once</p></article>
+                    </article>
+                    <article>
+                        <h2>Second Article</h2><p>Second body.</p>
+                    </article>
+                </body>
+            </html>
+        `);
+
+        await page.evaluate(() => {
+            window.__contentListener = null;
+            window.browser = {
+                runtime: {
+                    onMessage: {
+                        addListener(fn) {
+                            window.__contentListener = fn;
+                        }
+                    }
+                }
+            };
+        });
+        await page.addScriptTag({ path: resolve(resourcesDir, 'content.js') });
+
+        const extracted = await page.evaluate(() => new Promise((resolvePromise) => {
+            window.__contentListener({ action: 'getPageContent' }, {}, resolvePromise);
+        }));
+
+        assert.equal(extracted.title, 'Multi Article Feed');
+        assert.match(extracted.content, /First Heading First paragraph\./);
+        assert.match(extracted.content, /Alpha Beta/);
+        assert.match(extracted.content, /Second Article Second body\./);
+        assert.equal(extracted.content.split('Nested reply once').length - 1, 1);
+        for (const leaked of ['Site Navigation', 'Hidden modal article', 'Sidebar promo article', 'Hidden CSS secret', 'Invisible secret', 'Hidden attr secret', 'NoScript fallback', 'Template secret']) {
+            assert.equal(extracted.content.includes(leaked), false, `must exclude: ${leaked}`);
+        }
+
+        await context.close();
+    });
+
+    it('newtab: Favorites edit/delete to empty state and invalid URL rejection keep Add control usable', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: {
+                favorites: [{ id: 501, title: 'Docs', url: 'https://example.com/docs', icon: '📘' }]
+            },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
+        });
+        const page = await context.newPage();
+
+        const alerts = [];
+        const promptReplies = ['javascript:alert(1)', 'https://nova.example', 'Nova Home'];
+        page.on('dialog', async (dialog) => {
+            if (dialog.type() === 'alert') {
+                alerts.push(dialog.message());
+                await dialog.accept();
+            } else {
+                await dialog.accept(promptReplies.shift() ?? '');
+            }
+        });
+
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.click('#addFavorite');
+        assert.equal(alerts.length, 1);
+        assert.match(alerts[0], /valid http:\/\/ or https:\/\//i);
+        assert.equal(await page.locator('.favorite-item[data-id]').count(), 1);
+
+        await page.click('#editFavorites');
+        await page.click('.favorite-item[data-id="501"] .delete-favorite');
+        await page.waitForFunction(() => document.querySelectorAll('.favorite-item[data-id]').length === 0);
+        assert.equal(await page.locator('.favorite-item[data-id]').count(), 0);
+        assert.equal(await page.locator('#addFavorite').isVisible(), true);
+
+        await page.reload();
+        assert.equal(await page.locator('.favorite-item[data-id]').count(), 0);
+        assert.equal(await page.locator('#addFavorite').isVisible(), true);
+
+        await page.click('#addFavorite');
+        await page.waitForSelector('.favorite-item[href="https://nova.example"]');
+        assert.equal(await page.locator('.favorite-item[href="https://nova.example"] .favorite-title').textContent(), 'Nova Home');
+
+        await context.close();
+    });
+
+    it('newtab: Manage Collections stays open on delete to empty state and picker updates card count immediately', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: {
+                searchMode: 'ai',
+                collections: [{ id: 701, name: 'Research', icon: '🔬', count: 0, queries: [] }]
+            },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
+        });
+        const page = await context.newPage();
+
+        const alerts = [];
+        page.on('dialog', async (dialog) => {
+            if (dialog.type() === 'prompt') {
+                await dialog.accept('1');
+            } else if (dialog.type() === 'confirm') {
+                await dialog.accept();
+            } else {
+                alerts.push(dialog.message());
+                await dialog.accept();
+            }
+        });
+
+        await page.goto(`${baseUrl}/newtab.html`);
+        assert.equal(await page.locator('#searchInput').getAttribute('placeholder'), 'Ask AI anything...');
+
+        await page.fill('#searchInput', 'How does Swift concurrency work?');
+        await page.press('#searchInput', 'Enter');
+        await page.waitForSelector('#resultsSection .add-to-collection');
+
+        await page.click('#resultsSection .add-to-collection');
+        await page.waitForFunction(
+            () => document.querySelector('.collection-card[data-collection-id="701"] .collection-count')?.textContent === '1 items'
+        );
+        assert.equal(
+            await page.locator('.collection-card[data-collection-id="701"] .collection-count').textContent(),
+            '1 items'
+        );
+
+        await page.click('.collection-card[data-collection-id="701"]');
+        assert.equal(await page.locator('#collectionModal').isVisible(), true);
+        assert.match(await page.locator('#collectionContent').textContent(), /How does Swift concurrency work\?/);
+        await page.click('#closeCollectionBtn');
+
+        await page.click('#manageCollections');
+        assert.equal(await page.locator('#collectionModal').isVisible(), true);
+        await page.locator('#collectionContent button', { hasText: 'Delete' }).click();
+
+        await page.waitForFunction(() =>
+            document.getElementById('collectionContent')?.textContent?.includes('No collections yet.')
+        );
+        assert.equal(await page.locator('#collectionModal').isVisible(), true);
+        assert.match(await page.locator('#collectionContent').textContent(), /No collections yet\./);
+        await page.click('#closeCollectionBtn');
+
+        await page.reload();
+        assert.equal(await page.locator('#addCollection').isVisible(), true);
+        assert.equal(await page.locator('#manageCollections').isVisible(), true);
+
+        await context.close();
+    });
+
+    it('newtab: URL-prefix queries with words search cleanly, Frequently Visited fallback only shows on broken favicon, and API 401 renders error card', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: {
+                searchMode: 'smart',
+                frequentlyVisited: [
+                    { url: 'https://working.example/home', title: 'Working', visits: 5 },
+                    { url: 'https://broken.example/home', title: 'Broken', visits: 4 }
+                ]
+            },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            brokenFaviconDomain: 'broken.example',
+            perplexityStatus: 401
+        });
+        const page = await context.newPage();
+
+        let capturedGoogleUrl = null;
+        await context.route('https://www.google.com/search**', async (route) => {
+            capturedGoogleUrl = route.request().url();
+            await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Search OK</body></html>' });
+        });
+
+        await page.goto(`${baseUrl}/newtab.html`);
+
+        // Working favicon hides fallback initial; broken favicon reveals it
+        await page.waitForFunction(() => {
+            const brokenImg = document.querySelector('.site-preview[data-url="https://broken.example/home"] img');
+            return brokenImg && brokenImg.style.display === 'none';
+        });
+        assert.equal(
+            await page.locator('.site-preview[data-url="https://working.example/home"] .site-preview-fallback').isVisible(),
+            false
+        );
+        assert.equal(
+            await page.locator('.site-preview[data-url="https://broken.example/home"] .site-preview-fallback').isVisible(),
+            true
+        );
+
+        // Perplexity 401 renders actionable error card and hides spinner
+        await page.fill('#searchInput', 'Why did my API key fail?');
+        await page.press('#searchInput', 'Enter');
+        await page.waitForSelector('#resultsSection .result-card');
+        assert.match(await page.locator('#resultsSection').textContent(), /Invalid or expired API key \(401\)/);
+        assert.equal(await page.locator('#loadingContainer').isVisible(), false);
+
+        // Multi-word query starting with https:// routes to Google search instead of unsafe-URL error
+        await page.fill('#searchInput', 'https://example.com is down');
+        await Promise.all([
+            page.waitForURL('https://www.google.com/search**'),
+            page.press('#searchInput', 'Enter')
+        ]);
+        assert.equal(
+            capturedGoogleUrl,
+            'https://www.google.com/search?q=https%3A%2F%2Fexample.com%20is%20down'
+        );
+
+        await context.close();
+    });
+
+    it('popup: Q&A context boundary avoids tab leaks, Markdown preserves underscored URLs/multi-lists/bullets, and error paths surface cleanly', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            pageContent: 'CONFIDENTIAL_TAB_BODY',
+            summaryAnswer:
+                '## Pros\n- Fast\n\n## Cons\n* Use *italic* here\n\nSee [Wiki](https://en.wikipedia.org/wiki/Barack_Obama_presidency) and `my_func_name()`.'
+        });
+        const page = await context.newPage();
+
+        await page.goto(`${baseUrl}/popup.html`);
+
+        // General question containing "here" inside "Where" must NOT read tab content
+        await page.fill('#aiQuery', 'Where is Paris?');
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#summaryContainer', { state: 'visible' });
+
+        const afterGeneral = await page.evaluate(() => ({
+            tabMessages: window.__novaTestEvents.tabMessages,
+            askMessages: window.__novaTestEvents.runtimeMessages.filter((m) => m.action === 'askAI')
+        }));
+        assert.equal(afterGeneral.tabMessages.length, 0);
+        assert.equal(afterGeneral.askMessages[0].query, 'Where is Paris?');
+        assert.equal(afterGeneral.askMessages[0].query.includes('CONFIDENTIAL_TAB_BODY'), false);
+
+        // Markdown rendering assertions on the rendered summary
+        assert.equal(
+            await page.locator('#summaryText a').getAttribute('href'),
+            'https://en.wikipedia.org/wiki/Barack_Obama_presidency'
+        );
+        assert.equal(await page.locator('#summaryText code').textContent(), 'my_func_name()');
+        assert.equal(await page.locator('#summaryText ul').count(), 2);
+        assert.equal(await page.locator('#summaryText ul h2').count(), 0);
+        assert.equal(await page.locator('#summaryText li em').textContent(), 'italic');
+
+        // Placeholder-style page question MUST attach page context
+        await page.fill('#aiQuery', 'What are the key points?');
+        await page.click('#summarizeBtn');
+        await page.waitForFunction(() =>
+            window.__novaTestEvents.runtimeMessages.filter((m) => m.action === 'askAI').length === 2
+        );
+        const afterPageQ = await page.evaluate(() => ({
+            tabMessages: window.__novaTestEvents.tabMessages,
+            askMessages: window.__novaTestEvents.runtimeMessages.filter((m) => m.action === 'askAI')
+        }));
+        assert.equal(afterPageQ.tabMessages.length, 1);
+        assert.match(afterPageQ.askMessages[1].query, /CONFIDENTIAL_TAB_BODY/);
+
+        await context.close();
+
+        // Undefined askAI response surfaces clean error and re-enables button
+        const errContext = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            askAIUndefined: true
+        });
+        const errPage = await errContext.newPage();
+        await errPage.goto(`${baseUrl}/popup.html`);
+        await errPage.click('#summarizeBtn');
+        await errPage.waitForSelector('#errorContainer', { state: 'visible' });
+        assert.equal(await errPage.locator('#errorMessage').textContent(), 'Could not get AI response');
+        assert.equal(await errPage.locator('#summarizeBtn').isDisabled(), false);
+        await errContext.close();
     });
 });

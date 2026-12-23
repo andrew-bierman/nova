@@ -19,6 +19,14 @@ let savedSummariesCache = [];
 let summaryViewToken = 0;
 let isSavingSummary = false;
 const deletingSummaryIds = new Set();
+let copyResetTimer = null;
+let copyOriginalLabel = null;
+let saveKeyResetTimer = null;
+let saveKeyOriginalLabel = null;
+let clearHistoryResetTimer = null;
+let clearHistoryOriginalLabel = null;
+
+const PAGE_RELATED_QUERY_PATTERN = /\b(this|page|article|site|webpage|here|above|below|summary|summarize|key points?|main topic|main idea|takeaways?|tldr|tl;dr|author)\b/i;
 
 document.addEventListener('DOMContentLoaded', () => {
     initializePopup();
@@ -127,11 +135,8 @@ async function summarizePage() {
         
         // If user has a question, include page context if relevant
         if (userQuery) {
-            // Check if the question seems related to the page
-            const pageRelatedKeywords = ['this', 'page', 'article', 'site', 'here', 'above', 'below'];
-            const isPageRelated = pageRelatedKeywords.some(keyword => 
-                userQuery.toLowerCase().includes(keyword)
-            );
+            // Check if the question seems related to the current page using word boundaries
+            const isPageRelated = PAGE_RELATED_QUERY_PATTERN.test(userQuery);
             
             if (isPageRelated) {
                 try {
@@ -166,11 +171,15 @@ async function summarizePage() {
             query: finalQuery
         });
         
-        if (response.error) {
-            throw new Error(response.error);
+        if (!response || response.error) {
+            throw new Error(response?.error || 'Could not get AI response');
+        }
+        const summaryOutput = response.answer || response.summary;
+        if (!summaryOutput) {
+            throw new Error('Could not get AI response');
         }
         
-        displaySummary(response.answer || response.summary, {
+        displaySummary(summaryOutput, {
             title: tabs[0].title || 'Untitled',
             url: tabs[0].url || ''
         });
@@ -533,14 +542,19 @@ function copySummary() {
         return Promise.resolve();
     }
 
-    const originalText = copyBtn.querySelector('span')?.textContent || 'Copy';
-
     if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
         displayError('Clipboard is unavailable');
         return Promise.resolve();
     }
 
     return navigator.clipboard.writeText(summaryText).then(() => {
+        if (copyOriginalLabel === null) {
+            copyOriginalLabel = copyBtn.querySelector('span')?.textContent || 'Copy';
+        }
+        const originalText = copyOriginalLabel;
+        if (copyResetTimer !== null && typeof clearTimeout === 'function') {
+            clearTimeout(copyResetTimer);
+        }
         copyBtn.classList.add('copied');
 
         copyBtn.innerHTML = `
@@ -550,7 +564,9 @@ function copySummary() {
             <span>Copied!</span>
         `;
 
-        setTimeout(() => {
+        copyResetTimer = setTimeout(() => {
+            copyResetTimer = null;
+            copyOriginalLabel = null;
             copyBtn.classList.remove('copied');
             copyBtn.innerHTML = `
                 <svg viewBox="0 0 20 20" fill="currentColor">
@@ -626,11 +642,19 @@ async function saveAPIKey() {
         apiKeyInput.value = apiKey;
 
         const saveBtn = document.getElementById('saveApiKey');
-        const originalText = saveBtn.textContent;
+        if (saveKeyOriginalLabel === null) {
+            saveKeyOriginalLabel = saveBtn.textContent;
+        }
+        const originalText = saveKeyOriginalLabel;
+        if (saveKeyResetTimer !== null && typeof clearTimeout === 'function') {
+            clearTimeout(saveKeyResetTimer);
+        }
         saveBtn.textContent = 'Saved!';
         saveBtn.style.background = '#34C759';
 
-        setTimeout(() => {
+        saveKeyResetTimer = setTimeout(() => {
+            saveKeyResetTimer = null;
+            saveKeyOriginalLabel = null;
             saveBtn.textContent = originalText;
             saveBtn.style.background = '';
         }, 2000);
@@ -674,10 +698,18 @@ async function clearSearchHistory() {
     await browser.storage.local.remove(['searchHistory']);
     
     const clearBtn = document.getElementById('clearHistory');
-    const originalText = clearBtn.textContent;
+    if (clearHistoryOriginalLabel === null) {
+        clearHistoryOriginalLabel = clearBtn.textContent;
+    }
+    const originalText = clearHistoryOriginalLabel;
+    if (clearHistoryResetTimer !== null && typeof clearTimeout === 'function') {
+        clearTimeout(clearHistoryResetTimer);
+    }
     clearBtn.textContent = 'Cleared!';
     
-    setTimeout(() => {
+    clearHistoryResetTimer = setTimeout(() => {
+        clearHistoryResetTimer = null;
+        clearHistoryOriginalLabel = null;
         clearBtn.textContent = originalText;
     }, 2000);
 }

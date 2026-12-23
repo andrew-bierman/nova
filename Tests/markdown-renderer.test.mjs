@@ -168,4 +168,31 @@ describe('renderMarkdown', () => {
             '<p>Line one<br>Line two</p>'
         );
     });
+
+    it('preserves underscores in URLs, inline code, and identifiers without injecting emphasis', () => {
+        assert.equal(
+            renderMarkdown('[Wiki](https://en.wikipedia.org/wiki/Barack_Obama_presidency)'),
+            '<a href="https://en.wikipedia.org/wiki/Barack_Obama_presidency" target="_blank" rel="noopener">Wiki</a>'
+        );
+        assert.equal(
+            renderMarkdown('Call `my_func_name()` and inspect snake_case_value'),
+            '<p>Call <code>my_func_name()</code> and inspect snake_case_value</p>'
+        );
+        assert.equal(
+            renderMarkdown('[`useEffect`](https://react.dev) and [**Important**](https://example.com)'),
+            '<a href="https://react.dev" target="_blank" rel="noopener"><code>useEffect</code></a> and <a href="https://example.com" target="_blank" rel="noopener"><strong>Important</strong></a>'
+        );
+    });
+
+    it('keeps separate lists distinct and preserves inline emphasis inside asterisk bullets', () => {
+        const multiList = renderMarkdown('## Pros\n- Fast\n\n## Cons\n- Expensive');
+        assert.equal((multiList.match(/<ul>/g) || []).length, 2);
+        assert.equal((multiList.match(/<\/ul>/g) || []).length, 2);
+        assert.ok(multiList.includes('</ul><h2>Cons</h2>'));
+
+        assert.equal(
+            renderMarkdown('* Use *italic* here'),
+            '<ul><li>Use <em>italic</em> here</li></ul>'
+        );
+    });
 });
