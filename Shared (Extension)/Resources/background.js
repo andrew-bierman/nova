@@ -279,9 +279,9 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
 
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-        let response;
+        let result;
         try {
-            response = await fetch('https://api.perplexity.ai/chat/completions', {
+            const response = await fetch('https://api.perplexity.ai/chat/completions', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -304,21 +304,22 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
                 }),
                 signal: controller.signal
             });
+
+            if (response.status === 401) {
+                throw new Error('Invalid API key (401)');
+            }
+            if (response.status === 429) {
+                throw new Error('Rate limit exceeded (429). Please try again later.');
+            }
+            if (!response.ok) {
+                throw new Error(`API request failed: ${response.status}`);
+            }
+
+            // Keep the timeout armed until the body is fully read.
+            result = await response.json();
         } finally {
             clearTimeout(timeoutId);
         }
-
-        if (response.status === 401) {
-            throw new Error('Invalid API key (401)');
-        }
-        if (response.status === 429) {
-            throw new Error('Rate limit exceeded (429). Please try again later.');
-        }
-        if (!response.ok) {
-            throw new Error(`API request failed: ${response.status}`);
-        }
-
-        const result = await response.json();
 
         if (!result.choices || !result.choices[0] || !result.choices[0].message) {
             throw new Error('Invalid API response format');
@@ -339,6 +340,10 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
 
 async function handleSearch(question, page) {
     try {
+        // Summarize Page sends the page with an empty question
+        if (typeof question !== 'string' || (!question.trim() && !page?.text)) {
+            return { error: 'Search query is required' };
+        }
         const { perplexityAPIKey } = await browser.storage.session.get(['perplexityAPIKey']);
         if (!perplexityAPIKey) {
             return { error: 'API key not configured' };

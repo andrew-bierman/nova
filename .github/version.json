@@ -1,0 +1,8 @@
+{
+  "kind": "app",
+  "start": "1.0.3",
+  "files": [
+    { "file": "Nova.xcodeproj/project.pbxproj", "match": "MARKETING_VERSION = ([^;]+);" },
+    { "file": "Shared (Extension)/Resources/manifest.json", "match": "^    \"version\": \"([^\"]+)\"" }
+  ]
+}

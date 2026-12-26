@@ -181,6 +181,16 @@ describe('NovaSearch', () => {
         assert.equal(search.determineSearchType('weather', 'smart'), 'web');
     });
 
+    it('only treats whole words as question or navigation prefixes', () => {
+        // "dogs" starts with "do", "island" with "is", "download" with "do", "cannon" with "can"
+        for (const word of ['dogs', 'island', 'download', 'cannon', 'whenever', 'helpdesk', 'openai-status']) {
+            assert.equal(search.determineSearchType(word, 'smart'), 'web', `expected web for ${word}`);
+        }
+        assert.equal(search.determineSearchType('do dogs dream', 'smart'), 'ai');
+        assert.equal(search.determineSearchType('visitor center hours', 'smart'), 'ai');
+        assert.equal(search.determineSearchType('open example', 'smart'), 'web');
+    });
+
     it('filters non-http(s) and malformed source URLs from requestAISearch responses', async t => {
         t.mock.method(globalThis, 'fetch', async () => Response.json({
             output: [
@@ -241,6 +251,27 @@ describe('NovaSearch', () => {
         }));
         await assert.rejects(
             requestAISearch('test', 'key', { timeoutMs: 10 }),
+            /timed out/
+        );
+    });
+
+    it('keeps the timeout armed while the response body is read', async t => {
+        t.mock.method(globalThis, 'fetch', async (_url, init) => ({
+            ok: true,
+            status: 200,
+            json: () => new Promise((_resolve, reject) => {
+                init.signal.addEventListener('abort', () => {
+                    const err = new Error('The operation was aborted');
+                    err.name = 'AbortError';
+                    reject(err);
+                });
+            })
+        }));
+        await assert.rejects(
+            Promise.race([
+                requestAISearch('test', 'key', { timeoutMs: 20 }),
+                new Promise((_r, reject) => setTimeout(() => reject(new Error('body read hung')), 500))
+            ]),
             /timed out/
         );
     });
@@ -333,6 +364,17 @@ describe('NovaStorage', () => {
         assert.equal(top[0].url, 'https://www.site5.example.com/page');
         assert.equal(top[0].visits, 3);
         assert.equal(top[0].title, 'site5.example.com');
+    });
+
+    it('lets a new site displace the least-recent single-visit site once 20 are tracked', async () => {
+        for (let i = 1; i <= 20; i++) {
+            await storage.trackVisit(`https://www.full${i}.example.com/`);
+        }
+        await storage.trackVisit('https://www.fresh.example.com/');
+
+        const urls = (await storage.getFrequentlyVisited()).map(v => v.url);
+        assert.equal(urls.length, 20);
+        assert.ok(urls.includes('https://www.fresh.example.com/'), 'new site must not be evicted immediately');
     });
 
     it('extractDomain strips www. and falls back on invalid URLs', () => {

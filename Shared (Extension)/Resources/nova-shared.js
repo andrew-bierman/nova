@@ -182,7 +182,7 @@ export class NovaSearch {
         
         // Navigation commands
         const navigationPhrases = [
-            /^(go to|navigate to|open|visit|browse to)/i
+            /^(go to|navigate to|open|visit|browse to)\b/i
         ];
         
         if (navigationPhrases.some(pattern => pattern.test(trimmedQuery))) {
@@ -322,9 +322,9 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    let response;
+    let data;
     try {
-        response = await fetch('https://api.perplexity.ai/v1/agent', {
+        const response = await fetch('https://api.perplexity.ai/v1/agent', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -333,6 +333,22 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
             body: JSON.stringify({ effort: 'fast', input: query }),
             signal: controller.signal
         });
+
+        if (!response.ok) {
+            if (response.status === 401) {
+                throw new Error('Invalid or expired API key (401)');
+            }
+            if (response.status === 429) {
+                throw new Error('Rate limit exceeded. Please try again later (429)');
+            }
+            if (response.status >= 500 && response.status < 600) {
+                throw new Error(`Perplexity service unavailable (${response.status})`);
+            }
+            throw new Error(`API request failed: ${response.status}`);
+        }
+
+        // The timeout stays armed until the body is fully read so a stalled body cannot hang forever.
+        data = await response.json();
     } catch (error) {
         if (error?.name === 'AbortError') {
             throw new Error('AI search request timed out');
@@ -342,20 +358,6 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
         clearTimeout(timeoutId);
     }
 
-    if (!response.ok) {
-        if (response.status === 401) {
-            throw new Error('Invalid or expired API key (401)');
-        }
-        if (response.status === 429) {
-            throw new Error('Rate limit exceeded. Please try again later (429)');
-        }
-        if (response.status >= 500 && response.status < 600) {
-            throw new Error(`Perplexity service unavailable (${response.status})`);
-        }
-        throw new Error(`API request failed: ${response.status}`);
-    }
-
-    const data = await response.json();
     if (!Array.isArray(data?.output)) {
         throw new Error('Invalid API response format');
     }
@@ -593,7 +595,7 @@ export class NovaStorage {
             existing.visits = (existing.visits || 0) + 1;
             existing.lastVisit = new Date().toISOString();
         } else {
-            visited.push({
+            visited.unshift({
                 url,
                 title: title || this.extractDomain(url),
                 visits: 1,
@@ -603,7 +605,8 @@ export class NovaStorage {
         }
         
         // Keep only top 20 most visited
-        visited.sort((a, b) => b.visits - a.visits);
+        visited.sort((a, b) =>
+            (b.visits - a.visits) || String(b.lastVisit).localeCompare(String(a.lastVisit)));
         const topVisited = visited.slice(0, 20);
         
         await browser.storage.local.set({ frequentlyVisited: topVisited });
