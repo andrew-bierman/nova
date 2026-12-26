@@ -19,7 +19,7 @@ struct AppConfig {
     struct URLs {
         let github = "https://github.com/andrew-bierman/nova"
         let support = "https://github.com/andrew-bierman/nova/issues"
-        let privacyPolicy = "https://biermancollective.com/privacy"
+        let privacyPolicy = "https://biermancollective.com/privacy-policy"
         let website = "https://biermancollective.com"
         let apiKeySignup = "https://www.perplexity.ai/settings/api"
     }
