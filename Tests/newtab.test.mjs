@@ -389,6 +389,7 @@ describe('NovaApp (newtab.js)', () => {
         app.activeCollectionId = 1;
         const restored = [];
         app.storage = {
+            getCollections: async () => [work],
             deleteCollection: async () => [],
             restoreCollection: async (collection, index) => {
                 restored.push([collection, index]);

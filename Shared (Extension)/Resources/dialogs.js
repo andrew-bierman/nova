@@ -153,7 +153,10 @@ function showToast(message, { undo } = {}) {
     toastTimer = setTimeout(expire, TOAST_MS);
 }
 
-// A dialog's content fills it, so only a click on the backdrop has the dialog as its target
+// A dialog's content fills it, so only the backdrop has the dialog as its target. The press must
+// start there too: dragging a text selection out of a field also ends in a click on the dialog.
+let pressed = null;
+document.addEventListener('pointerdown', event => { pressed = event.target; });
 document.addEventListener('click', event => {
-    if (event.target instanceof HTMLDialogElement) event.target.close();
+    if (event.target instanceof HTMLDialogElement && event.target === pressed) event.target.close();
 });

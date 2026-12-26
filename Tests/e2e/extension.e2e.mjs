@@ -1037,6 +1037,93 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: a slow answer is saved to the collection that was active when it was asked for', async () => {
+        const context = await collectionContext();
+        let release;
+        const held = new Promise(resolve => { release = resolve; });
+        await context.route('https://api.perplexity.ai/**', async route => {
+            await held;
+            await route.fallback();
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        const activate = async id => {
+            await page.click(id);
+            await page.getByRole('button', { name: 'Search into this collection' }).click();
+        };
+
+        await activate('#collection-801');
+        await page.fill('#searchInput', 'spring tides');
+        await page.press('#searchInput', 'Enter');
+        await activate('#collection-802');
+        release();
+        await page.waitForSelector('.result-card');
+
+        const saved = () => page.evaluate(async () => {
+            const { collections } = await browser.storage.local.get(['collections']);
+            return collections.map(({ queries }) => queries.some(({ text }) => text === 'spring tides'));
+        });
+        await eventually(async () => assert.deepEqual(await saved(), [true, false]));
+        await context.close();
+    });
+
+    it('newtab: changes made in another tab are never lost or brought back', async () => {
+        const context = await collectionContext();
+        const [first, second] = [await context.newPage(), await context.newPage()];
+        for (const page of [first, second]) {
+            await page.goto(`${baseUrl}/newtab.html`);
+            await page.waitForSelector('#collection-801');
+        }
+        const stored = key => second.evaluate(async name => (await browser.storage.local.get([name]))[name], key);
+        const search = async (page, query) => {
+            await page.fill('#searchInput', query);
+            await page.press('#searchInput', 'Enter');
+            await page.locator('.result-card h2', { hasText: query }).waitFor();
+        };
+
+        // Undo brings back what the other tab saved after this one opened
+        await second.click('#collection-801');
+        await second.getByRole('button', { name: 'Search into this collection' }).click();
+        await search(second, 'neap tides');
+        await eventually(async () => assert.equal((await stored('collections'))[0].queries[0]?.text, 'neap tides'));
+        const before = await stored('collections');
+        await first.click('#manageCollections');
+        await first.click('#delete-collection-801');
+        await first.getByRole('button', { name: 'Undo' }).click();
+        await eventually(async () => assert.deepEqual(await stored('collections'), before));
+
+        // The other tab is still searching into a collection that is now gone
+        await first.click('#delete-collection-801');
+        await eventually(async () => assert.equal((await stored('collections')).length, 1));
+        await search(second, 'king tides');
+        await second.getByText('That collection was deleted').first().waitFor();
+        assert.equal(await second.locator('.active-collection').count(), 0);
+
+        // A tab that was open when history was cleared does not write the old list back
+        await first.evaluate(() => browser.storage.local.remove(['searchHistory']));
+        await search(second, 'ebb tides');
+        await eventually(async () => assert.deepEqual(await stored('searchHistory'), ['ebb tides']));
+        await context.close();
+    });
+
+    it('newtab: dragging a selection out of a field keeps its dialog open', async () => {
+        const context = await collectionContext();
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.click('#addCollection');
+        await page.keyboard.type('Boats');
+        const field = await page.locator('dialog[open] input').first().boundingBox();
+        await page.mouse.move(field.x + 30, field.y + field.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(5, 5);
+        await page.mouse.up();
+        assert.equal(await page.locator('dialog[open] input').first().inputValue(), 'Boats');
+
+        await page.mouse.click(5, 5);
+        assert.equal(await page.locator('dialog[open]').count(), 0);
+        await context.close();
+    });
+
     it('newtab: a web search saves to the active collection before leaving the page', async () => {
         const context = await collectionContext();
         await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
@@ -1152,6 +1239,8 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.press('#searchInput', 'Enter');
         await setup.waitFor();
         assert.equal(context.providerRequests.length, 0);
+        const { searchHistory } = await page.evaluate(() => browser.storage.local.get(['searchHistory']));
+        assert.equal(searchHistory, undefined, 'a search that never ran is not saved');
         await context.close();
     });
 

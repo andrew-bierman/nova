@@ -427,19 +427,22 @@ export class NovaApp {
         
         this.isLoading = true;
         this.showLoading();
+        // The person may pick another collection before a slow answer arrives
+        const collectionId = this.activeCollectionId;
         
         try {
             const result = await this.search.performSearch(query, this.searchMode);
             
             if (result.type === 'ai') {
-                await this.performAISearch(query);
-                await this.recordSearch(query);
+                if (await this.performAISearch(query)) {
+                    await this.recordSearch(query, collectionId);
+                }
             } else {
                 if (!isSafeHttpUrl(result.url)) {
                     throw new Error('Blocked unsafe navigation URL');
                 }
                 // Leaving the page stops its work, so save first
-                await this.recordSearch(query);
+                await this.recordSearch(query, collectionId);
                 window.location.href = result.url;
             }
         } catch (error) {
@@ -451,17 +454,23 @@ export class NovaApp {
     }
 
     /**
-     * Saves a search to history and to the active collection. A failure here never blocks a search.
+     * Saves a search to history and to a collection. A failure here never blocks a search.
      * @param {string} query - The search query
+     * @param {number|null} collectionId - The collection that was active when the search started
      * @returns {Promise<void>}
      */
-    async recordSearch(query) {
+    async recordSearch(query, collectionId) {
         try {
             await this.saveToHistory(query);
-            if (this.activeCollectionId !== null) {
-                this.collections = await this.storage.addToCollection(this.activeCollectionId, query);
-                this.refreshSites();
+            if (collectionId === null) return;
+
+            this.collections = await this.storage.addToCollection(collectionId, query);
+            if (!this.collections.some(collection => collection.id === collectionId)) {
+                if (this.activeCollectionId === collectionId) this.activeCollectionId = null;
+                this.showActiveCollection();
+                showToast('That collection was deleted, so this search was not saved to it.');
             }
+            this.refreshSites();
         } catch (error) {
             console.error('Could not save the search:', error);
         }
@@ -470,19 +479,20 @@ export class NovaApp {
     /**
      * Performs an AI search using Perplexity API
      * @param {string} query - The search query
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} False when there is no API key, so nothing was searched
      */
     async performAISearch(query) {
         const apiKey = await this.getAPIKey();
         if (!apiKey) {
             this.showAPIKeyPrompt();
-            return;
+            return false;
         }
         
         try {
             const result = await this.search.performAISearch(query, apiKey);
             this.displayResults(query, result.answer, result.sources);
             this.generateCopilotSuggestions(query, result.answer);
+            return true;
         } catch (error) {
             console.error('AI Search error:', error);
             throw error;
@@ -913,8 +923,13 @@ export class NovaApp {
      * @returns {Promise<void>}
      */
     async deleteCollection(id) {
+        // Another tab may have saved searches since this page opened, and Undo must bring them back
+        this.collections = await this.storage.getCollections();
         const index = this.collections.findIndex(collection => collection.id === id);
-        if (index < 0) return;
+        if (index < 0) {
+            this.refreshCollections();
+            return;
+        }
 
         const collection = this.collections[index];
         const wasActive = this.activeCollectionId === id;
@@ -924,7 +939,7 @@ export class NovaApp {
         showToast(`Deleted ${collection.name}`, {
             undo: async () => {
                 this.collections = await this.storage.restoreCollection(collection, index);
-                if (wasActive) this.activeCollectionId = id;
+                if (wasActive && this.activeCollectionId === null) this.activeCollectionId = id;
                 this.refreshCollections();
                 return document.getElementById(`delete-collection-${id}`)
                     ?? document.getElementById(`collection-${id}`);
@@ -1023,14 +1038,10 @@ export class NovaApp {
      * @returns {Promise<void>}
      */
     async saveToHistory(query) {
-        const index = this.searchHistory.indexOf(query);
-        if (index > -1) {
-            this.searchHistory.splice(index, 1);
-        }
-        this.searchHistory.unshift(query);
-        this.searchHistory = this.searchHistory.slice(0, 10);
-        
-        await browser.storage.local.set({ searchHistory: this.searchHistory });
+        // Read it again: the popup may have cleared it since this page opened
+        const { searchHistory = [] } = await browser.storage.local.get(['searchHistory']);
+        const others = searchHistory.filter(saved => saved !== query);
+        await browser.storage.local.set({ searchHistory: [query, ...others].slice(0, 10) });
     }
 
     /**
