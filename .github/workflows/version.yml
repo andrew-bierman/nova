@@ -1,0 +1,18 @@
+# A merge to main tags the next version once the release checks and E2E pass on that commit.
+# It uploads nothing: TestFlight stays by hand, run on a tag. See docs/RELEASING.md, "Versions".
+name: Version
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  version:
+    permissions:
+      contents: write # push the tag
+      actions: write # read the runs in wait_for
+    uses: andrew-bierman/.github/.github/workflows/version.yml@main
+    with:
+      wait_for: release-checks.yml e2e.yml

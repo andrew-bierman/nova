@@ -7,8 +7,14 @@
 | First platform and channel | macOS via TestFlight & App Store Connect (`NovaWave Search`, App ID `6751020702`, bundle ID `andrewbierman.nova`). [Roadmap](ROADMAP.md) |
 | Verified baseline | `343da4f8ac18b1b2d7f171f3294eb2c49f166ecb`, inventoried December 7, 2026 UTC. Four portable tests passed. [Baseline](https://github.com/andrew-bierman/nova/tree/343da4f8ac18b1b2d7f171f3294eb2c49f166ecb) |
 | Release-source candidate | Pending. Pin the full SHA after launch fixes merge and the exact source passes portable and native verification, green CI (`NovaTests`, `NovaExtensionTests`, `NovaUITests`, `Tests/*.test.mjs`), and the Release build. Record the merged PRs, check URLs, test results, and toolchain. A later documentation-only merge may retain that source SHA after comparing the trees. Requalify when release source or signing settings change. |
-| Build and upload | Checked-in version/build is `1.0.2 (1)`. Record the actual archive and uploaded versions because Xcode and App Store Connect can manage build numbers at distribution time. |
+| Build and upload | The version is the tag; see [Versions](#versions). Record the actual archive and uploaded versions because Xcode and App Store Connect can manage build numbers at distribution time. |
 | Automation | Qualification is gated by automated CI (`Tests/*.test.mjs`, `NovaTests`, `NovaExtensionTests`, `NovaUITests`) and Release build checks; no manual Safari or tester QA smoke gates are required. |
+
+## Versions
+
+Nobody edits a version number. A merge to `main` tags the next one (`vX.Y.Z`) once the release checks and E2E pass on that commit, using [`version.yml`](https://github.com/andrew-bierman/.github#versionyml). On `main`, `MARKETING_VERSION` and the extension manifest read `0.0.0`, which marks a development build. The tag points at a child of the merged commit where they hold the number, so build release candidates from the tag. To choose the next number yourself, raise `start` in [`.github/version.json`](../.github/version.json).
+
+A new tag uploads nothing. To send one to TestFlight, run `gh workflow run testflight.yml --ref vX.Y.Z`. The run refuses a branch, a tag not made from `main`, and an archive whose version differs from the tag.
 
 ## Targets and prerequisites
 
@@ -56,7 +62,7 @@ Andrew handles authenticated actions or expressly authorizes a delegate. Record 
 
 | Action | Checkpoint |
 | --- | --- |
-| Check out the pinned SHA and open `Nova.xcodeproj`. Select `Nova (macOS)` and a Mac archive destination. In the scheme verify Archive uses Release. In both targets verify the signing team, bundle IDs and matching version/build. Compare the build number with App Store Connect. | The source matches the verified SHA, both signing configurations resolve and the team has an available version/build. |
+| Check out the version tag made from the pinned SHA and open `Nova.xcodeproj`. Select `Nova (macOS)` and a Mac archive destination. In the scheme verify Archive uses Release. In both targets verify the signing team, bundle IDs and matching version/build. Compare the build number with App Store Connect. | The source matches the verified SHA, both signing configurations resolve and the team has an available version/build. |
 | Choose **Product > Archive** and select the result in Organizer. In the archive inspect `Products/Applications/Nova.app` and its `Contents/PlugIns/Nova Extension.appex`. Verify their bundle IDs, version/build and signatures. Compare the signed entitlements with the project files. Use Organizer's **Validate App** and resolve its findings. | Organizer recognizes a macOS app archive. The signed host and extension are present with the expected identities and entitlements, and validation succeeds. |
 | Select **Distribute App** in Organizer. Choose **TestFlight & App Store** if the build may go to App Review later. Choose **TestFlight Internal Only** if Andrew confirms the build is restricted to internal testers. Confirm signing and the final version/build in the upload flow. | Xcode confirms delivery. Once processing finishes, App Store Connect shows the expected macOS build under Nova. Record the uploaded version/build and delivery evidence. |
 | In App Store Connect, open **Apps > Nova > TestFlight**. Resolve processing findings and any export-compliance prompt. Under **Internal Testing**, select or create the authorized group, add the build and its `What to Test` notes, and confirm intended testers have access. | The processed build is available in TestFlight for the configured tester group. |

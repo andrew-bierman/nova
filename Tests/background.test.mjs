@@ -199,4 +199,39 @@ describe('background.js message handlers', () => {
         });
         fetchHang.mock.restore();
     });
+
+    it('handleSummarization keeps the timeout armed while the response body is read', async t => {
+        sessionStore.perplexityAPIKey = 'synthetic-key';
+        t.mock.method(globalThis, 'fetch', async (_url, init) => ({
+            ok: true,
+            status: 200,
+            json: () => new Promise((_resolve, reject) => {
+                init.signal.addEventListener('abort', () => {
+                    const err = new Error('The operation was aborted');
+                    err.name = 'AbortError';
+                    reject(err);
+                });
+            })
+        }));
+        const result = await Promise.race([
+            handleSummarization({ title: 'Doc', content: 'Body' }, { timeoutMs: 20 }),
+            new Promise(resolve => setTimeout(() => resolve({ error: 'body read never timed out' }), 500))
+        ]);
+        assert.deepEqual(result, { error: 'Summarization request timed out' });
+    });
+
+    it('rejects empty or non-string search queries without calling the provider', async t => {
+        sessionStore.perplexityAPIKey = 'synthetic-key';
+        const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ output: [] }));
+        for (const query of [undefined, null, '', '   ', 42, { toString: () => 'x' }]) {
+            for (const action of ['search', 'askAI']) {
+                assert.deepEqual(await dispatch({ action, query }), { error: 'Search query is required' });
+            }
+        }
+        assert.deepEqual(await dispatch({ action: 'askAI', query: '', page: { title: 'Doc' } }), { error: 'Search query is required' });
+        assert.equal(fetch.mock.callCount(), 0);
+
+        await dispatch({ action: 'askAI', query: '', page: { title: 'Doc', url: 'https://example.com/', text: 'Body' } });
+        assert.equal(fetch.mock.callCount(), 1, 'a page without a question is a summary request');
+    });
 });
