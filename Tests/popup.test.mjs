@@ -246,6 +246,26 @@ describe('popup.js', () => {
         await question.context.summarizePage();
         assert.match(question.elements.get('errorMessage').textContent, /Turn off "Include this page"/);
         assert.equal(question.runtimeMessages.length, 0);
+
+        const empty = loadPopupHarness({ tabsSendMessage: async () => ({ content: '' }) });
+        empty.elements.get('aiQuery').value = 'What does this page say?';
+        await empty.context.summarizePage();
+        assert.match(empty.elements.get('errorMessage').textContent, /found no text.*Turn off "Include this page"/);
+        assert.equal(empty.runtimeMessages.length, 0);
+    });
+
+    it('summarizePage never sends an address shown as the title of an untitled page', async () => {
+        const { context, runtimeMessages } = loadPopupHarness({
+            tabsQuery: async () => [{
+                id: 7,
+                title: 'https://example.com/docs?token=synthetic',
+                url: 'https://example.com/docs?token=synthetic'
+            }],
+            tabsSendMessage: async () => ({ title: '', content: 'Page text' })
+        });
+
+        await context.summarizePage();
+        assert.equal(runtimeMessages[0].page.title, '');
     });
 
     it('summarizePage surfaces errors when tab, content, or AI response fails', async () => {

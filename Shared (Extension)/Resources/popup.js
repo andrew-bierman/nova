@@ -154,7 +154,8 @@ async function readPage(tab, question) {
             ? 'Nova found no text on this page. Turn off "Include this page" to ask without it.'
             : 'Could not extract page content');
     }
-    return { title: tab.title, url: tab.url, text: pageContent.content };
+    // The page's own title: a browser may show an untitled page's full address as the tab's title
+    return { title: pageContent.title ?? tab.title, url: tab.url, text: pageContent.content };
 }
 
 /**
