@@ -44,8 +44,9 @@ jobs:
               grep -vxF -e 'Nova.xcodeproj/project.pbxproj' -e 'Shared (Extension)/Resources/manifest.json' || true)
             [ -z "$extra" ] || fail "$GITHUB_REF_NAME changes more than the version: $extra"
           fi
-          [ "$version" != 0.0.0 ] && grep -qF "MARKETING_VERSION = $version;" Nova.xcodeproj/project.pbxproj ||
+          if [ "$version" = 0.0.0 ] || ! grep -qF "MARKETING_VERSION = $version;" Nova.xcodeproj/project.pbxproj; then
             fail "The tagged project does not read $version"
+          fi
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
