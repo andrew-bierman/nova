@@ -3,7 +3,7 @@
 
     "name": "Nova",
     "description": "Your AI-powered browsing companion. Smart search on new tabs and instant page summaries with Perplexity AI.",
-    "version": "0.0.0",
+    "version": "1.0.3",
 
     "icons": {
         "48": "images/icon-48.png",
