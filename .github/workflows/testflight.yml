@@ -30,12 +30,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check the commit is on main
+      # A version tag points at a child of a main commit that only holds the number. main reads 0.0.0.
+      - name: Check this is a version tag made from main
         run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$GITHUB_REF" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$ ]] ||
+            fail "Run this on a version tag: gh workflow run testflight.yml --ref vX.Y.Z"
+          version="${BASH_REMATCH[1]}"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$GITHUB_SHA is not on origin/main"
-            exit 1
+            git merge-base --is-ancestor "$GITHUB_SHA^" origin/main || fail "$GITHUB_REF_NAME was not made from origin/main"
+            extra=$(git diff --name-only "$GITHUB_SHA^" "$GITHUB_SHA" |
+              grep -vxF -e 'Nova.xcodeproj/project.pbxproj' -e 'Shared (Extension)/Resources/manifest.json' || true)
+            [ -z "$extra" ] || fail "$GITHUB_REF_NAME changes more than the version: $extra"
           fi
+          [ "$version" != 0.0.0 ] && grep -qF "MARKETING_VERSION = $version;" Nova.xcodeproj/project.pbxproj ||
+            fail "The tagged project does not read $version"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -125,6 +135,13 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+
+          archived=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' \
+            "$RUNNER_TEMP/Nova-macOS.xcarchive/Info.plist")
+          if [ "$archived" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::The archive reads $archived, not the tag $GITHUB_REF_NAME"
+            exit 1
+          fi
 
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Nova-macOS.xcarchive" \

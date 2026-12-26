@@ -48,9 +48,9 @@ final class AppConfigTests: XCTestCase {
 
     // MARK: - AppInfo Tests
 
-    func testAppInfoVersion() {
-        let info = AppConfig.shared.app
-        XCTAssertEqual(info.version, "1.0.0")
+    func testAppInfoVersionComesFromTheBundle() throws {
+        let bundleVersion = try XCTUnwrap(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+        XCTAssertEqual(AppConfig.shared.app.version, bundleVersion)
     }
 
     func testAppInfoBundleId() {

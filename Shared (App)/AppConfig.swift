@@ -10,7 +10,7 @@ import Foundation
 struct AppConfig {
     struct AppInfo {
         let name = BrandConfig.appName
-        let version = "1.0.0"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
         let tagline = BrandConfig.tagline
         let bundleId = "andrewbierman.nova"
         let developerTeam = "666HGMV2LU"

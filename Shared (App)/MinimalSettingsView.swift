@@ -23,7 +23,7 @@ struct MinimalSettingsView: View {
                 HStack {
                     Text("Version")
                     Spacer()
-                    Text("1.0.0")
+                    Text(AppConfig.shared.app.version)
                         .foregroundColor(.secondary)
                 }
                 
