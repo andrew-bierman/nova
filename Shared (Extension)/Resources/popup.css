@@ -136,6 +136,10 @@ body {
     font-family: inherit;
 }
 
+.search-input::placeholder {
+    color: var(--text-secondary);
+}
+
 .include-page {
     display: flex;
     align-items: center;
