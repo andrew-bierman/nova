@@ -408,6 +408,12 @@ describe('NovaApp (newtab.js)', () => {
         assert.deepEqual(restored, [[work, 0]]);
         assert.ok(collectText(elements.get('collectionContent')).includes('Work'));
         assert.equal(app.activeCollectionId, 1);
+
+        // A collection chosen after the delete stays the active one
+        await app.deleteCollection(1);
+        app.activeCollectionId = 2;
+        await toasts[1].undo();
+        assert.equal(app.activeCollectionId, 2);
     });
 
     it('a search is not stopped by a failure to save it', async t => {
