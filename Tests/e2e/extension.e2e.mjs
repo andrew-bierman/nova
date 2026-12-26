@@ -1230,6 +1230,9 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.keyboard.press('Enter');
         await eventually(async () => assert.match(await page.locator('#apiKeyProblem').textContent(), /Enter an API key/));
         await page.getByRole('button', { name: 'Not Now' }).click();
+        await eventually(async () => assert.deepEqual(
+            await page.evaluate(() => browser.storage.session.get(['apiKeyPromptDismissed'])),
+            { apiKeyPromptDismissed: true }));
 
         await page.reload();
         await page.waitForSelector('#searchInput');
