@@ -5,6 +5,9 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { loadExtension } from './browser-shim.mjs';
+
+let baseUrl;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const resourcesDir = resolve(__dirname, '../../Shared (Extension)/Resources');
@@ -63,210 +66,16 @@ function startResourcesServer() {
     });
 }
 
-function installBrowserShim(config) {
-    const LOCAL_PREFIX = '__nova_e2e_local__:';
-    const SESSION_PREFIX = '__nova_e2e_session__:';
-    const SEEDED_FLAG = '__nova_e2e_seeded__';
-
-    function readBucket(storage, prefix, keys) {
-        const result = {};
-        if (keys == null) {
-            for (let i = 0; i < storage.length; i += 1) {
-                const rawKey = storage.key(i);
-                if (rawKey && rawKey.startsWith(prefix)) {
-                    const key = rawKey.slice(prefix.length);
-                    result[key] = JSON.parse(storage.getItem(rawKey));
-                }
-            }
-            return result;
-        }
-
-        if (Array.isArray(keys)) {
-            for (const key of keys) {
-                const raw = storage.getItem(prefix + key);
-                if (raw !== null) {
-                    result[key] = JSON.parse(raw);
-                }
-            }
-            return result;
-        }
-
-        if (typeof keys === 'string') {
-            const raw = storage.getItem(prefix + keys);
-            if (raw !== null) {
-                result[keys] = JSON.parse(raw);
-            }
-            return result;
-        }
-
-        if (typeof keys === 'object') {
-            for (const [key, fallback] of Object.entries(keys)) {
-                const raw = storage.getItem(prefix + key);
-                result[key] = raw !== null ? JSON.parse(raw) : fallback;
-            }
-        }
-        return result;
-    }
-
-    function writeBucket(storage, prefix, items) {
-        for (const [key, value] of Object.entries(items || {})) {
-            if (value === undefined) {
-                storage.removeItem(prefix + key);
-            } else {
-                storage.setItem(prefix + key, JSON.stringify(value));
-            }
-        }
-    }
-
-    function removeBucket(storage, prefix, keys) {
-        const list = Array.isArray(keys) ? keys : [keys];
-        for (const key of list) {
-            storage.removeItem(prefix + key);
-        }
-    }
-
-    if (!window.sessionStorage.getItem(SEEDED_FLAG)) {
-        if (config.initialLocalStorage) {
-            writeBucket(window.localStorage, LOCAL_PREFIX, config.initialLocalStorage);
-        }
-        if (config.initialSessionStorage) {
-            writeBucket(window.sessionStorage, SESSION_PREFIX, config.initialSessionStorage);
-        }
-        window.sessionStorage.setItem(SEEDED_FLAG, '1');
-    }
-
-    const activeTab = config.activeTab === null
-        ? null
-        : (config.activeTab || {
-            id: 7,
-            active: true,
-            title: 'Playwright Documentation',
-            url: 'https://playwright.dev/docs/intro'
-        });
-
-    const pageContent = config.pageContent ?? 'Playwright enables reliable end-to-end testing for modern web apps.';
-
-    window.__novaTestEvents = {
-        tabsCreated: [],
-        tabMessages: [],
-        runtimeMessages: []
-    };
-
-    window.browser = {
-        storage: {
-            local: {
-                async get(keys) {
-                    return readBucket(window.localStorage, LOCAL_PREFIX, keys);
-                },
-                async set(items) {
-                    writeBucket(window.localStorage, LOCAL_PREFIX, items);
-                },
-                async remove(keys) {
-                    removeBucket(window.localStorage, LOCAL_PREFIX, keys);
-                }
-            },
-            session: {
-                async get(keys) {
-                    return readBucket(window.sessionStorage, SESSION_PREFIX, keys);
-                },
-                async set(items) {
-                    writeBucket(window.sessionStorage, SESSION_PREFIX, items);
-                },
-                async remove(keys) {
-                    removeBucket(window.sessionStorage, SESSION_PREFIX, keys);
-                }
-            }
-        },
-        tabs: {
-            async query() {
-                return activeTab ? [activeTab] : [];
-            },
-            async sendMessage(_tabId, msg) {
-                window.__novaTestEvents.tabMessages.push(msg);
-                if (msg && msg.action === 'getPageContent') {
-                    return {
-                        content: pageContent,
-                        title: activeTab?.title || '',
-                        url: activeTab?.url || ''
-                    };
-                }
-                return {};
-            },
-            async create(opts) {
-                window.__novaTestEvents.tabsCreated.push(opts);
-                return { id: 99, ...opts };
-            }
-        },
-        runtime: {
-            getManifest() {
-                return { chrome_url_overrides: { newtab: 'newtab.html' } };
-            },
-            getURL(path) {
-                return `${window.location.origin}/${path}`;
-            },
-            async sendMessage(msg) {
-                window.__novaTestEvents.runtimeMessages.push(msg);
-
-                if (msg.action === 'getAPIKey') {
-                    const session = readBucket(window.sessionStorage, SESSION_PREFIX, ['perplexityAPIKey']);
-                    return { apiKey: session.perplexityAPIKey };
-                }
-
-                if (msg.action === 'saveAPIKey') {
-                    writeBucket(window.sessionStorage, SESSION_PREFIX, { perplexityAPIKey: msg.apiKey });
-                    return { success: true };
-                }
-
-                if (msg.action === 'checkNewTabStatus') {
-                    return { enabled: true, url: `${window.location.origin}/newtab.html` };
-                }
-
-                if (msg.action === 'askAI') {
-                    if (config.askAIUndefined) {
-                        return undefined;
-                    }
-                    if (config.askAIError) {
-                        return { error: config.askAIError };
-                    }
-                    if (msg.query && msg.query.includes('What is the main topic?')) {
-                        return { answer: config.questionAnswer || '**Topic**: Automated browser verification.' };
-                    }
-                    return {
-                        answer: config.summaryAnswer || '## Summary\n\n- **Reliable** testing across Chromium.\n- Fast feedback loop.'
-                    };
-                }
-
-                if (msg.action === 'getSummaries') {
-                    const { savedSummaries } = readBucket(window.localStorage, LOCAL_PREFIX, ['savedSummaries']);
-                    return { summaries: Array.isArray(savedSummaries) ? savedSummaries : [] };
-                }
-
-                if (msg.action === 'saveSummary') {
-                    const { savedSummaries } = readBucket(window.localStorage, LOCAL_PREFIX, ['savedSummaries']);
-                    const list = Array.isArray(savedSummaries) ? savedSummaries : [];
-                    const record = { ...msg.summary };
-                    const next = [record, ...list.filter((item) => item && item.id !== record.id)];
-                    writeBucket(window.localStorage, LOCAL_PREFIX, { savedSummaries: next });
-                    return { success: true, summary: record, summaries: next };
-                }
-
-                if (msg.action === 'deleteSummary') {
-                    const { savedSummaries } = readBucket(window.localStorage, LOCAL_PREFIX, ['savedSummaries']);
-                    const list = Array.isArray(savedSummaries) ? savedSummaries : [];
-                    const next = list.filter((item) => item && item.id !== msg.id);
-                    writeBucket(window.localStorage, LOCAL_PREFIX, { savedSummaries: next });
-                    return { success: true, deleted: true, summaries: next };
-                }
-
-                return { success: true };
-            }
-        }
-    };
-}
-
+/**
+ * Opens a browser context with the extension loaded and only the AI provider mocked.
+ *
+ * `perplexityAnswer` is the provider's reply, or a function from the prompt to a reply.
+ * `perplexityHangs` leaves provider requests open. Requests sent to the provider are on
+ * `context.providerRequests`.
+ */
 async function createExtensionContext(browserInstance, config = {}) {
     const context = await browserInstance.newContext();
-    await context.addInitScript(installBrowserShim, config);
+    context.providerRequests = [];
 
     await context.route('https://www.google.com/s2/favicons**', async (route) => {
         const reqUrl = route.request().url();
@@ -282,6 +91,12 @@ async function createExtensionContext(browserInstance, config = {}) {
     });
 
     await context.route('https://api.perplexity.ai/**', async (route) => {
+        const request = route.request();
+        const body = request.postDataJSON();
+        context.providerRequests.push({ url: request.url(), headers: request.headers(), body });
+        if (config.perplexityHangs) {
+            return;
+        }
         if (config.perplexityStatus && config.perplexityStatus !== 200) {
             await route.fulfill({
                 status: config.perplexityStatus,
@@ -290,11 +105,13 @@ async function createExtensionContext(browserInstance, config = {}) {
             });
             return;
         }
-        const answerText = config.perplexityAnswer || '**Playwright** automates Chromium, Firefox, and WebKit.';
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
+        const prompt = body.input ?? body.messages.at(-1).content;
+        const answerText = typeof config.perplexityAnswer === 'function'
+            ? config.perplexityAnswer(prompt)
+            : config.perplexityAnswer || '**Playwright** automates Chromium, Firefox, and WebKit.';
+        const reply = request.url().endsWith('/chat/completions')
+            ? { choices: [{ message: { role: 'assistant', content: answerText } }] }
+            : {
                 output: [
                     {
                         type: 'message',
@@ -306,16 +123,35 @@ async function createExtensionContext(browserInstance, config = {}) {
                         results: [{ url: 'https://playwright.dev/docs/intro' }]
                     }
                 ]
-            })
-        });
+            };
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reply) });
     });
 
+    const { backgroundPage } = await loadExtension(context, { ...config, baseUrl, resourcesDir });
+    context.backgroundPage = backgroundPage;
     return context;
 }
 
+/**
+ * Retries an assertion until it holds. Messages and storage cross between pages, so the
+ * result of a click or a load arrives a moment later.
+ */
+async function eventually(check, timeoutMs = 5000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+        try {
+            return await check();
+        } catch (error) {
+            if (Date.now() >= deadline) throw error;
+            await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+        }
+    }
+}
+
+const SUMMARY_ANSWER = '## Summary\n\n- **Reliable** testing across Chromium.\n- Fast feedback loop.';
+
 describe('Nova Safari extension Playwright E2E', () => {
     let server;
-    let baseUrl;
     let browserInstance;
 
     before(async () => {
@@ -343,8 +179,8 @@ describe('Nova Safari extension Playwright E2E', () => {
         ]);
 
         await page.waitForSelector('#searchInput');
-        assert.equal(await page.locator('.api-key-prompt').count(), 0);
-        assert.equal(await page.locator('#searchInput').isVisible(), true);
+        await eventually(async () => assert.equal(await page.locator('.api-key-prompt').count(), 0));
+        await eventually(async () => assert.equal(await page.locator('#searchInput').isVisible(), true));
 
         await context.close();
     });
@@ -360,22 +196,22 @@ describe('Nova Safari extension Playwright E2E', () => {
         const toggleLabel = page.locator('#searchModeToggle span');
         const searchInput = page.locator('#searchInput');
 
-        assert.equal(await toggleLabel.textContent(), 'Smart');
-        assert.equal(await searchInput.getAttribute('placeholder'), 'Search or enter website name');
+        await eventually(async () => assert.equal(await toggleLabel.textContent(), 'Smart'));
+        await eventually(async () => assert.equal(await searchInput.getAttribute('placeholder'), 'Search or enter website name'));
 
         await toggle.click();
-        assert.equal(await toggleLabel.textContent(), 'AI');
-        assert.equal(await searchInput.getAttribute('placeholder'), 'Ask AI anything...');
+        await eventually(async () => assert.equal(await toggleLabel.textContent(), 'AI'));
+        await eventually(async () => assert.equal(await searchInput.getAttribute('placeholder'), 'Ask AI anything...'));
 
         await page.reload();
-        assert.equal(await toggleLabel.textContent(), 'AI');
+        await eventually(async () => assert.equal(await toggleLabel.textContent(), 'AI'));
 
         await toggle.click();
-        assert.equal(await toggleLabel.textContent(), 'Web');
-        assert.equal(await searchInput.getAttribute('placeholder'), 'Search the web...');
+        await eventually(async () => assert.equal(await toggleLabel.textContent(), 'Web'));
+        await eventually(async () => assert.equal(await searchInput.getAttribute('placeholder'), 'Search the web...'));
 
         await toggle.click();
-        assert.equal(await toggleLabel.textContent(), 'Smart');
+        await eventually(async () => assert.equal(await toggleLabel.textContent(), 'Smart'));
 
         await context.close();
     });
@@ -401,25 +237,25 @@ describe('Nova Safari extension Playwright E2E', () => {
 
         await page.click('#addFavorite');
         await page.waitForSelector('.favorite-item[href="https://playwright.dev"]');
-        assert.equal(
+        await eventually(async () => assert.equal(
             await page.locator('.favorite-item[href="https://playwright.dev"] .favorite-title').textContent(),
             'Playwright'
-        );
+        ));
 
         await page.click('#addCollection');
         const researchCard = page.locator('.collection-card', { hasText: 'QA Bookmarks' });
         await researchCard.waitFor();
 
         await page.reload();
-        assert.equal(await page.locator('.favorite-item[href="https://playwright.dev"]').count(), 1);
+        await eventually(async () => assert.equal(await page.locator('.favorite-item[href="https://playwright.dev"]').count(), 1));
         await researchCard.click();
 
         const modal = page.locator('#collectionModal');
-        assert.equal(await modal.isVisible(), true);
-        assert.match(await page.locator('#collectionTitle').textContent(), /QA Bookmarks/);
+        await eventually(async () => assert.equal(await modal.isVisible(), true));
+        await eventually(async () => assert.match(await page.locator('#collectionTitle').textContent(), /QA Bookmarks/));
 
         await page.click('#closeCollectionBtn');
-        assert.equal(await modal.isVisible(), false);
+        await eventually(async () => assert.equal(await modal.isVisible(), false));
 
         await context.close();
     });
@@ -440,28 +276,28 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.press('#searchInput', 'Enter');
 
         await page.waitForSelector('#resultsSection .result-card');
-        assert.match(await page.locator('#resultsSection').textContent(), /Playwright automates Chromium/);
+        await eventually(async () => assert.match(await page.locator('#resultsSection').textContent(), /Playwright automates Chromium/));
 
         await page.reload();
-        assert.equal(
+        await eventually(async () => assert.equal(
             await page.locator('#quickActions .quick-action[data-query="How does Playwright work?"]').count(),
             1
-        );
+        ));
 
         await page.goto(`${baseUrl}/popup.html`);
         await page.click('#settingsBtn');
         await page.click('#clearHistory');
-        assert.equal(await page.locator('#clearHistory').textContent(), 'Cleared!');
+        await eventually(async () => assert.equal(await page.locator('#clearHistory').textContent(), 'Cleared!'));
 
         await page.goto(`${baseUrl}/newtab.html`);
-        assert.equal(
+        await eventually(async () => assert.equal(
             await page.locator('#quickActions .quick-action[data-query="How does Playwright work?"]').count(),
             0
-        );
-        assert.equal(
+        ));
+        await eventually(async () => assert.equal(
             await page.locator('#quickActions .quick-action', { hasText: "What's the weather today?" }).count(),
             1
-        );
+        ));
 
         await context.close();
     });
@@ -469,28 +305,28 @@ describe('Nova Safari extension Playwright E2E', () => {
     it('popup: Summarize Page and Ask Question render sanitized Markdown with XSS escaped', async () => {
         const context = await createExtensionContext(browserInstance, {
             initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
-            summaryAnswer:
-                '## Key Points\n\n**Safe** summary.\n\n<script>window.xssExecuted = true;</script><img src="x" onerror="window.xssExecuted = true">[Bad](javascript:alert(1))',
-            questionAnswer: '**Answer**: The main topic is browser testing.'
+            perplexityAnswer: (prompt) => prompt.includes('What is the main topic?')
+                ? '**Answer**: The main topic is browser testing.'
+                : '## Key Points\n\n**Safe** summary.\n\n<script>window.xssExecuted = true;</script><img src="x" onerror="window.xssExecuted = true">[Bad](javascript:alert(1))'
         });
         const page = await context.newPage();
 
         await page.goto(`${baseUrl}/popup.html`);
-        assert.equal(await page.locator('#pageTitle').textContent(), 'Playwright Documentation');
-        assert.equal(await page.locator('#pageUrl').textContent(), 'playwright.dev');
+        await eventually(async () => assert.equal(await page.locator('#pageTitle').textContent(), 'Playwright Documentation'));
+        await eventually(async () => assert.equal(await page.locator('#pageUrl').textContent(), 'playwright.dev'));
 
         await page.click('#summarizeBtn');
         await page.waitForSelector('#summaryContainer', { state: 'visible' });
 
-        assert.equal(await page.locator('#summaryText h2').textContent(), 'Key Points');
-        assert.equal(await page.locator('#summaryText strong').textContent(), 'Safe');
-        assert.equal(await page.evaluate(() => window.xssExecuted), undefined);
-        assert.equal(await page.locator('#summaryText script').count(), 0);
-        assert.equal(await page.locator('#summaryText img').count(), 0);
-        assert.equal(await page.locator('#summaryText a[href^="javascript:"]').count(), 0);
+        await eventually(async () => assert.equal(await page.locator('#summaryText h2').textContent(), 'Key Points'));
+        await eventually(async () => assert.equal(await page.locator('#summaryText strong').textContent(), 'Safe'));
+        await eventually(async () => assert.equal(await page.evaluate(() => window.xssExecuted), undefined));
+        await eventually(async () => assert.equal(await page.locator('#summaryText script').count(), 0));
+        await eventually(async () => assert.equal(await page.locator('#summaryText img').count(), 0));
+        await eventually(async () => assert.equal(await page.locator('#summaryText a[href^="javascript:"]').count(), 0));
 
         await page.fill('#aiQuery', 'What is the main topic?');
-        assert.equal(await page.locator('#buttonText').textContent(), 'Ask Question');
+        await eventually(async () => assert.equal(await page.locator('#buttonText').textContent(), 'Ask Question'));
         await page.click('#summarizeBtn');
         await page.waitForFunction(() =>
             document.getElementById('summaryText')?.textContent?.includes('The main topic is browser testing.')
@@ -501,7 +337,8 @@ describe('Nova Safari extension Playwright E2E', () => {
 
     it('popup: Save Summary -> Saved Summaries list -> Reopen -> Delete persists across reload', async () => {
         const context = await createExtensionContext(browserInstance, {
-            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            perplexityAnswer: SUMMARY_ANSWER
         });
         const page = await context.newPage();
 
@@ -510,27 +347,27 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.waitForSelector('#summaryContainer', { state: 'visible' });
 
         await page.click('#saveSummaryBtn');
-        assert.equal(await page.locator('#saveSummaryBtn span').textContent(), 'Saved');
-        assert.equal(await page.locator('#savedSummariesCount').textContent(), '1');
-        assert.equal(await page.locator('#savedSummariesList .saved-summary-item').count(), 1);
+        await eventually(async () => assert.equal(await page.locator('#saveSummaryBtn span').textContent(), 'Saved'));
+        await eventually(async () => assert.equal(await page.locator('#savedSummariesCount').textContent(), '1'));
+        await eventually(async () => assert.equal(await page.locator('#savedSummariesList .saved-summary-item').count(), 1));
 
         await page.reload();
-        assert.equal(await page.locator('#summaryContainer').isVisible(), false);
-        assert.equal(await page.locator('#savedSummariesCount').textContent(), '1');
+        await eventually(async () => assert.equal(await page.locator('#summaryContainer').isVisible(), false));
+        await eventually(async () => assert.equal(await page.locator('#savedSummariesCount').textContent(), '1'));
 
         await page.click('.saved-summary-open');
-        assert.equal(await page.locator('#summaryContainer').isVisible(), true);
-        assert.match(await page.locator('#summaryText').textContent(), /Reliable testing across Chromium/);
-        assert.equal(await page.locator('#saveSummaryBtn span').textContent(), 'Saved');
+        await eventually(async () => assert.equal(await page.locator('#summaryContainer').isVisible(), true));
+        await eventually(async () => assert.match(await page.locator('#summaryText').textContent(), /Reliable testing across Chromium/));
+        await eventually(async () => assert.equal(await page.locator('#saveSummaryBtn span').textContent(), 'Saved'));
 
         await page.click('.saved-summary-delete');
-        assert.equal(await page.locator('#savedSummariesCount').textContent(), '0');
-        assert.equal(await page.locator('#savedSummariesEmpty').isVisible(), true);
-        assert.equal(await page.locator('#saveSummaryBtn span').textContent(), 'Save Summary');
+        await eventually(async () => assert.equal(await page.locator('#savedSummariesCount').textContent(), '0'));
+        await eventually(async () => assert.equal(await page.locator('#savedSummariesEmpty').isVisible(), true));
+        await eventually(async () => assert.equal(await page.locator('#saveSummaryBtn span').textContent(), 'Save Summary'));
 
         await page.reload();
-        assert.equal(await page.locator('#savedSummariesCount').textContent(), '0');
-        assert.equal(await page.locator('#savedSummariesEmpty').isVisible(), true);
+        await eventually(async () => assert.equal(await page.locator('#savedSummariesCount').textContent(), '0'));
+        await eventually(async () => assert.equal(await page.locator('#savedSummariesEmpty').isVisible(), true));
 
         await context.close();
     });
@@ -541,18 +378,18 @@ describe('Nova Safari extension Playwright E2E', () => {
 
         await page.goto(`${baseUrl}/popup.html`);
         await page.click('#settingsBtn');
-        assert.equal(await page.locator('#settingsModal').isVisible(), true);
+        await eventually(async () => assert.equal(await page.locator('#settingsModal').isVisible(), true));
 
         await page.fill('#apiKey', 'pplx-popup-key-999');
         await page.click('#saveApiKey');
-        assert.equal(await page.locator('#saveApiKey').textContent(), 'Saved!');
+        await eventually(async () => assert.equal(await page.locator('#saveApiKey').textContent(), 'Saved!'));
 
         await page.click('#closeSettings');
-        assert.equal(await page.locator('#settingsModal').isVisible(), false);
+        await eventually(async () => assert.equal(await page.locator('#settingsModal').isVisible(), false));
 
         await page.reload();
         await page.click('#settingsBtn');
-        assert.equal(await page.locator('#apiKey').inputValue(), 'pplx-popup-key-999');
+        await eventually(async () => assert.equal(await page.locator('#apiKey').inputValue(), 'pplx-popup-key-999'));
 
         await context.close();
     });
@@ -642,23 +479,23 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.goto(`${baseUrl}/newtab.html`);
         await page.click('#addFavorite');
-        assert.equal(alerts.length, 1);
-        assert.match(alerts[0], /valid http:\/\/ or https:\/\//i);
-        assert.equal(await page.locator('.favorite-item[data-id]').count(), 1);
+        await eventually(() => assert.equal(alerts.length, 1));
+        await eventually(() => assert.match(alerts[0], /valid http:\/\/ or https:\/\//i));
+        await eventually(async () => assert.equal(await page.locator('.favorite-item[data-id]').count(), 1));
 
         await page.click('#editFavorites');
         await page.click('.favorite-item[data-id="501"] .delete-favorite');
         await page.waitForFunction(() => document.querySelectorAll('.favorite-item[data-id]').length === 0);
-        assert.equal(await page.locator('.favorite-item[data-id]').count(), 0);
-        assert.equal(await page.locator('#addFavorite').isVisible(), true);
+        await eventually(async () => assert.equal(await page.locator('.favorite-item[data-id]').count(), 0));
+        await eventually(async () => assert.equal(await page.locator('#addFavorite').isVisible(), true));
 
         await page.reload();
-        assert.equal(await page.locator('.favorite-item[data-id]').count(), 0);
-        assert.equal(await page.locator('#addFavorite').isVisible(), true);
+        await eventually(async () => assert.equal(await page.locator('.favorite-item[data-id]').count(), 0));
+        await eventually(async () => assert.equal(await page.locator('#addFavorite').isVisible(), true));
 
         await page.click('#addFavorite');
         await page.waitForSelector('.favorite-item[href="https://nova.example"]');
-        assert.equal(await page.locator('.favorite-item[href="https://nova.example"] .favorite-title').textContent(), 'Nova Home');
+        await eventually(async () => assert.equal(await page.locator('.favorite-item[href="https://nova.example"] .favorite-title').textContent(), 'Nova Home'));
 
         await context.close();
     });
@@ -686,7 +523,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         });
 
         await page.goto(`${baseUrl}/newtab.html`);
-        assert.equal(await page.locator('#searchInput').getAttribute('placeholder'), 'Ask AI anything...');
+        await eventually(async () => assert.equal(await page.locator('#searchInput').getAttribute('placeholder'), 'Ask AI anything...'));
 
         await page.fill('#searchInput', 'How does Swift concurrency work?');
         await page.press('#searchInput', 'Enter');
@@ -696,30 +533,30 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.waitForFunction(
             () => document.querySelector('.collection-card[data-collection-id="701"] .collection-count')?.textContent === '1 items'
         );
-        assert.equal(
+        await eventually(async () => assert.equal(
             await page.locator('.collection-card[data-collection-id="701"] .collection-count').textContent(),
             '1 items'
-        );
+        ));
 
         await page.click('.collection-card[data-collection-id="701"]');
-        assert.equal(await page.locator('#collectionModal').isVisible(), true);
-        assert.match(await page.locator('#collectionContent').textContent(), /How does Swift concurrency work\?/);
+        await eventually(async () => assert.equal(await page.locator('#collectionModal').isVisible(), true));
+        await eventually(async () => assert.match(await page.locator('#collectionContent').textContent(), /How does Swift concurrency work\?/));
         await page.click('#closeCollectionBtn');
 
         await page.click('#manageCollections');
-        assert.equal(await page.locator('#collectionModal').isVisible(), true);
+        await eventually(async () => assert.equal(await page.locator('#collectionModal').isVisible(), true));
         await page.locator('#collectionContent button', { hasText: 'Delete' }).click();
 
         await page.waitForFunction(() =>
             document.getElementById('collectionContent')?.textContent?.includes('No collections yet.')
         );
-        assert.equal(await page.locator('#collectionModal').isVisible(), true);
-        assert.match(await page.locator('#collectionContent').textContent(), /No collections yet\./);
+        await eventually(async () => assert.equal(await page.locator('#collectionModal').isVisible(), true));
+        await eventually(async () => assert.match(await page.locator('#collectionContent').textContent(), /No collections yet\./));
         await page.click('#closeCollectionBtn');
 
         await page.reload();
-        assert.equal(await page.locator('#addCollection').isVisible(), true);
-        assert.equal(await page.locator('#manageCollections').isVisible(), true);
+        await eventually(async () => assert.equal(await page.locator('#addCollection').isVisible(), true));
+        await eventually(async () => assert.equal(await page.locator('#manageCollections').isVisible(), true));
 
         await context.close();
     });
@@ -752,21 +589,21 @@ describe('Nova Safari extension Playwright E2E', () => {
             const brokenImg = document.querySelector('.site-preview[data-url="https://broken.example/home"] img');
             return brokenImg && brokenImg.style.display === 'none';
         });
-        assert.equal(
+        await eventually(async () => assert.equal(
             await page.locator('.site-preview[data-url="https://working.example/home"] .site-preview-fallback').isVisible(),
             false
-        );
-        assert.equal(
+        ));
+        await eventually(async () => assert.equal(
             await page.locator('.site-preview[data-url="https://broken.example/home"] .site-preview-fallback').isVisible(),
             true
-        );
+        ));
 
         // Perplexity 401 renders actionable error card and hides spinner
         await page.fill('#searchInput', 'Why did my API key fail?');
         await page.press('#searchInput', 'Enter');
         await page.waitForSelector('#resultsSection .result-card');
-        assert.match(await page.locator('#resultsSection').textContent(), /Invalid or expired API key \(401\)/);
-        assert.equal(await page.locator('#loadingContainer').isVisible(), false);
+        await eventually(async () => assert.match(await page.locator('#resultsSection').textContent(), /Invalid or expired API key \(401\)/));
+        await eventually(async () => assert.equal(await page.locator('#loadingContainer').isVisible(), false));
 
         // Multi-word query starting with https:// routes to Google search instead of unsafe-URL error
         await page.fill('#searchInput', 'https://example.com is down');
@@ -786,7 +623,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         const context = await createExtensionContext(browserInstance, {
             initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
             pageContent: 'CONFIDENTIAL_TAB_BODY',
-            summaryAnswer:
+            perplexityAnswer:
                 '## Pros\n- Fast\n\n## Cons\n* Use *italic* here\n\nSee [Wiki](https://en.wikipedia.org/wiki/Barack_Obama_presidency) and `my_func_name()`.'
         });
         const page = await context.newPage();
@@ -807,14 +644,14 @@ describe('Nova Safari extension Playwright E2E', () => {
         assert.equal(afterGeneral.askMessages[0].query.includes('CONFIDENTIAL_TAB_BODY'), false);
 
         // Markdown rendering assertions on the rendered summary
-        assert.equal(
+        await eventually(async () => assert.equal(
             await page.locator('#summaryText a').getAttribute('href'),
             'https://en.wikipedia.org/wiki/Barack_Obama_presidency'
-        );
-        assert.equal(await page.locator('#summaryText code').textContent(), 'my_func_name()');
-        assert.equal(await page.locator('#summaryText ul').count(), 2);
-        assert.equal(await page.locator('#summaryText ul h2').count(), 0);
-        assert.equal(await page.locator('#summaryText li em').textContent(), 'italic');
+        ));
+        await eventually(async () => assert.equal(await page.locator('#summaryText code').textContent(), 'my_func_name()'));
+        await eventually(async () => assert.equal(await page.locator('#summaryText ul').count(), 2));
+        await eventually(async () => assert.equal(await page.locator('#summaryText ul h2').count(), 0));
+        await eventually(async () => assert.equal(await page.locator('#summaryText li em').textContent(), 'italic'));
 
         // Placeholder-style page question MUST attach page context
         await page.fill('#aiQuery', 'What are the key points?');
@@ -834,14 +671,140 @@ describe('Nova Safari extension Playwright E2E', () => {
         // Undefined askAI response surfaces clean error and re-enables button
         const errContext = await createExtensionContext(browserInstance, {
             initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
-            askAIUndefined: true
+            unansweredActions: ['askAI']
         });
         const errPage = await errContext.newPage();
         await errPage.goto(`${baseUrl}/popup.html`);
         await errPage.click('#summarizeBtn');
         await errPage.waitForSelector('#errorContainer', { state: 'visible' });
-        assert.equal(await errPage.locator('#errorMessage').textContent(), 'Could not get AI response');
-        assert.equal(await errPage.locator('#summarizeBtn').isDisabled(), false);
+        await eventually(async () => assert.equal(await errPage.locator('#errorMessage').textContent(), 'Could not get AI response'));
+        await eventually(async () => assert.equal(await errPage.locator('#summarizeBtn').isDisabled(), false));
         await errContext.close();
+    });
+
+    it('popup: page text read by content.js reaches the provider and its answer renders', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            activeTab: { id: 12, active: true, title: 'Harbor Notes', url: 'https://harbor.example/notes' },
+            pageHtml: `<!doctype html><html><head><title>Harbor Notes</title></head><body>
+                <nav>Harbor navigation</nav>
+                <article><h1>Tides</h1><p>High water is at noon.</p><p hidden>Hidden draft</p></article>
+                </body></html>`,
+            perplexityAnswer: '**High water** is at noon.'
+        });
+        const page = await context.newPage();
+
+        await page.goto(`${baseUrl}/popup.html`);
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#summaryContainer', { state: 'visible' });
+        assert.equal(await page.locator('#summaryText').textContent(), 'High water is at noon.');
+
+        assert.equal(context.providerRequests.length, 1);
+        const [request] = context.providerRequests;
+        assert.equal(request.headers.authorization, 'Bearer pplx-seeded');
+        assert.match(request.body.input, /Tides High water is at noon\./);
+        assert.doesNotMatch(request.body.input, /Harbor navigation|Hidden draft/);
+
+        await context.close();
+    });
+
+    it('popup: a missing API key shows the background message and sends nothing', async () => {
+        const context = await createExtensionContext(browserInstance);
+        const page = await context.newPage();
+
+        await page.goto(`${baseUrl}/popup.html`);
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#errorContainer', { state: 'visible' });
+        assert.equal(await page.locator('#errorMessage').textContent(), 'API key not configured');
+        assert.equal(context.providerRequests.length, 0);
+
+        await context.close();
+    });
+
+    for (const [status, message] of [
+        [401, 'Invalid or expired API key (401)'],
+        [429, 'Rate limit exceeded. Please try again later (429)']
+    ]) {
+        it(`popup: provider ${status} shows its own error`, async () => {
+            const context = await createExtensionContext(browserInstance, {
+                initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+                perplexityStatus: status
+            });
+            const page = await context.newPage();
+
+            await page.goto(`${baseUrl}/popup.html`);
+            await page.click('#summarizeBtn');
+            await page.waitForSelector('#errorContainer', { state: 'visible' });
+            assert.equal(await page.locator('#errorMessage').textContent(), message);
+            assert.equal(await page.locator('#summarizeBtn').isDisabled(), false);
+
+            await context.close();
+        });
+    }
+
+    it('popup: a provider that never answers times out with its own error', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            perplexityHangs: true
+        });
+        await context.clock.install();
+        const page = await context.newPage();
+
+        await page.goto(`${baseUrl}/popup.html`);
+        await Promise.all([
+            context.waitForEvent('request', (request) => request.url().startsWith('https://api.perplexity.ai/')),
+            page.click('#summarizeBtn')
+        ]);
+        assert.equal(await page.locator('#loadingState').isVisible(), true);
+
+        await context.clock.fastForward(30_000);
+        await page.waitForSelector('#errorContainer', { state: 'visible' });
+        assert.equal(await page.locator('#errorMessage').textContent(), 'AI search request timed out');
+        assert.equal(await page.locator('#loadingState').isVisible(), false);
+
+        await context.close();
+    });
+
+    it('popup: Settings reports the new tab override declared in the manifest', async () => {
+        const context = await createExtensionContext(browserInstance);
+        const page = await context.newPage();
+
+        await page.goto(`${baseUrl}/popup.html`);
+        await page.click('#settingsBtn');
+        await page.locator('#newTabStatus.enabled').waitFor();
+        assert.equal(await page.locator('#newTabStatus').textContent(), 'Enabled');
+        assert.equal(await page.locator('#enableNewTab').isVisible(), false);
+
+        await context.close();
+    });
+
+    it('background: messages no shipped page sends today still answer through the real scripts', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            pageContent: 'Relayed page text.',
+            perplexityAnswer: 'Provider reply.'
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/popup.html`);
+        const send = (message) => page.evaluate((msg) => window.browser.runtime.sendMessage(msg), message);
+
+        const content = await send({ action: 'getPageContent' });
+        assert.deepEqual(content, {
+            title: 'Playwright Documentation',
+            url: 'https://playwright.dev/docs/intro',
+            content: 'Relayed page text.'
+        });
+
+        const summary = await send({ action: 'summarize', data: content });
+        assert.equal(summary.summary, 'Provider reply.');
+        assert.match(context.providerRequests[0].body.messages.at(-1).content, /Relayed page text\./);
+
+        const search = await send({ action: 'search', query: 'tide times' });
+        assert.equal(search.answer, 'Provider reply.');
+        assert.equal(context.providerRequests[1].body.input, 'tide times');
+
+        assert.equal(await send({ action: 'unknownAction' }), undefined);
+
+        await context.close();
     });
 });
