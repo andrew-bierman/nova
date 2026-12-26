@@ -433,20 +433,11 @@ export class NovaApp {
                     throw new Error('Blocked unsafe navigation URL');
                 }
                 // Leaving the page stops its work, so save first
-                await this.saveToHistory(query);
+                await this.saveSearch(query);
                 window.location.href = result.url;
             } else if (result.type === 'ai') {
                 await this.performAISearch(query);
-            }
-            
-            // Save to history; web and direct searches did so before leaving
-            if (result.type === 'ai') {
-                await this.saveToHistory(query);
-            }
-            
-            // Optionally add to current collection
-            if (this.currentCollection) {
-                await this.storage.addToCollection(this.currentCollection, query);
+                await this.saveSearch(query);
             }
             
         } catch (error) {
@@ -454,6 +445,22 @@ export class NovaApp {
         } finally {
             this.isLoading = false;
             this.hideLoading();
+        }
+    }
+
+    /**
+     * Saves a search to history and to the active collection. A failure here never blocks a search.
+     * @param {string} query - The search query
+     * @returns {Promise<void>}
+     */
+    async saveSearch(query) {
+        await this.saveToHistory(query);
+        if (!this.currentCollection) return;
+
+        try {
+            await this.storage.addToCollection(this.currentCollection, query);
+        } catch (error) {
+            console.error('Could not save the search to the collection:', error);
         }
     }
 

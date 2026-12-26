@@ -585,6 +585,73 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    const webSearchContext = () => createExtensionContext(browserInstance, {
+        initialLocalStorage: {
+            searchMode: 'web',
+            collections: [{ id: 801, name: 'Research', icon: '🔬', count: 0, queries: [] }]
+        },
+        initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
+    });
+
+    // Opening a collection makes it active only while its dialog is up, so the keyboard
+    // is the way from there to the search field
+    const searchWithCollectionOpen = async (page, query) => {
+        await page.click('.collection-card[data-collection-id="801"]');
+        for (let step = 0; step < 30; step += 1) {
+            await page.keyboard.press('Shift+Tab');
+            if (await page.evaluate(() => document.activeElement?.id === 'searchInput')) break;
+        }
+        await page.keyboard.type(query);
+        await page.keyboard.press('Enter');
+    };
+
+    it('newtab: a web search saves to the active collection before leaving the page', async () => {
+        const context = await webSearchContext();
+        await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        let reportLeaving;
+        const leaving = new Promise((resolveLeaving) => { reportLeaving = resolveLeaving; });
+        await page.exposeFunction('reportLeaving', (saved) => reportLeaving(saved));
+        await page.evaluate(() => {
+            let saved = false;
+            const set = browser.storage.local.set;
+            browser.storage.local.set = async (items) => {
+                await set(items);
+                if ('collections' in items) saved = true;
+            };
+            // Fires as the page sets out, so it sees whether the write had finished by then
+            navigation.addEventListener('navigate', () => window.reportLeaving(saved));
+        });
+
+        await searchWithCollectionOpen(page, 'chart datum');
+        assert.equal(await leaving, true, 'the page started leaving before the collection was saved');
+        await page.waitForURL('https://www.google.com/search?q=chart%20datum');
+
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.click('.collection-card[data-collection-id="801"]');
+        assert.deepEqual(await page.locator('#collectionContent .query-text').allTextContents(), ['chart datum']);
+        await context.close();
+    });
+
+    it('newtab: a web search still opens when the collection cannot be saved', async () => {
+        const context = await webSearchContext();
+        await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.evaluate(() => {
+            const set = browser.storage.local.set;
+            browser.storage.local.set = async (items) => {
+                if ('collections' in items) throw new Error('Storage is full');
+                return set(items);
+            };
+        });
+
+        await searchWithCollectionOpen(page, 'spring tides');
+        await page.waitForURL('https://www.google.com/search?q=spring%20tides');
+        await context.close();
+    });
+
     it('newtab: URL-prefix queries with words search cleanly, every site shows a local icon, and API 401 renders error card', async () => {
         const context = await createExtensionContext(browserInstance, {
             initialLocalStorage: {
