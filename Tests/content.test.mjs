@@ -212,6 +212,24 @@ describe('content.js', () => {
         assert.equal(context.getPageContent().content, 'Shown shown again');
     });
 
+    it('reads only the main region of a page without articles', () => {
+        const regions = [['main', {}], ['div', { role: 'main' }], ['div', { class: 'content' }]];
+        for (const [tag, attributes] of regions) {
+            const { context } = loadContentHarness({
+                body: el('body', {}, 'Account menu', el(tag, attributes, 'Inside'), 'Related links')
+            });
+            assert.equal(context.getPageContent().content, 'Inside', `${tag} ${JSON.stringify(attributes)}`);
+        }
+
+        const { context } = loadContentHarness({
+            body: el('body', {},
+                'Account menu',
+                el('div', { class: 'content' }, 'Shown region'),
+                el('main', { display: 'none' }, 'Hidden region'))
+        });
+        assert.equal(context.getPageContent().content, 'Shown region');
+    });
+
     it('stops reading a very long page once it has enough text', () => {
         const { el: build, stats } = createDom();
         const paragraphs = Array.from({ length: 25_000 }, (_, i) => build('p', {}, `Paragraph number ${i}.`));
