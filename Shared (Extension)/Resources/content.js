@@ -7,130 +7,100 @@ const BLOCK_SEPARATOR_TAGS = new Set([
     'LI', 'MAIN', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TD', 'TH', 'TR', 'UL'
 ]);
 
-function isElementExcluded(el) {
-    if (!el || el.nodeType !== 1) return false;
-    if (typeof el.matches === 'function' && el.matches(EXCLUDED_CONTENT_SELECTOR)) {
-        return true;
-    }
-    if (el.hidden) return true;
-    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-        const style = window.getComputedStyle(el);
-        if (style && style.display === 'none') {
-            return true;
+const MAX_CONTENT_LENGTH = 8000;
+
+/** Reads computed styles, keeping each result for one extraction. */
+function createStyleReader() {
+    const styles = new Map();
+    return el => {
+        if (typeof window.getComputedStyle !== 'function') return {};
+        if (!styles.has(el)) {
+            const { display, visibility } = window.getComputedStyle(el);
+            styles.set(el, { display, visibility });
         }
+        return styles.get(el);
+    };
+}
+
+/** Joins text with whitespace collapsed, and reports when enough has been collected. */
+function createTextCollector(limit) {
+    let text = '';
+    return {
+        add(value) {
+            const collapsed = value.replace(/\s+/g, ' ');
+            text += text === '' || text.endsWith(' ') ? collapsed.trimStart() : collapsed;
+        },
+        isFull: () => text.length > limit,
+        result: () => text.trim().slice(0, limit)
+    };
+}
+
+function isElementExcluded(el, styleOf) {
+    return el.matches(EXCLUDED_CONTENT_SELECTOR) || el.hidden || styleOf(el).display === 'none';
+}
+
+function hasExcludedAncestor(el, styleOf) {
+    for (let current = el; current?.nodeType === 1; current = current.parentElement) {
+        if (isElementExcluded(current, styleOf)) return true;
     }
     return false;
 }
 
-function hasExcludedAncestor(el) {
-    let current = el;
-    while (current && current.nodeType === 1) {
-        if (isElementExcluded(current)) return true;
-        current = current.parentElement;
+/** Yields the elements that hold the page's content, one at a time so a full read stops early. */
+function* contentRoots(styleOf) {
+    let previous = null;
+    let found = false;
+    for (const article of document.querySelectorAll('article')) {
+        // Articles come in document order, so a nested one follows the article around it
+        if (previous?.contains(article)) continue;
+        previous = article;
+        if (hasExcludedAncestor(article, styleOf)) continue;
+        found = true;
+        yield article;
     }
-    return false;
-}
+    if (found) return;
 
-function isElementHiddenByVisibility(el) {
-    if (!el || el.nodeType !== 1) return false;
-    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-        const style = window.getComputedStyle(el);
-        if (style && (style.visibility === 'hidden' || style.visibility === 'collapse')) {
-            return true;
-        }
-    }
-    return false;
-}
-
-function getContentRoots() {
-    if (typeof document.querySelectorAll === 'function') {
-        const articles = Array.from(document.querySelectorAll('article')).filter(el => !hasExcludedAncestor(el));
-        if (articles.length > 0) {
-            return articles.filter(el =>
-                !articles.some(other => other !== el && typeof other.contains === 'function' && other.contains(el))
-            );
-        }
-    }
-
-    const candidates = [
-        document.querySelector('article'),
-        document.querySelector('main'),
-        document.querySelector('[role="main"]'),
-        document.querySelector('.content')
-    ];
-    for (const candidate of candidates) {
-        if (candidate && !hasExcludedAncestor(candidate)) {
-            return [candidate];
-        }
-    }
-
-    return document.body ? [document.body] : [];
-}
-
-function extractVisibleTextFromLiveNode(root) {
-    const parts = [];
-
-    function walk(node) {
-        if (!node) return;
-        if (node.nodeType === 3) {
-            if (!isElementHiddenByVisibility(node.parentElement)) {
-                const value = node.nodeValue || '';
-                if (value) parts.push(value);
-            }
+    for (const selector of ['main', '[role="main"]', '.content']) {
+        const candidate = document.querySelector(selector);
+        if (candidate && !hasExcludedAncestor(candidate, styleOf)) {
+            yield candidate;
             return;
         }
-        if (node.nodeType !== 1) return;
-        if (isElementExcluded(node)) return;
-
-        const isBlock = BLOCK_SEPARATOR_TAGS.has(node.tagName);
-        if (isBlock) parts.push(' ');
-
-        const children = node.childNodes;
-        for (let i = 0; i < children.length; i += 1) {
-            walk(children[i]);
-        }
-
-        if (isBlock) parts.push(' ');
     }
-
-    walk(root);
-    return parts.join('');
+    if (document.body) yield document.body;
 }
 
-function extractTextFromRoot(root) {
-    if (root && root.nodeType === 1 && root.childNodes && typeof root.matches === 'function') {
-        return extractVisibleTextFromLiveNode(root);
+function collectVisibleText(node, collector, styleOf) {
+    if (node.nodeType === 3) {
+        const { visibility } = styleOf(node.parentElement);
+        if (visibility !== 'hidden' && visibility !== 'collapse') {
+            collector.add(node.nodeValue);
+        }
+        return;
     }
+    if (node.nodeType !== 1 || isElementExcluded(node, styleOf)) return;
 
-    const clonedNode = root.cloneNode(true);
-    const elementsToRemove = clonedNode.querySelectorAll(EXCLUDED_CONTENT_SELECTOR);
-    elementsToRemove.forEach(el => el.remove());
-    return clonedNode.innerText || clonedNode.textContent || '';
+    const isBlock = BLOCK_SEPARATOR_TAGS.has(node.tagName);
+    if (isBlock) collector.add(' ');
+    for (let child = node.firstChild; child && !collector.isFull(); child = child.nextSibling) {
+        collectVisibleText(child, collector, styleOf);
+    }
+    if (isBlock) collector.add(' ');
 }
 
 function getPageContent() {
-    const roots = getContentRoots();
-    const title = document.title;
-    const url = window.location.href;
-
-    if (roots.length === 0) {
-        return {
-            title: title || '',
-            url: url || '',
-            content: ''
-        };
+    const styleOf = createStyleReader();
+    const collector = createTextCollector(MAX_CONTENT_LENGTH);
+    for (const root of contentRoots(styleOf)) {
+        collectVisibleText(root, collector, styleOf);
+        if (collector.isFull()) break;
+        collector.add(' ');
     }
 
-    const rawText = roots.map(extractTextFromRoot).join(' ');
-    const cleanedContent = rawText
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 8000);
-    
     return {
-        title: title,
-        url: url,
-        content: cleanedContent
+        title: document.title,
+        url: window.location.href,
+        content: collector.result()
     };
 }
 
