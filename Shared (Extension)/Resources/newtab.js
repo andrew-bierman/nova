@@ -473,11 +473,12 @@ export class NovaApp {
             this.collections = await this.storage.addToCollection(collectionId, query);
             if (!this.collections.some(collection => collection.id === collectionId)) {
                 if (this.activeCollectionId === collectionId) this.activeCollectionId = null;
-                this.showActiveCollection();
+                this.refreshCollections();
                 if (leaving) await browser.storage.session.set({ collectionNotSaved: true });
                 else showToast(NOT_SAVED_NOTICE);
+            } else {
+                this.refreshSites();
             }
-            this.refreshSites();
         } catch (error) {
             console.error('Could not save the search:', error);
         }

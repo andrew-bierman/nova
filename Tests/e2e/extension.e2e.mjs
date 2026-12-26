@@ -1285,6 +1285,44 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: a collection found deleted when an answer arrives leaves the open Manage list', async () => {
+        const context = await collectionContext();
+        let answer;
+        const answered = new Promise((resolveAnswer) => { answer = resolveAnswer; });
+        let reportAsked;
+        const asked = new Promise((resolveAsked) => { reportAsked = resolveAsked; });
+        await context.route('https://api.perplexity.ai/**', async (route) => {
+            reportAsked();
+            await answered;
+            await route.fallback();
+        });
+        const [first, second] = [await context.newPage(), await context.newPage()];
+        for (const page of [first, second]) {
+            await page.goto(`${baseUrl}/newtab.html`);
+            await page.waitForSelector('#collection-801');
+        }
+
+        await first.click('#collection-801');
+        await first.getByRole('button', { name: 'Search into this collection' }).click();
+        await first.fill('#searchInput', 'slack water');
+        await first.press('#searchInput', 'Enter');
+        await asked;
+        await first.click('#manageCollections');
+        await first.locator('#delete-collection-801').waitFor();
+
+        await second.click('#manageCollections');
+        await second.click('#delete-collection-801');
+        await eventually(async () => assert.deepEqual(await second.evaluate(async () =>
+            (await browser.storage.local.get(['collections'])).collections), [READING]));
+        answer();
+
+        await first.getByText('That collection was deleted, so this search was not saved to it.').waitFor();
+        await eventually(async () => assert.equal(await first.locator('#delete-collection-801').count(), 0));
+        assert.equal(await first.locator('#delete-collection-802').count(), 1);
+        assert.equal(await first.locator('#collection-801').count(), 0);
+        await context.close();
+    });
+
     it('newtab: dragging a selection out of a field keeps its dialog open', async () => {
         const context = await collectionContext();
         const page = await context.newPage();
