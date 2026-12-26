@@ -82,7 +82,7 @@ final class SearchServiceTests: XCTestCase {
 
     func testIPv4AndLocalhostAreTreatedAsURL() async throws {
         for (input, expected) in [
-            ("192.168.1.1", "https://192.168.1.1"),
+            ("192.168.1.1", "http://192.168.1.1"),
             ("localhost:8080/health", "http://localhost:8080/health"),
             ("http://example.com", "http://example.com")
         ] {
@@ -106,6 +106,81 @@ final class SearchServiceTests: XCTestCase {
             let result = try await search.search(query: query, mode: .smart)
             XCTAssertTrue(requested, "Expected '\(query)' to trigger web search instead of URL navigation")
             XCTAssertEqual(result.answer, "Web result")
+        }
+    }
+
+    private struct AddressTable: Decodable {
+        struct Case: Decodable {
+            let input: String
+            let url: String?
+        }
+        let cases: [Case]
+        let hostEndings: [String]
+    }
+
+    /// The table nova-shared.test.mjs also reads, so both classifiers agree.
+    private func addressTable() throws -> AddressTable {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "address-cases", withExtension: "json"))
+        return try JSONDecoder().decode(AddressTable.self, from: Data(contentsOf: file))
+    }
+
+    /// Returns the address a search opens, or the host it asked instead.
+    private func destination(of input: String, mode: SearchMode) async throws -> String {
+        var provider: String?
+        let search = SearchService(loadAPIKey: { "synthetic-key" }) { request in
+            let url = try XCTUnwrap(request.url)
+            provider = url.host
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+            ))
+            let body = url.host == "api.perplexity.ai"
+                ? #"{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Answer"}]}]}"#
+                : #"{"AbstractText":"Answer"}"#
+            return (Data(body.utf8), response)
+        }
+        let result = try await search.search(query: input, mode: mode)
+        if let provider { return provider }
+        XCTAssertTrue(result.answer.starts(with: "Navigating to"))
+        return try XCTUnwrap(result.sources.first).url.absoluteString
+    }
+
+    private let providers = ["api.perplexity.ai", "api.duckduckgo.com"]
+
+    func testSmartModeOpensEveryAddressInTheSharedTableAndNothingElse() async throws {
+        let table = try addressTable()
+        for item in table.cases {
+            let opened = try await destination(of: item.input, mode: .smart)
+            if let url = item.url {
+                XCTAssertEqual(opened, url, "for \(item.input)")
+            } else {
+                XCTAssertTrue(providers.contains(opened), "\(item.input) opened \(opened)")
+            }
+        }
+        XCTAssertEqual(SearchService.hostEndings, Set(table.hostEndings))
+        for ending in table.hostEndings {
+            let opened = try await destination(of: "example.\(ending)", mode: .smart)
+            XCTAssertEqual(opened, "https://example.\(ending)")
+        }
+    }
+
+    func testAIAndWebModesOpenOnlyExplicitAddresses() async throws {
+        for item in try addressTable().cases {
+            let explicit = item.input.hasPrefix("http") ? item.url : nil
+            for (mode, provider) in [(SearchMode.ai, providers[0]), (.web, providers[1])] {
+                let opened = try await destination(of: item.input, mode: mode)
+                XCTAssertEqual(opened, explicit ?? provider, "\(mode) mode for \(item.input)")
+            }
+        }
+    }
+
+    func testSmartModeMatchesQuestionWordsAsWholeWords() async throws {
+        for term in ["howitzer", "whatsapp", "dominos", "island hotels"] {
+            let opened = try await destination(of: term, mode: .smart)
+            XCTAssertEqual(opened, "api.duckduckgo.com", "for \(term)")
+        }
+        for question in ["who owns github.com?", "how do magnets work", "what's a quark"] {
+            let opened = try await destination(of: question, mode: .smart)
+            XCTAssertEqual(opened, "api.perplexity.ai", "for \(question)")
         }
     }
 

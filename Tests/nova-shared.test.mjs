@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, it } from 'node:test';
-import { isSafeHttpUrl, NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
+import { HOST_ENDINGS, isSafeHttpUrl, NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
+
+const addresses = JSON.parse(readFileSync(new URL('./fixtures/address-cases.json', import.meta.url), 'utf8'));
 
 describe('NovaSearch', () => {
     const search = new NovaSearch();
@@ -45,17 +48,14 @@ describe('NovaSearch', () => {
         });
     });
 
-    it('detects URLs, domains, localhost, IPs, navigation phrases, and search operators as web', async () => {
+    it('sends navigation phrases, search operators and words around an address to web search', async () => {
         for (const input of [
-            'https://example.com/path',
-            'http://example.org',
-            'www.example.com',
-            'apple.com',
-            'swift.org',
-            'localhost:3000',
-            '192.168.1.1',
             'go to news',
             'open settings',
+            'open github.com',
+            'what is example.com',
+            '192.168.1.1 login',
+            'me@example.com',
             'site:apple.com swiftui',
             'filetype:pdf manual',
             'inurl:docs nova',
@@ -95,6 +95,44 @@ describe('NovaSearch', () => {
                 type: 'search',
                 url: `https://www.google.com/search?q=${encodeURIComponent(phrase)}`
             });
+        }
+    });
+
+    it('opens every address in the shared case table from Smart mode, and nothing else', async () => {
+        for (const { input, url } of addresses.cases) {
+            const result = await search.performSearch(input, 'smart');
+            assert.equal(result.type === 'navigate' ? result.url : null, url, `for "${input}"`);
+        }
+        assert.deepEqual([...HOST_ENDINGS].sort(), addresses.hostEndings.toSorted());
+        for (const ending of addresses.hostEndings) {
+            const host = `example.${ending}`;
+            assert.deepEqual(await search.performSearch(host, 'smart'), { type: 'navigate', url: `https://${host}` });
+        }
+    });
+
+    it('opens only http(s):// addresses from AI and Web modes', async () => {
+        for (const { input, url } of addresses.cases) {
+            const explicit = /^https?:\/\//i.test(input.trim()) ? url : null;
+            for (const [mode, fallback] of [['ai', 'ai'], ['web', 'search']]) {
+                const result = await search.performSearch(input, mode);
+                if (explicit) {
+                    assert.deepEqual(result, { type: 'navigate', url: explicit }, `${mode} mode for "${input}"`);
+                } else {
+                    assert.equal(result.type, fallback, `${mode} mode for "${input}"`);
+                }
+            }
+        }
+    });
+
+    it('matches question words and keywords as whole words', () => {
+        for (const word of ['dominos', 'howitzer', 'whatsapp', 'candle', 'helpdesk', 'guidewire']) {
+            assert.equal(search.determineSearchType(word, 'smart'), 'web', `for ${word}`);
+        }
+        for (const term of ['Node.js', 'v1.2.3', 'README.md']) {
+            assert.equal(search.determineSearchType(term, 'smart'), 'web', `for ${term}`);
+        }
+        for (const question of ['who owns github.com?', 'is github.com?', 'how do magnets work', "what's a quark", 'do', 'swift tutorial', 'help']) {
+            assert.equal(search.determineSearchType(question, 'smart'), 'ai', `for ${question}`);
         }
     });
 

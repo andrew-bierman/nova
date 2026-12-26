@@ -60,7 +60,7 @@ class SearchService {
     
     func search(query: String, mode: SearchMode) async throws -> SearchResult {
         // Check for URL navigation
-        if let url = detectURL(from: query) {
+        if let url = Self.addressURL(from: query, mode: mode) {
             return SearchResult(
                 query: query,
                 answer: "Navigating to \(url.host ?? url.absoluteString)",
@@ -84,9 +84,7 @@ class SearchService {
         // Smart search decides between AI and web search
         let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if normalized.contains("?")
-            || normalized.hasPrefix("what")
-            || normalized.hasPrefix("how")
-            || normalized.hasPrefix("why") {
+            || normalized.range(of: "^(what|how|why)\\b", options: .regularExpression) != nil {
             return try await performAISearch(query: query)
         } else {
             return try await performWebSearch(query: query)
@@ -264,83 +262,87 @@ class SearchService {
         return production
     }
 
-    private func detectURL(from query: String) -> URL? {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+    /// Endings that make a bare host an address. A list is needed because file and library
+    /// names, such as `Node.js`, look like hosts. Keep in step with `HOST_ENDINGS` in
+    /// nova-shared.js; Tests/fixtures/address-cases.json checks both.
+    static let hostEndings = Set("""
+        ac academy ad ae aero af africa ag agency ai al am amsterdam ao app aq ar art as asia at au
+        auto aw ax az ba bank bar bb bd be berlin best bf bg bh bi bike biz bj blog bm bn bo br bs
+        bt bw by bz ca cafe capital care cars cat cc cd cf cg ch charity chat church ci city ck cl
+        click clinic cloud club cm cn co codes coffee college com community company computer
+        consulting cool coop cr cu cv cw cx cy cz dating de design dev digital dj dk dm do dog dz ec
+        edu ee eg email engineering er es estate et eu eus events expert family fashion fi finance
+        fitness fj fk flights fm fo foundation fr fun fund fyi ga gal gallery game games garden gay
+        gd ge gf gg gh gi gl gm gn gov gp gq gr group gs gt gu guru gw gy health hk hm hn holiday
+        homes house hr ht hu icu id ie il im in info int io iq ir is it je jm jo jobs jp ke kg kh ki
+        kids kitchen km kn kp kr kw ky kz la land law lb lc legal lgbt li life link live lk lol
+        london love lr ls lt lu lv ly ma marketing mc me media mg mh mil mk ml mm mn mo mobi money
+        mp mq mr ms mt mu museum mv mw mx my mz na nc ne net network news nf ng ngo ni ninja nl no
+        np nr nu nyc nz om one ong online org pa page paris partners pe pf pg ph photography photos
+        pizza pk pl plus pm pn pr pro ps pt pw qa re rent restaurant ro rocks ru rw sa sb sc school
+        scot sd se services sg shop shopping si site sk sl sm sn so social software solutions space
+        sr ss st store studio su support sv swiss sx sy systems sz taxi tc td team tech technology
+        tel tf tg th tj tk tl tm tn to today tokyo tools top tours toys tr travel tt tv tw tz ua ug
+        uk university us uy uz va vacations vc ve ventures vg vi video vip vn vu wales web website
+        wf wiki win world ws wtf xyz ye yt za zm zone zw
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    /// Real endings that are far more often file names, so a bare host needs a path as well.
+    private static let fileLikeEndings: Set<String> = ["md", "py", "rs", "sh"]
+
+    /// Reads a typed term as a web address. Only Smart mode guesses; every mode follows an
+    /// explicit http(s) scheme.
+    private static func addressURL(from query: String, mode: SearchMode) -> URL? {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
             return nil
         }
 
-        // Only allow http/https schemes when a scheme is explicitly provided.
-        if trimmed.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil {
-            if let url = URL(string: trimmed),
-               let host = url.host,
-               Self.isValidHost(host) {
-                return url
-            }
-            return nil
-        }
-
-        // Reject other explicit schemes such as ftp:// or file://.
-        if trimmed.contains("://") {
-            return nil
-        }
-
-        // Check for localhost with optional port and path.
-        if trimmed.range(of: "^localhost(:\\d+)?(/.*)?$", options: [.regularExpression, .caseInsensitive]) != nil {
-            return URL(string: "http://\(trimmed)")
-        }
-
-        // Check for bare domains or IPv4 addresses (e.g. "example.com", "192.168.1.1").
-        // Reject "@" in the authority portion so email addresses and @-handles are not misparsed as URLs.
-        let authority = trimmed.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
-        if trimmed.contains("."),
-           !authority.contains("@"),
-           let url = URL(string: "https://\(trimmed)"),
-           url.user == nil,
-           url.password == nil,
-           let host = url.host,
-           Self.isValidHost(host) {
+        if text.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil {
+            guard let url = URL(string: text), let host = url.host, !host.isEmpty else { return nil }
             return url
         }
+        guard mode == .smart else { return nil }
 
-        return nil
+        // Split "host:port/rest". An "@" before the path is an email address or a handle.
+        let authority = text.prefix { !"/?#".contains($0) }
+        let hasPath = text.dropFirst(authority.count).first == "/"
+        let parts = authority.split(separator: ":", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count), let host = parts.first?.lowercased() else { return nil }
+        if parts.count == 2 {
+            guard parts[1].range(of: "^[0-9]{1,5}$", options: .regularExpression) != nil,
+                  UInt16(parts[1]) != nil else { return nil }
+        }
+
+        if host == "localhost" || isIPv4(host) {
+            return URL(string: "http://\(text)")
+        }
+        return isNamedHost(host, hasPath: hasPath) ? URL(string: "https://\(text)") : nil
     }
 
-    private static func isValidHost(_ host: String) -> Bool {
-        if host.caseInsensitiveCompare("localhost") == .orderedSame {
-            return true
+    private static func isIPv4(_ host: String) -> Bool {
+        let octets = host.split(separator: ".", omittingEmptySubsequences: false)
+        return octets.count == 4 && octets.allSatisfy { octet in
+            guard let value = UInt8(octet) else { return false }
+            return String(value) == octet
         }
-        guard !host.isEmpty,
-              !host.hasPrefix("."),
-              !host.hasSuffix("."),
-              !host.contains("..") else {
-            return false
-        }
-
-        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }) else {
-            return false
-        }
-
-        // Accept valid IPv4 addresses (4 octets in 0...255).
-        if labels.count == 4,
-           labels.allSatisfy({ label in
-               guard let value = Int(label), (0...255).contains(value) else { return false }
-               return String(value) == label
-           }) {
-            return true
-        }
-
-        // Otherwise require valid DNS labels and an alphabetic (or punycode) TLD of length >= 2.
-        let labelPattern = "^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$"
-        guard labels.allSatisfy({ String($0).range(of: labelPattern, options: .regularExpression) != nil }) else {
-            return false
-        }
-        let tld = String(labels.last!)
-        return tld.range(of: "^([A-Za-z]{2,}|xn--[A-Za-z0-9-]+)$", options: [.regularExpression, .caseInsensitive]) != nil
     }
-    
+
+    private static func isNamedHost(_ host: String, hasPath: Bool) -> Bool {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        let labelPattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        guard labels.count >= 2,
+              labels.allSatisfy({ $0.range(of: labelPattern, options: .regularExpression) != nil }),
+              let ending = labels.last else {
+            return false
+        }
+        return hostEndings.contains(ending)
+            || ending.hasPrefix("xn--")
+            || (fileLikeEndings.contains(ending) && hasPath)
+            || (labels[0] == "www" && labels.count > 2
+                && ending.range(of: "^[a-z]{2,}$", options: .regularExpression) != nil)
+    }
+
     private func generateSuggestions(for query: String) -> [String] {
         return [
             "\(query) tutorial",

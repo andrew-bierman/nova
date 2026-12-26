@@ -16,6 +16,7 @@
 		E55000432E4C219F0011A58A /* StorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E55000232E4C219F0011A58A /* StorageService.swift */; };
 		E55000442E4C219F0011A58A /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E55000242E4C219F0011A58A /* SafariWebExtensionHandler.swift */; };
 		E55000452E4C219F0011A58A /* PageSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4CFF112E4C219F0011A58A /* PageSummary.swift */; };
+		A55E57022E4C219F0011A58A /* address-cases.json in Resources */ = {isa = PBXBuildFile; fileRef = A55E57012E4C219F0011A58A /* address-cases.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -88,6 +89,7 @@
 		E55000232E4C219F0011A58A /* StorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StorageService.swift; path = "Shared (Extension)/Services/StorageService.swift"; sourceTree = SOURCE_ROOT; };
 		E55000242E4C219F0011A58A /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SafariWebExtensionHandler.swift; path = "Shared (Extension)/SafariWebExtensionHandler.swift"; sourceTree = SOURCE_ROOT; };
 		E55000022E4C219F0011A58A /* NovaExtensionTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NovaExtensionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A55E57012E4C219F0011A58A /* address-cases.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "address-cases.json"; path = "Tests/fixtures/address-cases.json"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -267,6 +269,7 @@
 				E55000222E4C219F0011A58A /* KeychainHelper.swift */,
 				E55000232E4C219F0011A58A /* StorageService.swift */,
 				E55000242E4C219F0011A58A /* SafariWebExtensionHandler.swift */,
+				A55E57012E4C219F0011A58A /* address-cases.json */,
 				8FA98F5A2E4C219F0011A58A /* Products */,
 			);
 			sourceTree = "<group>";
@@ -542,6 +545,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A55E57022E4C219F0011A58A /* address-cases.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
