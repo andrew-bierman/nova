@@ -1067,6 +1067,39 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: a message that arrives while Undo is offered waits for it', async () => {
+        const context = await collectionContext();
+        let release;
+        const held = new Promise(resolve => { release = resolve; });
+        await context.route('https://api.perplexity.ai/**', async route => {
+            await held;
+            await route.fallback();
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        const stored = () => page.evaluate(async () => (await browser.storage.local.get(['collections'])).collections);
+
+        await page.click('#collection-802');
+        await page.getByRole('button', { name: 'Search into this collection' }).click();
+        await page.fill('#searchInput', 'spring tides');
+        await page.press('#searchInput', 'Enter');
+        const before = await stored();
+        await page.click('#manageCollections');
+        await page.click('#delete-collection-802');
+        const undo = page.getByRole('button', { name: 'Undo' });
+        await undo.waitFor();
+        release();
+        // The answer stays hidden until the search has also been recorded
+        await page.waitForSelector('.result-card');
+
+        assert.equal(await undo.count(), 1);
+        await undo.click();
+        await eventually(async () => assert.deepEqual(await stored(), before));
+        await page.locator('#delete-collection-802').waitFor();
+        await page.locator('#toast', { hasText: 'That collection was deleted' }).waitFor();
+        await context.close();
+    });
+
     it('newtab: changes made in another tab are never lost or brought back', async () => {
         const context = await collectionContext();
         const [first, second] = [await context.newPage(), await context.newPage()];

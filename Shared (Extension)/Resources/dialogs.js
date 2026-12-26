@@ -2,6 +2,7 @@
 
 const TOAST_MS = 8000;
 let toastTimer = null;
+let waitingMessage = null;
 
 /**
  * Redraws part of the page. If that replaces the focused control, focus moves to the new one
@@ -98,7 +99,8 @@ function askForm({ title, message = '', submitLabel, fields = [], validate = () 
 }
 
 /**
- * Shows a short message that goes away by itself. A new message replaces the last one.
+ * Shows a short message that goes away by itself. A new message replaces the last one, except
+ * that a message without Undo waits while Undo is on offer. Only the latest one waits.
  * @param {string} message
  * @param {Object} [options]
  * @param {() => Promise<HTMLElement|null|undefined>} [options.undo] - Adds an Undo button.
@@ -106,6 +108,11 @@ function askForm({ title, message = '', submitLabel, fields = [], validate = () 
  * @returns {void}
  */
 function showToast(message, { undo } = {}) {
+    // Undo is the only way to get a deleted item back, so it is not covered up
+    if (!undo && document.getElementById('toast')?.querySelector('button')) {
+        waitingMessage = message;
+        return;
+    }
     clearTimeout(toastTimer);
     document.getElementById('toast')?.remove();
 
@@ -126,6 +133,7 @@ function showToast(message, { undo } = {}) {
             toast.remove();
             try {
                 (await undo())?.focus();
+                showWaitingToast();
             } catch {
                 showToast('Could not undo');
             }
@@ -148,9 +156,23 @@ function showToast(message, { undo } = {}) {
     const expire = () => {
         const inUse = toast.matches(':hover') || undoButton?.matches(':focus-visible');
         if (inUse) toastTimer = setTimeout(expire, TOAST_MS);
-        else toast.remove();
+        else {
+            toast.remove();
+            showWaitingToast();
+        }
     };
     toastTimer = setTimeout(expire, TOAST_MS);
+}
+
+/**
+ * Shows the message that was waiting, unless another one is on the page by now.
+ * @returns {void}
+ */
+function showWaitingToast() {
+    if (!waitingMessage || document.getElementById('toast')) return;
+    const message = waitingMessage;
+    waitingMessage = null;
+    showToast(message);
 }
 
 // A dialog's content fills it, so only the backdrop has the dialog as its target. The press must
