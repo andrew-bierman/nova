@@ -321,12 +321,13 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
             clearTimeout(timeoutId);
         }
 
-        if (!result.choices || !result.choices[0] || !result.choices[0].message) {
+        const summary = result?.choices?.[0]?.message?.content;
+        if (typeof summary !== 'string' || !summary.trim()) {
             throw new Error('Invalid API response format');
         }
 
         return {
-            summary: result.choices[0].message.content,
+            summary,
             title,
             url
         };
@@ -350,7 +351,7 @@ async function handleSearch(query) {
 
         return await requestAISearch(query, perplexityAPIKey);
     } catch (error) {
-        return { error: error.message };
+        return { error: formatErrorMessage(error, 'Search failed') };
     }
 }
 

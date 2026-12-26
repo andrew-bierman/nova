@@ -317,6 +317,49 @@ describe('NovaApp (newtab.js)', () => {
         assert.ok(collectText(elements.get('resultsSection')).includes('Blocked unsafe navigation URL'));
     });
 
+    it('performSearch records trimmed, de-duplicated history and forwards the trimmed query', async () => {
+        const app = createBareApp();
+        const seen = [];
+        app.search = {
+            performSearch: async query => { seen.push(query); return { type: 'ai', query }; }
+        };
+        app.performAISearch = async () => true;
+        const saved = [];
+        app.saveToHistory = query => saved.push(query);
+
+        await app.performSearch('  hello world \n');
+        assert.deepEqual(seen, ['hello world']);
+        assert.deepEqual(saved, ['hello world']);
+    });
+
+    it('performSearch does not record history when no AI request was sent', async () => {
+        const app = createBareApp();
+        app.search = { performSearch: async query => ({ type: 'ai', query }) };
+        app.getAPIKey = async () => undefined;
+        let prompted = 0;
+        app.showAPIKeyPrompt = () => { prompted += 1; };
+        const saved = [];
+        app.saveToHistory = query => saved.push(query);
+
+        await app.performSearch('what is swift?');
+        assert.equal(prompted, 1);
+        assert.deepEqual(saved, []);
+    });
+
+    it('performSearch keeps a displayed answer when a follow-up persistence step fails', async () => {
+        const app = createBareApp();
+        app.currentCollection = 7;
+        app.search = { performSearch: async query => ({ type: 'ai', query }) };
+        app.performAISearch = async () => true;
+        app.saveToHistory = () => {};
+        app.storage = { addToCollection: async () => { throw new Error('quota exceeded'); } };
+        let errors = 0;
+        app.showError = () => { errors += 1; };
+
+        await app.performSearch('what is swift?');
+        assert.equal(errors, 0, 'a collection write failure must not replace the answer with an error card');
+    });
+
     it('reads and writes perplexityAPIKey in browser.storage.session instead of local storage', async () => {
         localStore.perplexityAPIKey = 'stale-local-key';
         sessionStore.perplexityAPIKey = 'active-session-key';

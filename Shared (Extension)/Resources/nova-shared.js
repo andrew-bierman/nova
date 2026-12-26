@@ -126,14 +126,14 @@ export class NovaSearch {
         
         // Check for search operators (indicates web search intent)
         const searchOperators = [
-            /site:/i,
-            /filetype:/i,
-            /inurl:/i,
-            /intitle:/i,
+            /\bsite:/i,
+            /\bfiletype:/i,
+            /\binurl:/i,
+            /\bintitle:/i,
             /".*"/  // Quoted search
         ];
         
-        if (searchOperators.some(pattern => pattern.test(query))) {
+        if (searchOperators.some(pattern => pattern.test(trimmedQuery))) {
             return 'web';
         }
         
@@ -144,12 +144,12 @@ export class NovaSearch {
             /\b(explain|describe|tell me|help|guide|tutorial|definition|meaning)\b/i
         ];
         
-        if (questionPatterns.some(pattern => pattern.test(query))) {
+        if (questionPatterns.some(pattern => pattern.test(trimmedQuery))) {
             return 'ai';
         }
         
         // Single word that's not a domain - likely a web search
-        if (!query.includes(' ') && !query.includes('.')) {
+        if (!trimmedQuery.includes(' ') && !trimmedQuery.includes('.')) {
             return 'web';
         }
         
@@ -191,10 +191,10 @@ export class NovaSearch {
             }
                 
             case 'ai':
-                return { type: 'ai', query };
+                return { type: 'ai', query: query.trim() };
                 
             default:
-                return { type: 'ai', query };
+                return { type: 'ai', query: query.trim() };
         }
     }
 
@@ -232,6 +232,10 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
     if (!apiKey) {
         throw new Error('API key required for AI search');
     }
+    const input = typeof query === 'string' ? query.trim() : '';
+    if (!input) {
+        throw new Error('Search query is required');
+    }
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -244,7 +248,7 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${apiKey}`
             },
-            body: JSON.stringify({ effort: 'fast', input: query }),
+            body: JSON.stringify({ effort: 'fast', input }),
             signal: controller.signal
         });
 
@@ -277,7 +281,7 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
     }
 
     const text = [];
-    const sources = [];
+    const sources = new Set();
     for (const item of data.output) {
         if (item?.type === 'message' && item.role === 'assistant' && Array.isArray(item.content)) {
             for (const part of item.content) {
@@ -292,7 +296,7 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
                 try {
                     const { protocol, hostname } = new URL(result.url);
                     if (hostname && (protocol === 'https:' || protocol === 'http:')) {
-                        sources.push(result.url);
+                        sources.add(result.url);
                     }
                 } catch {
                     // Ignore invalid source URLs.
@@ -305,7 +309,7 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
     if (!answer.trim()) {
         throw new Error('Invalid API response format');
     }
-    return { answer, sources };
+    return { answer, sources: [...sources] };
 }
 
 /**
@@ -336,6 +340,22 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
  * @property {string} lastVisit - ISO timestamp of last visit
  */
 
+// Every NovaStorage mutation is a read-modify-write of one storage key, so overlapping
+// calls would each start from the same snapshot and the last writer would win.
+let storageWriteQueue = Promise.resolve();
+
+function enqueueStorageWrite(operation) {
+    const run = storageWriteQueue.then(operation, operation);
+    storageWriteQueue = run.catch(() => {});
+    return run;
+}
+
+/** Returns an id that is unique within `items` even when created in the same millisecond. */
+function nextUniqueId(items) {
+    const highest = items.reduce((max, item) => (Number.isFinite(item?.id) && item.id > max ? item.id : max), 0);
+    return Math.max(Date.now(), highest + 1);
+}
+
 /** @class NovaStorage - Handles data persistence */
 export class NovaStorage {
     /**
@@ -361,17 +381,19 @@ export class NovaStorage {
      * @param {{url: string, title: string, icon?: string}} site - Site to add
      * @returns {Promise<Favorite[]>} Updated favorites array
      */
-    async addFavorite(site) {
-        const favorites = await this.getFavorites();
-        if (!favorites.find(f => f.url === site.url)) {
-            favorites.push({
-                id: Date.now(),
-                ...site,
-                addedAt: new Date().toISOString()
-            });
-            await this.saveFavorites(favorites);
-        }
-        return favorites;
+    addFavorite(site) {
+        return enqueueStorageWrite(async () => {
+            const favorites = await this.getFavorites();
+            if (!favorites.find(f => f.url === site.url)) {
+                favorites.push({
+                    id: nextUniqueId(favorites),
+                    ...site,
+                    addedAt: new Date().toISOString()
+                });
+                await this.saveFavorites(favorites);
+            }
+            return favorites;
+        });
     }
 
     /**
@@ -379,11 +401,13 @@ export class NovaStorage {
      * @param {number} id - Favorite ID to remove
      * @returns {Promise<Favorite[]>} Updated favorites array
      */
-    async removeFavorite(id) {
-        const favorites = await this.getFavorites();
-        const filtered = favorites.filter(f => f.id !== id);
-        await this.saveFavorites(filtered);
-        return filtered;
+    removeFavorite(id) {
+        return enqueueStorageWrite(async () => {
+            const favorites = await this.getFavorites();
+            const filtered = favorites.filter(f => f.id !== id);
+            await this.saveFavorites(filtered);
+            return filtered;
+        });
     }
 
     /**
@@ -425,19 +449,21 @@ export class NovaStorage {
      * @param {string} query - Query to add
      * @returns {Promise<Collection[]>} Updated collections array
      */
-    async addToCollection(collectionId, query) {
-        const collections = await this.getCollections();
-        const collection = collections.find(c => c.id === collectionId);
-        if (collection) {
-            if (!collection.queries) collection.queries = [];
-            collection.queries.unshift({
-                text: query,
-                timestamp: new Date().toISOString()
-            });
-            collection.count = collection.queries.length;
-            await this.saveCollections(collections);
-        }
-        return collections;
+    addToCollection(collectionId, query) {
+        return enqueueStorageWrite(async () => {
+            const collections = await this.getCollections();
+            const collection = collections.find(c => c.id === collectionId);
+            if (collection) {
+                if (!collection.queries) collection.queries = [];
+                collection.queries.unshift({
+                    text: query,
+                    timestamp: new Date().toISOString()
+                });
+                collection.count = collection.queries.length;
+                await this.saveCollections(collections);
+            }
+            return collections;
+        });
     }
 
     /**
@@ -446,19 +472,21 @@ export class NovaStorage {
      * @param {string} [icon='📁'] - Emoji icon
      * @returns {Promise<Collection[]>} Updated collections array
      */
-    async createCollection(name, icon) {
-        const collections = await this.getCollections();
-        const newCollection = {
-            id: Date.now(),
-            name,
-            icon: icon || '📁',
-            count: 0,
-            queries: [],
-            createdAt: new Date().toISOString()
-        };
-        collections.push(newCollection);
-        await this.saveCollections(collections);
-        return collections;
+    createCollection(name, icon) {
+        return enqueueStorageWrite(async () => {
+            const collections = await this.getCollections();
+            const newCollection = {
+                id: nextUniqueId(collections),
+                name,
+                icon: icon || '📁',
+                count: 0,
+                queries: [],
+                createdAt: new Date().toISOString()
+            };
+            collections.push(newCollection);
+            await this.saveCollections(collections);
+            return collections;
+        });
     }
 
     /**
@@ -466,11 +494,13 @@ export class NovaStorage {
      * @param {number} id - Collection ID to delete
      * @returns {Promise<Collection[]>} Updated collections array
      */
-    async deleteCollection(id) {
-        const collections = await this.getCollections();
-        const filtered = collections.filter(c => c.id !== id);
-        await this.saveCollections(filtered);
-        return filtered;
+    deleteCollection(id) {
+        return enqueueStorageWrite(async () => {
+            const collections = await this.getCollections();
+            const filtered = collections.filter(c => c.id !== id);
+            await this.saveCollections(filtered);
+            return filtered;
+        });
     }
 
     /**
@@ -501,30 +531,32 @@ export class NovaStorage {
      * @param {string} [title] - Website title
      * @returns {Promise<VisitedSite[]>} Updated visited sites array
      */
-    async trackVisit(url, title) {
-        const visited = await this.getFrequentlyVisited();
-        const existing = visited.find(v => v.url === url);
-        
-        if (existing) {
-            existing.visits = (existing.visits || 0) + 1;
-            existing.lastVisit = new Date().toISOString();
-        } else {
-            visited.unshift({
-                url,
-                title: title || this.extractDomain(url),
-                visits: 1,
-                firstVisit: new Date().toISOString(),
-                lastVisit: new Date().toISOString()
-            });
-        }
-        
-        // Keep only top 20 most visited
-        visited.sort((a, b) =>
-            (b.visits - a.visits) || String(b.lastVisit).localeCompare(String(a.lastVisit)));
-        const topVisited = visited.slice(0, 20);
-        
-        await browser.storage.local.set({ frequentlyVisited: topVisited });
-        return topVisited;
+    trackVisit(url, title) {
+        return enqueueStorageWrite(async () => {
+            const visited = await this.getFrequentlyVisited();
+            const existing = visited.find(v => v.url === url);
+
+            if (existing) {
+                existing.visits = (existing.visits || 0) + 1;
+                existing.lastVisit = new Date().toISOString();
+            } else {
+                visited.unshift({
+                    url,
+                    title: title || this.extractDomain(url),
+                    visits: 1,
+                    firstVisit: new Date().toISOString(),
+                    lastVisit: new Date().toISOString()
+                });
+            }
+
+            // Keep only top 20 most visited
+            visited.sort((a, b) =>
+                (b.visits - a.visits) || String(b.lastVisit).localeCompare(String(a.lastVisit)));
+            const topVisited = visited.slice(0, 20);
+
+            await browser.storage.local.set({ frequentlyVisited: topVisited });
+            return topVisited;
+        });
     }
 
     /**

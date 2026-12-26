@@ -122,6 +122,58 @@ describe('NovaSearch', () => {
         assert.equal(search.determineSearchType('open example', 'smart'), 'web');
     });
 
+    it('ignores surrounding whitespace when routing smart queries', async () => {
+        for (const [padded, expected] of [
+            [' weather', 'web'],
+            ['weather ', 'web'],
+            ['weather\u00a0', 'web'],
+            ['  rain tomorrow?  ', 'ai'],
+            ['  how does this work  ', 'ai']
+        ]) {
+            assert.equal(search.determineSearchType(padded, 'smart'), expected, `expected ${expected} for ${JSON.stringify(padded)}`);
+        }
+        assert.deepEqual(await search.performSearch('  weather ', 'smart'), {
+            type: 'search',
+            url: 'https://www.google.com/search?q=weather'
+        });
+        assert.deepEqual(await search.performSearch('  what is swift?  ', 'smart'), {
+            type: 'ai',
+            query: 'what is swift?'
+        });
+    });
+
+    it('only treats search operators as operators at a word boundary', () => {
+        for (const q of ['best website: examples', 'my hairsite: yes', 'a prefilterfiletype:pdf b']) {
+            assert.equal(search.determineSearchType(q, 'smart'), 'ai', `expected ai for ${q}`);
+        }
+        for (const q of ['swiftui site:apple.com', 'manual filetype:pdf', 'docs inurl:nova', 'guide intitle:safari']) {
+            assert.equal(search.determineSearchType(q, 'smart'), 'web', `expected web for ${q}`);
+        }
+    });
+
+    it('sends a trimmed query, rejects blank queries, and de-duplicates sources in requestAISearch', async t => {
+        const bodies = [];
+        t.mock.method(globalThis, 'fetch', async (_url, init) => {
+            bodies.push(JSON.parse(init.body));
+            return Response.json({
+                output: [
+                    { type: 'search_results', results: [{ url: 'https://a.example/x' }, { url: 'https://a.example/x' }] },
+                    { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] },
+                    { type: 'search_results', results: [{ url: 'https://a.example/x' }, { url: 'https://b.example/' }] }
+                ]
+            });
+        });
+
+        const result = await requestAISearch('  padded query \n', 'synthetic-key');
+        assert.equal(bodies[0].input, 'padded query');
+        assert.deepEqual(result.sources, ['https://a.example/x', 'https://b.example/']);
+
+        for (const blank of ['', '   ', undefined, null, 42]) {
+            await assert.rejects(requestAISearch(blank, 'synthetic-key'), /Search query is required/);
+        }
+        assert.equal(bodies.length, 1, 'blank queries must not reach the provider');
+    });
+
     it('filters non-http(s) and malformed source URLs from requestAISearch responses', async t => {
         t.mock.method(globalThis, 'fetch', async () => Response.json({
             output: [
@@ -306,6 +358,35 @@ describe('NovaStorage', () => {
         const urls = (await storage.getFrequentlyVisited()).map(v => v.url);
         assert.equal(urls.length, 20);
         assert.ok(urls.includes('https://www.fresh.example.com/'), 'new site must not be evicted immediately');
+    });
+
+    it('serializes concurrent read-modify-write calls without lost updates or duplicate ids', async () => {
+        await Promise.all([1, 2, 3, 4, 5].map(i => storage.trackVisit(`https://site${i}.example.com/`)));
+        assert.equal((await storage.getFrequentlyVisited()).length, 5);
+
+        await Promise.all([1, 2, 3].map(i => storage.addFavorite({ url: `https://fav${i}.example.com`, title: `Fav ${i}` })));
+        const favorites = await storage.getFavorites();
+        assert.equal(favorites.length, 6 + 3, 'every concurrent favorite must be kept');
+        assert.equal(new Set(favorites.map(f => f.id)).size, favorites.length, 'favorite ids must be unique');
+
+        await Promise.all([1, 2, 3].map(i => storage.createCollection(`Concurrent ${i}`)));
+        const collections = await storage.getCollections();
+        assert.equal(collections.length, 4 + 3);
+        assert.equal(new Set(collections.map(c => c.id)).size, collections.length, 'collection ids must be unique');
+
+        await Promise.all(['a', 'b', 'c'].map(q => storage.addToCollection(1, q)));
+        const research = (await storage.getCollections()).find(c => c.id === 1);
+        assert.equal(research.queries.length, 3);
+        assert.equal(research.count, 3);
+    });
+
+    it('keeps the write queue usable after a storage failure', async () => {
+        const originalSet = browser.storage.local.set;
+        browser.storage.local.set = async () => { throw new Error('quota exceeded'); };
+        await assert.rejects(storage.trackVisit('https://fail.example.com/'), /quota exceeded/);
+        browser.storage.local.set = originalSet;
+        await storage.trackVisit('https://ok.example.com/');
+        assert.deepEqual((await storage.getFrequentlyVisited()).map(v => v.url), ['https://ok.example.com/']);
     });
 
     it('extractDomain strips www. and falls back on invalid URLs', () => {

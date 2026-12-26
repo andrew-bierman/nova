@@ -437,13 +437,15 @@ export class NovaApp {
      * @param {string} query - The search query
      * @returns {Promise<void>}
      */
-    async performSearch(query) {
-        if (!query.trim() || this.isLoading) return;
+    async performSearch(rawQuery) {
+        const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
+        if (!query || this.isLoading) return;
         
         this.isLoading = true;
         this.showLoading();
         
         try {
+            let completed = true;
             const result = await this.search.performSearch(query, this.searchMode);
             
             if (result.type === 'navigate' || result.type === 'search') {
@@ -452,17 +454,21 @@ export class NovaApp {
                 }
                 window.location.href = result.url;
             } else if (result.type === 'ai') {
-                await this.performAISearch(query);
+                completed = await this.performAISearch(query);
             }
             
-            // Save to history
-            this.saveToHistory(query);
-            
-            // Optionally add to current collection
-            if (this.currentCollection) {
-                await this.storage.addToCollection(this.currentCollection, query);
+            // History and collections are best-effort; a failed write must not
+            // replace an answer or navigation that already succeeded.
+            if (completed) {
+                try {
+                    this.saveToHistory(query);
+                    if (this.currentCollection) {
+                        await this.storage.addToCollection(this.currentCollection, query);
+                    }
+                } catch (error) {
+                    console.error('Could not save search history:', error);
+                }
             }
-            
         } catch (error) {
             this.showError(error.message);
         } finally {
@@ -474,19 +480,20 @@ export class NovaApp {
     /**
      * Performs an AI search using Perplexity API
      * @param {string} query - The search query
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} False when no request was sent because the API key is missing
      */
     async performAISearch(query) {
         const apiKey = await this.getAPIKey();
         if (!apiKey) {
             this.showAPIKeyPrompt();
-            return;
+            return false;
         }
         
         try {
             const result = await this.search.performAISearch(query, apiKey);
             this.displayResults(query, result.answer, result.sources);
             this.generateCopilotSuggestions(query, result.answer);
+            return true;
         } catch (error) {
             console.error('AI Search error:', error);
             throw error;
