@@ -66,6 +66,14 @@ class FakeElement {
         this.listeners.get(type).push(fn);
     }
 
+    close() {
+        this.open = false;
+    }
+
+    submit() {
+        return Promise.all((this.listeners.get('submit') || []).map(fn => fn({ preventDefault() {} })));
+    }
+
     click() {
         for (const fn of this.listeners.get('click') || []) {
             fn({ currentTarget: this, target: this, preventDefault() {}, stopPropagation() {} });
@@ -103,8 +111,10 @@ describe('NovaApp (newtab.js)', () => {
     let elements;
     let localStore;
     let sessionStore;
-    let alerts;
-    let prompts;
+    /** Answers the next form dialogs give, and what they were refused for */
+    let formAnswers;
+    let formProblems;
+    let toasts;
     let reloads;
     let navigatedTo;
     let NovaApp;
@@ -112,8 +122,9 @@ describe('NovaApp (newtab.js)', () => {
     beforeEach(async () => {
         localStore = {};
         sessionStore = { perplexityAPIKey: 'session-key' };
-        alerts = [];
-        prompts = [];
+        formAnswers = [];
+        formProblems = [];
+        toasts = [];
         reloads = 0;
         navigatedTo = null;
 
@@ -126,8 +137,12 @@ describe('NovaApp (newtab.js)', () => {
             ['collectionContent', new FakeElement('div', 'collectionContent')],
             ['searchInput', new FakeElement('input', 'searchInput')],
             ['searchModeToggle', new FakeElement('button', 'searchModeToggle')],
+            ['siteSections', new FakeElement('div', 'siteSections')],
+            ['activeCollection', new FakeElement('div', 'activeCollection')],
+            ['apiKeyDialog', new FakeElement('dialog', 'apiKeyDialog')],
+            ['apiKeyForm', new FakeElement('form', 'apiKeyForm')],
             ['apiKeyInput', new FakeElement('input', 'apiKeyInput')],
-            ['saveApiKeyBtn', new FakeElement('button', 'saveApiKeyBtn')]
+            ['skipApiKeyBtn', new FakeElement('button', 'skipApiKeyBtn')]
         ]);
 
         globalThis.document = {
@@ -153,9 +168,15 @@ describe('NovaApp (newtab.js)', () => {
         globalThis.location = {
             reload: () => { reloads += 1; }
         };
-        globalThis.alert = msg => alerts.push(msg);
-        globalThis.prompt = () => prompts.shift();
-        globalThis.confirm = () => true;
+        globalThis.keepFocus = draw => draw();
+        globalThis.openDialog = dialog => { dialog.open = true; };
+        globalThis.askForm = async ({ validate }) => {
+            const answer = formAnswers.shift();
+            const problem = validate(answer);
+            if (problem) formProblems.push(problem);
+            return problem ? null : answer;
+        };
+        globalThis.showToast = (message, options) => toasts.push({ message, ...options });
 
         globalThis.browser = {
             storage: {
@@ -197,7 +218,8 @@ describe('NovaApp (newtab.js)', () => {
         app.collections = [];
         app.favorites = [];
         app.frequentlyVisited = [];
-        app.currentCollection = null;
+        app.activeCollectionId = null;
+        app.editingFavorites = false;
         return app;
     }
 
@@ -292,15 +314,12 @@ describe('NovaApp (newtab.js)', () => {
             addFavorite: async fav => added.push(fav),
             getFavorites: async () => added
         };
-        app.render = () => {};
-        app.attachEventListeners = () => {};
-
-        prompts.push('javascript:alert(1)');
+        formAnswers.push({ url: 'javascript:alert(1)', title: '' });
         await app.addNewFavorite();
         assert.equal(added.length, 0);
-        assert.equal(alerts.length, 1);
+        assert.equal(formProblems.length, 1);
 
-        prompts.push('  https://example.com/docs  ', 'Example Docs');
+        formAnswers.push({ url: 'https://example.com/docs', title: 'Example Docs' });
         await app.addNewFavorite();
         assert.equal(added.length, 1);
         assert.deepEqual(added[0], {
@@ -337,9 +356,8 @@ describe('NovaApp (newtab.js)', () => {
         assert.equal(await app.getAPIKey(), 'active-session-key');
 
         elements.get('apiKeyInput').value = '  new-session-key  ';
-        app.showAPIKeyPrompt();
-        elements.get('saveApiKeyBtn').click();
-        await new Promise(resolve => setTimeout(resolve, 0));
+        app.attachAPIKeyListeners();
+        await elements.get('apiKeyForm').submit();
 
         assert.equal(sessionStore.perplexityAPIKey, 'new-session-key');
         assert.equal(localStore.perplexityAPIKey, 'stale-local-key');
@@ -364,28 +382,41 @@ describe('NovaApp (newtab.js)', () => {
         assert.ok(elements.get('nova-app').innerHTML.includes('placeholder="Ask AI anything..."'));
     });
 
-    it('deleteCollection re-renders before refreshing Manage Collections so the modal remains open', async () => {
+    it('deleteCollection keeps Manage Collections open and up to date, and Undo restores the collection', async () => {
         const app = createBareApp();
-        app.collections = [{ id: 1, name: 'Work', icon: '💼', count: 0, queries: [] }];
+        const work = { id: 1, name: 'Work', icon: '💼', count: 0, queries: [] };
+        app.collections = [work];
+        app.activeCollectionId = 1;
+        const restored = [];
         app.storage = {
-            deleteCollection: async () => {
-                app.collections = [];
-                return [];
-            },
-            getCollections: async () => []
+            deleteCollection: async () => [],
+            restoreCollection: async (collection, index) => {
+                restored.push([collection, index]);
+                return [collection];
+            }
         };
-        const callOrder = [];
-        app.render = () => callOrder.push('render');
-        app.attachEventListeners = () => callOrder.push('attachEventListeners');
-        const origManage = app.manageCollections.bind(app);
-        app.manageCollections = () => {
-            callOrder.push('manageCollections');
-            origManage();
-        };
+        app.manageCollections();
 
         await app.deleteCollection(1);
-        assert.deepEqual(callOrder, ['render', 'attachEventListeners', 'manageCollections']);
-        assert.equal(elements.get('collectionModal').style.display, 'flex');
+        assert.equal(elements.get('collectionModal').open, true);
         assert.ok(collectText(elements.get('collectionContent')).includes('No collections yet.'));
+        assert.equal(app.activeCollectionId, null);
+
+        assert.equal(toasts[0].message, 'Deleted Work');
+        await toasts[0].undo();
+        assert.deepEqual(restored, [[work, 0]]);
+        assert.ok(collectText(elements.get('collectionContent')).includes('Work'));
+        assert.equal(app.activeCollectionId, 1);
+    });
+
+    it('a search is not stopped by a failure to save it', async t => {
+        t.mock.method(console, 'error', () => {});
+        const app = createBareApp();
+        app.activeCollectionId = 1;
+        app.storage = { addToCollection: async () => { throw new Error('Storage is full'); } };
+        app.search = { performSearch: async () => ({ type: 'search', url: 'https://www.google.com/search?q=tides' }) };
+
+        await app.performSearch('tides');
+        assert.equal(navigatedTo, 'https://www.google.com/search?q=tides');
     });
 });
