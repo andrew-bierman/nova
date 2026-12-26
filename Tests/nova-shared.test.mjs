@@ -1,9 +1,40 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, it } from 'node:test';
-import { HOST_ENDINGS, isSafeHttpUrl, NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
+import { buildPrompt, HOST_ENDINGS, isSafeHttpUrl, NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
 
 const addresses = JSON.parse(readFileSync(new URL('./fixtures/address-cases.json', import.meta.url), 'utf8'));
+
+describe('buildPrompt', () => {
+    const page = { title: 'Doc', url: 'https://user:pw@site.test:8443/doc?token=abc#x', text: 'Body text' };
+
+    it('sends only the scheme, host and path of a page address', () => {
+        for (const question of ['', 'What is this?']) {
+            const prompt = buildPrompt({ question, page });
+            assert.match(prompt, /^URL: https:\/\/site\.test:8443\/doc$/m);
+            assert.doesNotMatch(prompt, /user|pw|token|abc|#x/);
+            assert.match(prompt, /^Title: Doc$/m);
+            assert.match(prompt, /Body text/);
+        }
+    });
+
+    it('leaves out an address that is not on the web', () => {
+        for (const url of ['file:///Users/me/secret.html', 'about:blank', 'not a url', '', undefined]) {
+            assert.doesNotMatch(buildPrompt({ page: { ...page, url } }), /URL:|secret/);
+        }
+    });
+
+    it('sends the question alone when the page is left out', () => {
+        assert.equal(buildPrompt({ question: 'Where is Paris?' }), 'Where is Paris?');
+        assert.equal(buildPrompt({ question: 'Where is Paris?', page: null }), 'Where is Paris?');
+    });
+
+    it('limits how much page text is sent', () => {
+        const long = { ...page, text: '~'.repeat(9000) };
+        assert.equal(buildPrompt({ page: long }).match(/~/g).length, 3000);
+        assert.equal(buildPrompt({ question: 'Why?', page: long }).match(/~/g).length, 2000);
+    });
+});
 
 describe('NovaSearch', () => {
     const search = new NovaSearch();

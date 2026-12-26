@@ -282,6 +282,38 @@ export function isSafeHttpUrl(url) {
     }
 }
 
+/**
+ * Reduces a URL to what may leave the browser: scheme, host and path. Credentials, query
+ * and fragment often carry secrets. Pages that are not on the web have no shareable URL.
+ * @param {string} url - The page URL
+ * @returns {string} The shareable URL, or an empty string
+ */
+function shareableURL(url) {
+    if (!isSafeHttpUrl(url)) return '';
+    const { origin, pathname } = new URL(url);
+    return origin + pathname;
+}
+
+/**
+ * Builds the text sent to the AI provider. This is the only place page data enters a prompt.
+ * @param {Object} request
+ * @param {string} [request.question] - What the person asked; empty to summarize the page
+ * @param {{title?: string, url?: string, text: string}} [request.page] - The page, when the
+ *     person chose to include it
+ * @returns {string} The prompt
+ */
+export function buildPrompt({ question = '', page = null }) {
+    if (!page) return question;
+
+    const about = [`Title: ${page.title || 'Untitled'}`];
+    const url = shareableURL(page.url);
+    if (url) about.push(`URL: ${url}`);
+
+    return question
+        ? `${question}\n\nContext from this webpage:\n\n${about.join('\n')}\n\nContent:\n${page.text.slice(0, 2000)}`
+        : `Please provide a concise summary of this webpage:\n\n${about.join('\n')}\n\nContent:\n${page.text.slice(0, 3000)}`;
+}
+
 export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {}) {
     if (!apiKey) {
         throw new Error('API key required for AI search');

@@ -642,7 +642,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         }));
         assert.equal(afterGeneral.tabMessages.length, 0);
         assert.equal(afterGeneral.askMessages[0].query, 'Where is Paris?');
-        assert.equal(afterGeneral.askMessages[0].query.includes('CONFIDENTIAL_TAB_BODY'), false);
+        assert.equal(context.providerRequests[0].body.input, 'Where is Paris?');
 
         // Markdown rendering assertions on the rendered summary
         await eventually(async () => assert.equal(
@@ -665,7 +665,7 @@ describe('Nova Safari extension Playwright E2E', () => {
             askMessages: window.__novaTestEvents.runtimeMessages.filter((m) => m.action === 'askAI')
         }));
         assert.equal(afterPageQ.tabMessages.length, 1);
-        assert.match(afterPageQ.askMessages[1].query, /CONFIDENTIAL_TAB_BODY/);
+        assert.match(context.providerRequests[1].body.input, /CONFIDENTIAL_TAB_BODY/);
 
         await context.close();
 
@@ -705,6 +705,92 @@ describe('Nova Safari extension Playwright E2E', () => {
         assert.equal(request.headers.authorization, 'Bearer pplx-seeded');
         assert.match(request.body.input, /Tides High water is at noon\./);
         assert.doesNotMatch(request.body.input, /Harbor navigation|Hidden draft/);
+
+        await context.close();
+    });
+
+    it('popup: the provider sees a page address without credentials, query or fragment', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            activeTab: { id: 14, active: true, title: 'Site Doc', url: 'https://user:pw@site.test/doc?token=abc#x' },
+            pageContent: 'Opening hours are nine to five.'
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/popup.html`);
+
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#summaryContainer', { state: 'visible' });
+        await page.fill('#aiQuery', 'What are the key points?');
+        await page.click('#summarizeBtn');
+        await eventually(() => assert.equal(context.providerRequests.length, 2));
+
+        for (const request of context.providerRequests) {
+            assert.match(request.body.input, /https:\/\/site\.test\/doc\n/);
+            assert.match(request.body.input, /Opening hours are nine to five\./);
+            assert.doesNotMatch(JSON.stringify(request), /pw|token|#x/);
+        }
+
+        await context.close();
+    });
+
+    it('popup: "Include this page" shows and decides what a question shares', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            activeTab: { id: 15, active: true, title: 'PRIVATE_TITLE', url: 'https://site.test/private-path' },
+            pageContent: 'PRIVATE_BODY'
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/popup.html`);
+        const includePage = page.getByRole('checkbox', { name: 'Include this page' });
+        const note = page.locator('#sharingNote');
+        const ask = async (count) => {
+            await page.click('#summarizeBtn');
+            await eventually(() => assert.equal(context.providerRequests.length, count));
+            await page.waitForSelector('#summaryContainer', { state: 'visible' });
+            return context.providerRequests.at(-1).body.input;
+        };
+
+        // A summary always uses the page, so there is nothing to turn off
+        assert.equal(await includePage.isVisible(), false);
+        assert.match(await note.textContent(), /page's title, address and text/);
+
+        // A question about the page starts with it included, and the person can leave it out
+        await page.fill('#aiQuery', 'What does this page say?');
+        assert.equal(await includePage.isChecked(), true);
+        await includePage.uncheck();
+        assert.match(await note.textContent(), /only your question/);
+        assert.equal(await ask(1), 'What does this page say?');
+
+        // An unrelated question starts without the page, and the person can add it
+        await page.fill('#aiQuery', '');
+        await page.fill('#aiQuery', 'Where is Paris?');
+        assert.equal(await includePage.isChecked(), false);
+        await includePage.check();
+        assert.match(await note.textContent(), /page's title, address and text/);
+        assert.match(await ask(2), /^Where is Paris\?[^]*PRIVATE_TITLE[^]*private-path[^]*PRIVATE_BODY/);
+
+        await context.close();
+    });
+
+    it('popup: a page that blocks content scripts gets a clear message and sends nothing', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            activeTab: { id: 16, active: true, title: 'Start Page', url: 'about:blank' }
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/popup.html`);
+
+        await page.fill('#aiQuery', 'What does this page say?');
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#errorContainer', { state: 'visible' });
+        assert.match(await page.locator('#errorMessage').textContent(), /can't read this page.*Include this page/);
+        assert.equal(context.providerRequests.length, 0);
+
+        // Following the message works
+        await page.getByRole('checkbox', { name: 'Include this page' }).uncheck();
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#summaryContainer', { state: 'visible' });
+        assert.equal(context.providerRequests[0].body.input, 'What does this page say?');
 
         await context.close();
     });

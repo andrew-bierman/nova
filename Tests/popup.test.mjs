@@ -16,6 +16,7 @@ function createFakeElement(id, overrides = {}) {
     const classes = new Set();
     return {
         id,
+        listeners,
         value: '',
         type: 'password',
         textContent: '',
@@ -46,6 +47,9 @@ function loadPopupHarness(options = {}) {
         ['summarizeBtn', createFakeElement('summarizeBtn')],
         ['buttonText', createFakeElement('buttonText', { textContent: 'Summarize Page' })],
         ['aiQuery', createFakeElement('aiQuery', { value: '' })],
+        ['includePage', createFakeElement('includePage', { checked: false })],
+        ['includePageControl', createFakeElement('includePageControl')],
+        ['sharingNote', createFakeElement('sharingNote')],
         ['loadingState', createFakeElement('loadingState', { style: { display: 'none' }, children: { p: loadingP } })],
         ['summaryContainer', createFakeElement('summaryContainer', { style: { display: 'none' } })],
         ['summaryText', createFakeElement('summaryText')],
@@ -151,8 +155,12 @@ describe('popup.js', () => {
         assert.deepEqual(tabMessages[0], { id: 7, msg: { action: 'getPageContent' } });
         assert.equal(runtimeMessages.length, 1);
         assert.equal(runtimeMessages[0].action, 'askAI');
-        assert.match(runtimeMessages[0].query, /Title: Nova Docs/);
-        assert.match(runtimeMessages[0].query, /Page body content for testing\./);
+        assert.equal(runtimeMessages[0].query, '');
+        assert.deepEqual(structuredClone(runtimeMessages[0].page), {
+            title: 'Nova Docs',
+            url: 'https://example.com/docs',
+            text: 'Page body content for testing.'
+        });
 
         assert.equal(elements.get('summaryContainer').style.display, 'block');
         assert.equal(elements.get('summaryText').innerHTML, '<strong>Key Point</strong>: Hello world');
@@ -165,19 +173,20 @@ describe('popup.js', () => {
         pageQ.elements.get('aiQuery').value = 'What are the key points of this article?';
         await pageQ.context.summarizePage();
         assert.equal(pageQ.tabMessages.length, 1);
-        assert.match(pageQ.runtimeMessages[0].query, /Context from page "Nova Docs":/);
+        assert.equal(pageQ.runtimeMessages[0].page.title, 'Nova Docs');
 
         const generalQ = loadPopupHarness();
         generalQ.elements.get('aiQuery').value = 'Explain quantum entanglement';
         await generalQ.context.summarizePage();
         assert.equal(generalQ.tabMessages.length, 0);
         assert.equal(generalQ.runtimeMessages[0].query, 'Explain quantum entanglement');
+        assert.equal(generalQ.runtimeMessages[0].page, null);
 
         const placeholderQ = loadPopupHarness();
         placeholderQ.elements.get('aiQuery').value = 'What are the key points?';
         await placeholderQ.context.summarizePage();
         assert.equal(placeholderQ.tabMessages.length, 1);
-        assert.match(placeholderQ.runtimeMessages[0].query, /Context from page "Nova Docs":/);
+        assert.equal(placeholderQ.runtimeMessages[0].page.title, 'Nova Docs');
 
         for (const nonPageQuery of ['Where is Paris?', 'How to build a website?', 'Is there water on Mars?']) {
             const h = loadPopupHarness();
@@ -185,7 +194,58 @@ describe('popup.js', () => {
             await h.context.summarizePage();
             assert.equal(h.tabMessages.length, 0, `should not leak tab content for: ${nonPageQuery}`);
             assert.equal(h.runtimeMessages[0].query, nonPageQuery);
+            assert.equal(h.runtimeMessages[0].page, null);
         }
+    });
+
+    it('the page control starts from the question and then keeps the choice made', () => {
+        const { context, elements } = loadPopupHarness();
+        const question = elements.get('aiQuery');
+        const control = elements.get('includePage');
+        const note = elements.get('sharingNote');
+        context.initializePopup();
+
+        assert.equal(elements.get('includePageControl').style.display, 'none');
+        assert.match(note.textContent, /title, address and text/);
+
+        const type = text => {
+            question.value = text;
+            question.listeners.get('input')({ target: question });
+        };
+        type('Where is Paris?');
+        assert.equal(elements.get('includePageControl').style.display, 'flex');
+        assert.equal(control.checked, false);
+        assert.match(note.textContent, /only your question/);
+
+        type('Summarize this page');
+        assert.equal(control.checked, true);
+        assert.match(note.textContent, /title, address and text/);
+
+        control.checked = false;
+        control.listeners.get('change')();
+        type('Summarize this page please');
+        assert.equal(control.checked, false);
+        assert.match(note.textContent, /only your question/);
+
+        // A new question starts from its own words again
+        type('');
+        type('Summarize this page');
+        assert.equal(control.checked, true);
+    });
+
+    it('summarizePage says when a page cannot be read instead of dropping its text', async () => {
+        const blocked = { tabsSendMessage: async () => { throw new Error('Receiving end does not exist'); } };
+
+        const summary = loadPopupHarness(blocked);
+        await summary.context.summarizePage();
+        assert.match(summary.elements.get('errorMessage').textContent, /can't read this page/);
+        assert.equal(summary.runtimeMessages.length, 0);
+
+        const question = loadPopupHarness(blocked);
+        question.elements.get('aiQuery').value = 'What does this page say?';
+        await question.context.summarizePage();
+        assert.match(question.elements.get('errorMessage').textContent, /Turn off "Include this page"/);
+        assert.equal(question.runtimeMessages.length, 0);
     });
 
     it('summarizePage surfaces errors when tab, content, or AI response fails', async () => {
