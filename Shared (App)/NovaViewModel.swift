@@ -11,7 +11,7 @@ import Combine
 @MainActor
 class NovaViewModel: ObservableObject {
     @Published var searchQuery = ""
-    @Published var searchMode: SearchMode = .smart
+    @Published private(set) var searchMode: SearchMode = .smart
     @Published var isLoading = false
     @Published var currentResult: SearchResult?
     @Published var searchHistory: [SearchResult] = []
@@ -22,13 +22,25 @@ class NovaViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var searchTask: Task<Void, Never>?
     private var searchGeneration = 0
+    /// Whether the person picked a mode since launch. The default no longer applies then.
+    private var hasPickedMode = false
     
     init() {
-        if let savedMode = UserDefaults.standard.string(forKey: "nova_default_mode"),
-           let mode = SearchMode(rawValue: savedMode) {
-            searchMode = mode
+        if let savedMode = UserDefaults.standard.string(forKey: "nova_default_mode") {
+            applyDefaultMode(savedMode)
         }
         loadUserData()
+    }
+
+    // MARK: - Search mode
+    func pickMode(_ mode: SearchMode) {
+        hasPickedMode = true
+        searchMode = mode
+    }
+
+    func applyDefaultMode(_ rawValue: String) {
+        guard !hasPickedMode, let mode = SearchMode(rawValue: rawValue) else { return }
+        searchMode = mode
     }
     
     // MARK: - Search
