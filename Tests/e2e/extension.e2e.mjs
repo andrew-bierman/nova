@@ -4,12 +4,15 @@ import http from 'node:http';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import axe from 'axe-core';
 import { chromium } from 'playwright';
 import { loadExtension } from './browser-shim.mjs';
 
 let baseUrl;
 /** Requests that left for a host the running test did not mock. */
 let strayRequests = [];
+/** Messages shown with alert(), prompt() or confirm(). Nova uses its own dialogs. */
+let browserDialogs = [];
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const resourcesDir = resolve(__dirname, '../../Shared (Extension)/Resources');
@@ -118,6 +121,11 @@ async function createExtensionContext(browserInstance, config = {}) {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reply) });
     });
 
+    context.on('dialog', async (dialog) => {
+        browserDialogs.push(dialog.message());
+        await dialog.dismiss();
+    });
+
     const { backgroundPage } = await loadExtension(context, { ...config, baseUrl, resourcesDir });
     context.backgroundPage = backgroundPage;
     return context;
@@ -139,6 +147,28 @@ async function eventually(check, timeoutMs = 5000) {
     }
 }
 
+/** Fills in and submits the open form dialog. */
+async function submitForm(page, values, button) {
+    const form = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: button, exact: true }) });
+    for (const [label, value] of Object.entries(values)) await form.getByLabel(label).fill(value);
+    await form.getByRole('button', { name: button, exact: true }).click();
+}
+
+/** Fails on any serious or critical accessibility problem in the current view, light and dark. */
+async function assertAccessible(page, view) {
+    for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await page.evaluate(axe.source);
+        const { violations } = await page.evaluate(() => window.axe.run());
+        const serious = violations
+            .filter(({ impact }) => impact === 'serious' || impact === 'critical')
+            .flatMap(({ id, nodes }) => nodes.map((node) => `${id}: ${node.target} ${node.failureSummary}`));
+        assert.deepEqual(serious, [], `${view} in ${colorScheme}`);
+    }
+}
+
+const focusedId = (page) => page.evaluate(() => document.activeElement.id);
+
 const SUMMARY_ANSWER = '## Summary\n\n- **Reliable** testing across Chromium.\n- Fast feedback loop.';
 
 describe('Nova Safari extension Playwright E2E', () => {
@@ -159,10 +189,12 @@ describe('Nova Safari extension Playwright E2E', () => {
 
     beforeEach(() => {
         strayRequests = [];
+        browserDialogs = [];
     });
 
     afterEach(() => {
         assert.deepEqual(strayRequests, []);
+        assert.deepEqual(browserDialogs, []);
     });
 
     it('newtab: welcome API-key setup -> Save & Start -> search input visible', async () => {
@@ -170,7 +202,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         const page = await context.newPage();
 
         await page.goto(`${baseUrl}/newtab.html`);
-        await page.waitForSelector('.api-key-prompt');
+        await page.waitForSelector('#apiKeyDialog[open]');
         await page.fill('#apiKeyInput', 'pplx-e2e-newtab-key');
         await Promise.all([
             page.waitForNavigation(),
@@ -178,7 +210,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         ]);
 
         await page.waitForSelector('#searchInput');
-        await eventually(async () => assert.equal(await page.locator('.api-key-prompt').count(), 0));
+        await eventually(async () => assert.equal(await page.locator('#apiKeyDialog').isVisible(), false));
         await eventually(async () => assert.equal(await page.locator('#searchInput').isVisible(), true));
 
         await context.close();
@@ -221,20 +253,10 @@ describe('Nova Safari extension Playwright E2E', () => {
         });
         const page = await context.newPage();
 
-        const promptReplies = [
-            'https://playwright.dev',
-            'Playwright',
-            'QA Bookmarks',
-            '🔬'
-        ];
-        page.on('dialog', async (dialog) => {
-            const reply = promptReplies.shift() ?? '';
-            await dialog.accept(reply);
-        });
-
         await page.goto(`${baseUrl}/newtab.html`);
 
         await page.click('#addFavorite');
+        await submitForm(page, { 'Website address': 'https://playwright.dev', Name: 'Playwright' }, 'Add');
         await page.waitForSelector('.favorite-item[href="https://playwright.dev"]');
         await eventually(async () => assert.equal(
             await page.locator('.favorite-item[href="https://playwright.dev"] .favorite-title').textContent(),
@@ -242,6 +264,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         ));
 
         await page.click('#addCollection');
+        await submitForm(page, { Name: 'QA Bookmarks', 'Emoji icon': '🔬' }, 'Create');
         const researchCard = page.locator('.collection-card', { hasText: 'QA Bookmarks' });
         await researchCard.waitFor();
 
@@ -286,6 +309,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.goto(`${baseUrl}/popup.html`);
         await page.click('#settingsBtn');
         await page.click('#clearHistory');
+        await submitForm(page, {}, 'Clear History');
         await eventually(async () => assert.equal(await page.locator('#clearHistory').textContent(), 'Cleared!'));
 
         await page.goto(`${baseUrl}/newtab.html`);
@@ -464,26 +488,16 @@ describe('Nova Safari extension Playwright E2E', () => {
         });
         const page = await context.newPage();
 
-        const alerts = [];
-        const promptReplies = ['javascript:alert(1)', 'https://nova.example', 'Nova Home'];
-        page.on('dialog', async (dialog) => {
-            if (dialog.type() === 'alert') {
-                alerts.push(dialog.message());
-                await dialog.accept();
-            } else {
-                await dialog.accept(promptReplies.shift() ?? '');
-            }
-        });
-
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.goto(`${baseUrl}/newtab.html`);
         await page.click('#addFavorite');
-        await eventually(() => assert.equal(alerts.length, 1));
-        await eventually(() => assert.match(alerts[0], /valid http:\/\/ or https:\/\//i));
+        await submitForm(page, { 'Website address': 'javascript:alert(1)' }, 'Add');
+        await eventually(async () => assert.match(await page.getByRole('alert').textContent(), /starts with http:\/\/ or https:\/\//));
+        await page.getByRole('button', { name: 'Cancel' }).click();
         await eventually(async () => assert.equal(await page.locator('.favorite-item[data-id]').count(), 1));
 
         await page.click('#editFavorites');
-        await page.click('.favorite-item[data-id="501"] .delete-favorite');
+        await page.getByRole('button', { name: 'Delete Docs' }).click();
         await page.waitForFunction(() => document.querySelectorAll('.favorite-item[data-id]').length === 0);
         await eventually(async () => assert.equal(await page.locator('.favorite-item[data-id]').count(), 0));
         await eventually(async () => assert.equal(await page.locator('#addFavorite').isVisible(), true));
@@ -493,6 +507,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         await eventually(async () => assert.equal(await page.locator('#addFavorite').isVisible(), true));
 
         await page.click('#addFavorite');
+        await submitForm(page, { 'Website address': 'https://nova.example', Name: 'Nova Home' }, 'Add');
         await page.waitForSelector('.favorite-item[href="https://nova.example"]');
         await eventually(async () => assert.equal(await page.locator('.favorite-item[href="https://nova.example"] .favorite-title').textContent(), 'Nova Home'));
 
@@ -509,18 +524,6 @@ describe('Nova Safari extension Playwright E2E', () => {
         });
         const page = await context.newPage();
 
-        const alerts = [];
-        page.on('dialog', async (dialog) => {
-            if (dialog.type() === 'prompt') {
-                await dialog.accept('1');
-            } else if (dialog.type() === 'confirm') {
-                await dialog.accept();
-            } else {
-                alerts.push(dialog.message());
-                await dialog.accept();
-            }
-        });
-
         await page.goto(`${baseUrl}/newtab.html`);
         await eventually(async () => assert.equal(await page.locator('#searchInput').getAttribute('placeholder'), 'Ask AI anything...'));
 
@@ -529,12 +532,13 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.waitForSelector('#resultsSection .add-to-collection');
 
         await page.click('#resultsSection .add-to-collection');
+        await page.getByRole('dialog').getByRole('button', { name: 'Research' }).click();
         await page.waitForFunction(
-            () => document.querySelector('.collection-card[data-collection-id="701"] .collection-count')?.textContent === '1 items'
+            () => document.querySelector('.collection-card[data-collection-id="701"] .collection-count')?.textContent === '1 item'
         );
         await eventually(async () => assert.equal(
             await page.locator('.collection-card[data-collection-id="701"] .collection-count').textContent(),
-            '1 items'
+            '1 item'
         ));
 
         await page.click('.collection-card[data-collection-id="701"]');
@@ -931,5 +935,345 @@ describe('Nova Safari extension Playwright E2E', () => {
         assert.equal(opened.length, 4);
 
         await context.close();
+    });
+
+    const RESEARCH = { id: 801, name: 'Research', icon: '🔬', count: 0, queries: [] };
+    const READING = { id: 802, name: 'Reading', icon: '📚', count: 1, queries: [{ text: 'tide tables', timestamp: '2026-01-02T00:00:00.000Z' }] };
+    const collectionContext = () => createExtensionContext(browserInstance, {
+        initialLocalStorage: { searchMode: 'ai', collections: [RESEARCH, READING] },
+        initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
+    });
+
+    it('newtab: an active collection survives reopening its dialog and ends with a reload', async () => {
+        const context = await collectionContext();
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        const chip = page.locator('.active-collection');
+
+        await page.click('#collection-801');
+        await page.getByRole('button', { name: 'Search into this collection' }).click();
+        assert.match(await chip.textContent(), /Research/);
+
+        await page.click('#collection-801');
+        await page.click('#closeCollectionBtn');
+        assert.match(await chip.textContent(), /Research/);
+
+        await page.reload();
+        await page.waitForSelector('#collection-801');
+        assert.equal(await chip.count(), 0);
+        await context.close();
+    });
+
+    it('newtab: the whole collection flow works with Tab, Enter and Escape only', async () => {
+        const context = await collectionContext();
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.waitForSelector('#collection-801');
+        const tabTo = async (name) => {
+            for (let i = 0; i < 60; i += 1) {
+                const current = await page.evaluate(() => {
+                    const el = document.activeElement;
+                    return el.id || el.getAttribute('aria-label') || el.textContent.trim();
+                });
+                if (current.includes(name)) return;
+                await page.keyboard.press('Tab');
+            }
+            assert.fail(`Could not reach ${name} with Tab`);
+        };
+        const press = async (name) => {
+            await tabTo(name);
+            await page.keyboard.press('Enter');
+        };
+        const search = async (query, count) => {
+            await eventually(async () => assert.equal(await focusedId(page), 'searchInput'));
+            await page.keyboard.press('ControlOrMeta+A');
+            await page.keyboard.type(query);
+            await page.keyboard.press('Enter');
+            await eventually(() => assert.equal(context.providerRequests.length, count));
+            assert.equal(context.providerRequests.at(-1).body.input, query);
+            await page.locator('.result-card h2', { hasText: query }).waitFor();
+        };
+
+        // Create
+        await press('addCollection');
+        await page.keyboard.type('Boats');
+        await page.keyboard.press('Enter');
+        const card = page.locator('.collection-card', { hasText: 'Boats' });
+        await card.waitFor();
+        const cardId = await card.getAttribute('id');
+        await eventually(async () => assert.equal(await focusedId(page), 'addCollection'));
+
+        // Escape closes the dialog and goes back to the card
+        await page.keyboard.press('Shift+Tab');
+        await press(cardId);
+        await page.locator('#collectionModal[open]').waitFor();
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('#collectionModal').isVisible(), false);
+        assert.equal(await focusedId(page), cardId);
+
+        // Activate, and search twice
+        await page.keyboard.press('Enter');
+        await press('Search into this collection');
+        await search('sail shapes', 1);
+        await search('knot types', 2);
+        await eventually(async () => assert.match(await card.textContent(), /2 items/));
+
+        // Rerun a saved search
+        await press(cardId);
+        assert.deepEqual(await page.locator('#collectionContent .query-text').allTextContents(), ['knot types', 'sail shapes']);
+        await press('sail shapes');
+        await eventually(() => assert.equal(context.providerRequests.length, 3));
+        assert.equal(context.providerRequests[2].body.input, 'sail shapes');
+        await page.locator('.result-card h2', { hasText: 'sail shapes' }).waitFor();
+        await eventually(async () => assert.match(await card.textContent(), /2 items/));
+
+        // Stop, and the next search is not saved
+        await press('Stop saving searches to Boats');
+        assert.equal(await page.locator('.active-collection').count(), 0);
+        await search('harbor fees', 4);
+        await page.reload();
+        await card.waitFor();
+        assert.match(await card.textContent(), /2 items/);
+        await context.close();
+    });
+
+    it('newtab: a web search saves to the active collection before leaving the page', async () => {
+        const context = await collectionContext();
+        await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.click('#searchModeToggle');
+        await page.click('#collection-801');
+        await page.getByRole('button', { name: 'Search into this collection' }).click();
+        await page.keyboard.type('chart datum');
+        await page.keyboard.press('Enter');
+        await page.waitForURL('https://www.google.com/search?q=chart%20datum');
+
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.click('#collection-801');
+        assert.deepEqual(await page.locator('#collectionContent .query-text').allTextContents(), ['chart datum']);
+        await context.close();
+    });
+
+    it('newtab: Undo puts a favorite and a collection back where they were', async () => {
+        const favorites = ['Ant', 'Bee', 'Cat'].map((title, i) => ({ id: 900 + i, title, url: `https://${title.toLowerCase()}.example` }));
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: { favorites, collections: [RESEARCH, READING] },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
+        });
+        const page = await context.newPage();
+        await page.clock.install();
+        await page.goto(`${baseUrl}/newtab.html`);
+        const titles = () => page.locator('.favorite-item[data-id] .favorite-title').allTextContents();
+        const stored = (key) => page.evaluate(async (name) => (await browser.storage.local.get([name]))[name], key);
+        const undo = page.getByRole('button', { name: 'Undo' });
+
+        // Two quick deletes: Undo covers the latest only
+        await page.click('#editFavorites');
+        await page.getByRole('button', { name: 'Delete Ant' }).click();
+        await page.getByRole('button', { name: 'Delete Bee' }).click();
+        await eventually(async () => assert.deepEqual(await titles(), ['Cat']));
+        assert.equal(await undo.count(), 1);
+        await undo.click();
+        await eventually(async () => assert.deepEqual(await titles(), ['Bee', 'Cat']));
+        assert.deepEqual(await stored('favorites'), favorites.slice(1));
+        assert.equal(await focusedId(page), 'favorite-901');
+
+        // A toast that runs out leaves the deletion in place
+        await page.getByRole('button', { name: 'Delete Cat' }).click();
+        await undo.waitFor();
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => document.activeElement.blur());
+        await page.clock.fastForward(9000);
+        await undo.waitFor({ state: 'detached' });
+        await page.reload();
+        await eventually(async () => assert.deepEqual(await titles(), ['Bee']));
+
+        // The toast stays usable over the dialog the delete happened in
+        await page.click('#manageCollections');
+        await page.getByRole('button', { name: 'Delete Research' }).click();
+        await eventually(async () => assert.deepEqual((await stored('collections')).map((c) => c.id), [802]));
+        await undo.click();
+        await eventually(async () => assert.deepEqual(await stored('collections'), [RESEARCH, READING]));
+        assert.equal(await focusedId(page), 'delete-collection-801');
+        await context.close();
+    });
+
+    it('popup: Undo puts a summary back, and history is cleared only after a yes', async () => {
+        const savedSummaries = ['One', 'Two', 'Three'].map((title, i) => ({
+            id: `sum-${i}`, title, url: `https://${title.toLowerCase()}.example/`, summary: `${title} text`, createdAt: '2026-01-02T00:00:00.000Z'
+        }));
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: { savedSummaries, searchHistory: ['tides', 'knots'] }
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/popup.html`);
+        const stored = (key) => page.evaluate(async (name) => (await browser.storage.local.get([name]))[name], key);
+
+        await page.getByRole('button', { name: 'Delete Two' }).click();
+        await eventually(async () => assert.equal(await page.locator('.saved-summary-item').count(), 2));
+        await page.getByRole('button', { name: 'Undo' }).click();
+        await eventually(async () => assert.deepEqual(await page.locator('.saved-summary-title').allTextContents(), ['One', 'Two', 'Three']));
+        assert.deepEqual(await stored('savedSummaries'), savedSummaries);
+
+        await page.click('#settingsBtn');
+        await page.click('#clearHistory');
+        await page.getByRole('button', { name: 'Cancel' }).click();
+        await eventually(async () => assert.equal(await focusedId(page), 'clearHistory'));
+        assert.deepEqual(await stored('searchHistory'), ['tides', 'knots']);
+
+        await page.click('#clearHistory');
+        await page.keyboard.press('Escape');
+        await eventually(async () => assert.equal(await page.getByRole('dialog', { name: 'Clear search history?' }).count(), 0));
+        assert.deepEqual(await stored('searchHistory'), ['tides', 'knots']);
+
+        await page.click('#clearHistory');
+        await submitForm(page, {}, 'Clear History');
+        await eventually(async () => assert.equal(await stored('searchHistory'), undefined));
+        await context.close();
+    });
+
+    it('newtab: key setup can be skipped, and AI search asks for a key again', async () => {
+        const context = await createExtensionContext(browserInstance, { initialLocalStorage: { searchMode: 'ai' } });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        const setup = page.getByRole('dialog', { name: 'Welcome to Nova' });
+        await setup.waitFor();
+        assert.equal(await focusedId(page), 'apiKeyInput');
+        await page.keyboard.press('Enter');
+        await eventually(async () => assert.match(await page.locator('#apiKeyProblem').textContent(), /Enter an API key/));
+        await page.getByRole('button', { name: 'Not Now' }).click();
+
+        await page.reload();
+        await page.waitForSelector('#searchInput');
+        await page.waitForTimeout(200);
+        assert.equal(await setup.isVisible(), false);
+        await page.fill('#searchInput', 'why is the sea salty');
+        await page.press('#searchInput', 'Enter');
+        await setup.waitFor();
+        assert.equal(context.providerRequests.length, 0);
+        await context.close();
+    });
+
+    it('newtab: every view is accessible in light and dark, and fits narrow and wide windows', async () => {
+        const long = 'A-very-long-unbroken-title-'.repeat(8);
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: {
+                searchMode: 'ai',
+                favorites: [{ id: 1, title: long, url: `https://long.example/${long}` }, { id: 2, title: 'مرحبا بالعالم', url: 'https://rtl.example', icon: '🌍' }],
+                collections: [{ ...RESEARCH, name: long }, READING],
+                frequentlyVisited: [{ url: `https://long.example/${long}`, title: long, visits: 3 }]
+            },
+            perplexityAnswer: `**Answer** ${long}`
+        });
+        const page = await context.newPage();
+        const assertFits = async (view) => {
+            for (const width of [390, 1024, 1440]) {
+                await page.setViewportSize({ width, height: 800 });
+                const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+                assert.ok(overflow <= 0, `${view} is ${overflow}px too wide at ${width}`);
+            }
+        };
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.getByRole('dialog', { name: 'Welcome to Nova' }).waitFor();
+        await assertAccessible(page, 'key setup');
+        await page.fill('#apiKeyInput', 'pplx-synthetic');
+        await page.click('#saveApiKeyBtn');
+        await page.waitForFunction(() => !document.getElementById('apiKeyDialog').open && document.getElementById('collection-801'));
+
+        await assertAccessible(page, 'new tab');
+        await assertFits('new tab');
+        await page.fill('#searchInput', long);
+        await page.press('#searchInput', 'Enter');
+        await page.waitForSelector('.result-card');
+        await assertAccessible(page, 'answer');
+        await assertFits('answer');
+
+        await page.click('#editFavorites');
+        await page.click('#collection-801');
+        await page.getByRole('button', { name: 'Search into this collection' }).click();
+        await assertAccessible(page, 'active collection and favorite editing');
+        await assertFits('active collection');
+        await page.click('#collection-802');
+        await assertAccessible(page, 'collection dialog');
+        await page.click('#closeCollectionBtn');
+        await page.click('#manageCollections');
+        await page.getByRole('button', { name: 'Delete Reading' }).click();
+        await page.getByRole('button', { name: 'Undo' }).waitFor();
+        await assertAccessible(page, 'manage collections with a toast');
+        await page.getByRole('button', { name: 'New Collection' }).last().click();
+        await assertAccessible(page, 'new collection form');
+        await context.close();
+    });
+
+    it('newtab: a failed search is announced as an error in plain words', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: { searchMode: 'ai' },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
+        });
+        await context.route('https://api.perplexity.ai/**', (route) => route.abort('internetdisconnected'));
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.waitForSelector('[role="status"] #loadingContainer', { state: 'attached' });
+        await page.fill('#searchInput', 'tides');
+        await page.press('#searchInput', 'Enter');
+        await eventually(async () => assert.match(await page.locator('.result-error[role="alert"]').textContent(), /Can't reach Perplexity/));
+        await assertAccessible(page, 'error');
+        await context.close();
+    });
+
+    it('popup: every view is accessible in light and dark, and dialogs manage focus', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: { savedSummaries: [{ id: 'a', title: 'Saved', url: 'https://a.example/', summary: 'Text', createdAt: '2026-01-02T00:00:00.000Z' }] },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            perplexityAnswer: SUMMARY_ANSWER
+        });
+        const page = await context.newPage();
+        await page.setViewportSize({ width: 350, height: 500 });
+        await page.goto(`${baseUrl}/popup.html`);
+        await page.waitForSelector('.saved-summary-item');
+        await assertAccessible(page, 'popup');
+        await page.fill('#aiQuery', 'What does this page say?');
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#summaryContainer', { state: 'visible' });
+        await page.click('#saveSummaryBtn');
+        await eventually(async () => assert.equal(await page.locator('#saveSummaryBtn').textContent().then((t) => t.trim()), 'Saved'));
+        await assertAccessible(page, 'popup answer');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= 350), true);
+
+        // Settings takes focus, keeps it, closes on Escape and gives it back
+        await page.focus('#settingsBtn');
+        await page.keyboard.press('Enter');
+        const settings = page.getByRole('dialog', { name: 'Settings' });
+        await settings.waitFor();
+        for (let i = 0; i < 15; i += 1) {
+            assert.equal(await page.evaluate(() => {
+                const el = document.activeElement;
+                return el === document.body || document.getElementById('settingsModal').contains(el);
+            }), true);
+            await page.keyboard.press('Tab');
+        }
+        assert.equal(await page.getByRole('button', { name: 'Show API key' }).getAttribute('aria-pressed'), 'false');
+        await page.locator('#newTabHelp summary').click();
+        await assertAccessible(page, 'settings');
+        await page.fill('#apiKey', '');
+        await page.click('#saveApiKey');
+        await eventually(async () => assert.equal(await page.locator('#settingsMessage').textContent(), 'Please enter an API key'));
+        await assertAccessible(page, 'settings with a problem');
+        await page.keyboard.press('Escape');
+        assert.equal(await settings.isVisible(), false);
+        assert.equal(await focusedId(page), 'settingsBtn');
+        await context.close();
+
+        const failing = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }, perplexityStatus: 500
+        });
+        const errorPage = await failing.newPage();
+        await errorPage.goto(`${baseUrl}/popup.html`);
+        assert.equal(await errorPage.locator('[role="status"] #loadingState').count(), 1);
+        await errorPage.click('#summarizeBtn');
+        await eventually(async () => assert.match(await errorPage.locator('[role="alert"] #errorMessage').textContent(), /unavailable/));
+        await assertAccessible(errorPage, 'popup error');
+        await failing.close();
     });
 });
