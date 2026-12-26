@@ -9,7 +9,7 @@ Nova ("we", "our", or "the app") is committed to protecting your privacy. This p
 Nova has no servers and no analytics. It sends data only when you search, ask a question or summarize a page, and only to the services below.
 
 ### Perplexity AI (AI answers and summaries)
-- **Searches**: when AI answers your search, Nova sends the text you typed. This happens in AI mode, and in Smart mode when Nova judges your search to be a question.
+- **Searches**: when AI answers your search, Nova sends the text you typed. This happens in AI mode. In Smart mode it happens for questions and for most searches of more than one word.
 - **Page summaries**: when you choose Summarize Page in the toolbar popup, Nova sends the page's title, its address, and up to 3,000 characters of its text.
 - **Questions in the popup**: Nova sends your question. If "Include this page" is on, it also sends the page's title, its address, and up to 2,000 characters of its text. Nova turns this on for questions that sound like they are about the page. The popup shows what will be sent, and you can change it before asking.
 - **Page addresses** are sent without sign-in details, or anything after a `?` or `#`.
