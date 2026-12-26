@@ -1,6 +1,40 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, it } from 'node:test';
-import { isSafeHttpUrl, NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
+import { buildPrompt, HOST_ENDINGS, isSafeHttpUrl, NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
+
+const addresses = JSON.parse(readFileSync(new URL('./fixtures/address-cases.json', import.meta.url), 'utf8'));
+
+describe('buildPrompt', () => {
+    const page = { title: 'Doc', url: 'https://user:pw@site.test:8443/doc?token=abc#x', text: 'Body text' };
+
+    it('sends only the scheme, host and path of a page address', () => {
+        for (const question of ['', 'What is this?']) {
+            const prompt = buildPrompt({ question, page });
+            assert.match(prompt, /^URL: https:\/\/site\.test:8443\/doc$/m);
+            assert.doesNotMatch(prompt, /user|pw|token|abc|#x/);
+            assert.match(prompt, /^Title: Doc$/m);
+            assert.match(prompt, /Body text/);
+        }
+    });
+
+    it('leaves out an address that is not on the web', () => {
+        for (const url of ['file:///Users/me/secret.html', 'about:blank', 'not a url', '', undefined]) {
+            assert.doesNotMatch(buildPrompt({ page: { ...page, url } }), /URL:|secret/);
+        }
+    });
+
+    it('sends the question alone when the page is left out', () => {
+        assert.equal(buildPrompt({ question: 'Where is Paris?' }), 'Where is Paris?');
+        assert.equal(buildPrompt({ question: 'Where is Paris?', page: null }), 'Where is Paris?');
+    });
+
+    it('limits how much page text is sent', () => {
+        const long = { ...page, text: '~'.repeat(9000) };
+        assert.equal(buildPrompt({ page: long }).match(/~/g).length, 3000);
+        assert.equal(buildPrompt({ question: 'Why?', page: long }).match(/~/g).length, 2000);
+    });
+});
 
 describe('NovaSearch', () => {
     const search = new NovaSearch();
@@ -45,17 +79,14 @@ describe('NovaSearch', () => {
         });
     });
 
-    it('detects URLs, domains, localhost, IPs, navigation phrases, and search operators as web', async () => {
+    it('sends navigation phrases, search operators and words around an address to web search', async () => {
         for (const input of [
-            'https://example.com/path',
-            'http://example.org',
-            'www.example.com',
-            'apple.com',
-            'swift.org',
-            'localhost:3000',
-            '192.168.1.1',
             'go to news',
             'open settings',
+            'open github.com',
+            'what is example.com',
+            '192.168.1.1 login',
+            'me@example.com',
             'site:apple.com swiftui',
             'filetype:pdf manual',
             'inurl:docs nova',
@@ -95,6 +126,44 @@ describe('NovaSearch', () => {
                 type: 'search',
                 url: `https://www.google.com/search?q=${encodeURIComponent(phrase)}`
             });
+        }
+    });
+
+    it('opens every address in the shared case table from Smart mode, and nothing else', async () => {
+        for (const { input, url } of addresses.cases) {
+            const result = await search.performSearch(input, 'smart');
+            assert.equal(result.type === 'navigate' ? result.url : null, url, `for "${input}"`);
+        }
+        assert.deepEqual([...HOST_ENDINGS].sort(), addresses.hostEndings.toSorted());
+        for (const ending of addresses.hostEndings) {
+            const host = `example.${ending}`;
+            assert.deepEqual(await search.performSearch(host, 'smart'), { type: 'navigate', url: `https://${host}` });
+        }
+    });
+
+    it('opens only http(s):// addresses from AI and Web modes', async () => {
+        for (const { input, url } of addresses.cases) {
+            const explicit = /^https?:\/\//i.test(input.trim()) ? url : null;
+            for (const [mode, fallback] of [['ai', 'ai'], ['web', 'search']]) {
+                const result = await search.performSearch(input, mode);
+                if (explicit) {
+                    assert.deepEqual(result, { type: 'navigate', url: explicit }, `${mode} mode for "${input}"`);
+                } else {
+                    assert.equal(result.type, fallback, `${mode} mode for "${input}"`);
+                }
+            }
+        }
+    });
+
+    it('matches question words and keywords as whole words', () => {
+        for (const word of ['dominos', 'howitzer', 'whatsapp', 'candle', 'helpdesk', 'guidewire']) {
+            assert.equal(search.determineSearchType(word, 'smart'), 'web', `for ${word}`);
+        }
+        for (const term of ['Node.js', 'v1.2.3', 'README.md']) {
+            assert.equal(search.determineSearchType(term, 'smart'), 'web', `for ${term}`);
+        }
+        for (const question of ['who owns github.com?', 'is github.com?', 'how do magnets work', "what's a quark", 'do', 'swift tutorial', 'help']) {
+            assert.equal(search.determineSearchType(question, 'smart'), 'ai', `for ${question}`);
         }
     });
 
@@ -281,6 +350,27 @@ describe('NovaStorage', () => {
 
         const remaining = await storage.deleteCollection(reading.id);
         assert.equal(remaining.some(c => c.id === reading.id), false);
+    });
+
+    it('puts removed favorites and collections back in place, once', async () => {
+        const favorites = [1, 2, 3].map(id => ({ id, title: `Site ${id}`, url: `https://${id}.example` }));
+        await storage.saveFavorites(favorites);
+        await storage.removeFavorite(2);
+        assert.deepEqual(await storage.restoreFavorite(favorites[1], 1), favorites);
+        assert.deepEqual(await storage.restoreFavorite(favorites[1], 1), favorites);
+
+        const collections = await storage.getCollections();
+        await storage.deleteCollection(collections[0].id);
+        assert.deepEqual(await storage.restoreCollection(collections[0], 0), collections);
+        assert.deepEqual(await storage.getCollections(), collections);
+    });
+
+    it('moves a repeated query to the top of its collection instead of adding it twice', async () => {
+        const [{ id }] = await storage.getCollections();
+        for (const query of ['tides', 'knots', 'tides']) await storage.addToCollection(id, query);
+        const collection = (await storage.getCollections()).find(c => c.id === id);
+        assert.deepEqual(collection.queries.map(q => q.text), ['tides', 'knots']);
+        assert.equal(collection.count, 2);
     });
 
     it('tracks visits sorted by frequency, extracts domain fallback, and caps at 20 sites', async () => {

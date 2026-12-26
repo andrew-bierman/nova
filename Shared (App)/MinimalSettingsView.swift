@@ -8,17 +8,10 @@
 import SwiftUI
 
 struct MinimalSettingsView: View {
-    @AppStorage("nova_check_for_updates") private var checkForUpdates = true
-    @AppStorage("nova_launch_at_login") private var launchAtLogin = false
+    @StateObject private var extensionStatus = ExtensionStatus()
     
     var body: some View {
         Form {
-            Section("General") {
-                Toggle("Check for updates automatically", isOn: $checkForUpdates)
-                Toggle("Launch at login", isOn: $launchAtLogin)
-                    .disabled(true) // Not implemented for simplicity
-            }
-            
             Section("About") {
                 HStack {
                     Text("Version")
@@ -30,11 +23,11 @@ struct MinimalSettingsView: View {
                 HStack {
                     Text("Safari Extension")
                     Spacer()
-                    Text("Enabled")
-                        .foregroundColor(.green)
+                    Label(extensionStatus.state.title, systemImage: extensionStatus.state.symbol)
+                        .foregroundColor(extensionStatus.state.color)
                 }
                 
-                Link("Privacy Policy", destination: URL(string: "https://biermancollective.com/privacy")!)
+                Link("Privacy Policy", destination: URL(string: AppConfig.shared.urls.privacyPolicy)!)
                     .foregroundColor(.accentColor)
                 
                 Link("Support", destination: URL(string: "https://github.com/andrew-bierman/nova/issues")!)
@@ -43,9 +36,10 @@ struct MinimalSettingsView: View {
         }
         .formStyle(.grouped)
         #if os(macOS)
-        .frame(width: 450, height: 300)
+        .frame(width: 450, height: 220)
         #endif
         .navigationTitle("Nova Settings")
+        .task { await extensionStatus.refresh() }
     }
 }
 

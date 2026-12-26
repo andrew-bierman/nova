@@ -25,8 +25,10 @@ export class NovaApp {
         this.favorites = [];
         /** @type {VisitedSite[]} Frequently visited sites */
         this.frequentlyVisited = [];
-        /** @type {number|null} Currently active collection ID */
-        this.currentCollection = null;
+        /** @type {number|null} Collection that searches are saved to, until the page closes */
+        this.activeCollectionId = null;
+        /** Whether favorites show their delete buttons */
+        this.editingFavorites = false;
         
         // Initialize shared utilities
         /** @type {NovaSearch} Search utility instance */
@@ -45,6 +47,7 @@ export class NovaApp {
         await this.loadData();
         this.render();
         this.attachEventListeners();
+        this.refreshSites();
         this.checkAPIKey();
     }
 
@@ -83,12 +86,12 @@ export class NovaApp {
         app.innerHTML = `
             <header class="header">
                 <div class="logo">
-                    <svg class="logo-icon" viewBox="0 0 24 24" fill="none">
+                    <svg aria-hidden="true" class="logo-icon" viewBox="0 0 24 24" fill="none">
                         <path d="M12 2L13.5 7.5L19 9L13.5 10.5L12 16L10.5 10.5L5 9L10.5 7.5L12 2Z" fill="currentColor"/>
                         <path d="M18 16L18.75 18.25L21 19L18.75 19.75L18 22L17.25 19.75L15 19L17.25 18.25L18 16Z" fill="currentColor" opacity="0.7"/>
                         <path d="M6 16L6.75 18.25L9 19L6.75 19.75L6 22L5.25 19.75L3 19L5.25 18.25L6 16Z" fill="currentColor" opacity="0.7"/>
                     </svg>
-                    <span class="logo-text">Nova</span>
+                    <h1 class="logo-text">Nova</h1>
                 </div>
                 <p class="tagline">AI-powered search at your fingertips</p>
             </header>
@@ -97,19 +100,20 @@ export class NovaApp {
                 <div class="search-container">
                     <div class="search-wrapper">
                         <div class="search-input-group">
-                            <svg class="search-icon" viewBox="0 0 20 20" fill="currentColor">
+                            <svg aria-hidden="true" class="search-icon" viewBox="0 0 20 20" fill="currentColor">
                                 <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/>
                             </svg>
                             <input 
                                 type="text" 
                                 class="search-input" 
                                 id="searchInput" 
+                                aria-label="Search or ask a question"
                                 placeholder="${this.escapeHtml(this.getSearchPlaceholder())}"
                                 autocomplete="off"
                                 autofocus
                             >
-                            <button class="search-mode-toggle ${this.searchMode === 'ai' ? 'active' : ''}" id="searchModeToggle">
-                                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                            <button class="search-mode-toggle ${this.searchMode === 'ai' ? 'active' : ''}" id="searchModeToggle" type="button" aria-label="Search mode: ${this.getSearchModeLabel()}">
+                                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
                                     <path d="M8 2L9 5L12 6L9 7L8 10L7 7L4 6L7 5L8 2Z"/>
                                 </svg>
                                 <span>${this.getSearchModeLabel()}</span>
@@ -118,35 +122,36 @@ export class NovaApp {
                     </div>
                 </div>
                 
+                <div id="activeCollection" role="status"></div>
+
                 <div class="quick-actions" id="quickActions">
                     ${this.renderQuickActions()}
                 </div>
             </section>
 
-            <div id="loadingContainer" class="loading-container" style="display: none;">
-                <div class="loading-spinner"></div>
-                <p class="loading-text">Searching...</p>
+            <div role="status">
+                <div id="loadingContainer" class="loading-container" style="display: none;">
+                    <div class="loading-spinner"></div>
+                    <p class="loading-text">Searching...</p>
+                </div>
             </div>
             
             <div id="resultsSection" class="results-section"></div>
 
-            ${this.renderFavorites()}
-            ${this.renderFrequentlyVisited()}
-            ${this.renderCollections()}
-            
-            <div id="collectionModal" class="modal" style="display: none;">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <h2 id="collectionTitle">Collection</h2>
-                        <button class="modal-close" id="closeCollectionBtn">×</button>
-                    </div>
-                    <div id="collectionContent" class="modal-body"></div>
-                </div>
-            </div>
+            <div id="siteSections"></div>
         `;
-        
-        // Store reference for modal access
-        window.app = this;
+    }
+
+    /**
+     * Redraws favorites, frequent sites and collections, leaving the search and its answer alone
+     * @returns {void}
+     */
+    refreshSites() {
+        keepFocus(() => {
+            document.getElementById('siteSections').innerHTML =
+                this.renderFavorites() + this.renderFrequentlyVisited() + this.renderCollections();
+        });
+        this.attachSiteListeners();
     }
 
     /**
@@ -158,28 +163,31 @@ export class NovaApp {
             <section class="favorites-section">
                 <div class="section-header">
                     <h2 class="section-title">Favorites</h2>
-                    ${this.favorites.length > 0 ? '<button class="section-action" id="editFavorites">Edit</button>' : ''}
+                    ${this.favorites.length > 0 ? `<button type="button" class="section-action" id="editFavorites">${this.editingFavorites ? 'Done' : 'Edit'}</button>` : ''}
                 </div>
-                <div class="favorites-grid">
+                <div class="favorites-grid ${this.editingFavorites ? 'edit-mode' : ''}">
                     ${this.favorites.slice(0, 12).map(fav => {
                         const safeHref = this.safeUrl(fav.url);
                         const domain = this.extractDomain(safeHref);
                         const title = fav.title || domain;
                         return `
-                        <a href="${this.escapeHtml(safeHref)}" class="favorite-item" data-id="${this.escapeHtml(fav.id)}">
+                        <div class="favorite-cell">
+                        <a href="${this.escapeHtml(safeHref)}" class="favorite-item" id="favorite-${this.escapeHtml(fav.id)}" data-id="${this.escapeHtml(fav.id)}">
                             <div class="favorite-icon">
                                 ${fav.icon ? 
                                     `<span class="emoji-icon">${this.escapeHtml(fav.icon)}</span>` : 
-                                    `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64" alt="${this.escapeHtml(title)}">`
+                                    `<span class="site-initial" aria-hidden="true">${this.escapeHtml(this.siteInitial(title))}</span>`
                                 }
                             </div>
-                            <div class="favorite-title">${this.escapeHtml(title)}</div>
+                            <div class="favorite-title" dir="auto">${this.escapeHtml(title)}</div>
                         </a>
+                        ${this.editingFavorites ? `<button type="button" class="delete-favorite" data-id="${this.escapeHtml(fav.id)}" aria-label="Delete ${this.escapeHtml(title)}">×</button>` : ''}
+                        </div>
                     `;
                     }).join('')}
-                    <button class="favorite-item add-favorite" id="addFavorite">
+                    <button type="button" class="favorite-item add-favorite" id="addFavorite">
                         <div class="favorite-icon">
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.3">
+                            <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" opacity="0.3">
                                 <path d="M12 4v16m8-8H4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                             </svg>
                         </div>
@@ -209,15 +217,12 @@ export class NovaApp {
                         const safeHref = this.safeUrl(site.url);
                         const domain = this.extractDomain(safeHref);
                         const title = site.title || domain;
-                        const fallbackInitial = (title.trim().charAt(0) || '?').toUpperCase();
                         return `
                         <a href="${this.escapeHtml(safeHref)}" class="site-preview" data-url="${this.escapeHtml(safeHref)}">
                             <div class="site-preview-image">
-                                <img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128" 
-                                     alt="${this.escapeHtml(title)}">
-                                <div class="site-preview-fallback">${this.escapeHtml(fallbackInitial)}</div>
+                                <span class="site-initial" aria-hidden="true">${this.escapeHtml(this.siteInitial(title))}</span>
                             </div>
-                            <div class="site-preview-title">${this.escapeHtml(title)}</div>
+                            <div class="site-preview-title" dir="auto">${this.escapeHtml(title)}</div>
                             <div class="site-preview-url">${this.escapeHtml(domain)}</div>
                         </a>
                     `;
@@ -236,31 +241,40 @@ export class NovaApp {
             <section class="collections-section">
                 <div class="section-header">
                     <h2 class="section-title">Collections</h2>
-                    <button class="section-action" id="manageCollections">Manage</button>
+                    <button type="button" class="section-action" id="manageCollections">Manage</button>
                 </div>
                 <div class="collections-grid">
-                    ${this.collections.map(collection => `
-                        <div class="collection-card" data-collection-id="${this.escapeHtml(collection.id)}">
-                            <div class="collection-header">
-                                <div class="collection-icon">${this.escapeHtml(collection.icon)}</div>
-                                <div class="collection-info">
-                                    <div class="collection-name">${this.escapeHtml(collection.name)}</div>
-                                    <div class="collection-count">${Number(collection.count) || 0} items</div>
-                                </div>
-                            </div>
-                        </div>
-                    `).join('')}
-                    <div class="collection-card add-collection" id="addCollection">
-                        <div class="collection-header">
-                            <div class="collection-icon">+</div>
-                            <div class="collection-info">
-                                <div class="collection-name">New Collection</div>
-                            </div>
-                        </div>
-                    </div>
+                    ${this.collections.map(collection => {
+                        const active = collection.id === this.activeCollectionId;
+                        return `
+                        <button type="button" class="collection-card ${active ? 'active' : ''}" id="collection-${this.escapeHtml(collection.id)}" data-collection-id="${this.escapeHtml(collection.id)}">
+                            <span class="collection-icon" aria-hidden="true">${this.escapeHtml(collection.icon)}</span>
+                            <span class="collection-info">
+                                <span class="collection-name" dir="auto">${this.escapeHtml(collection.name)}</span>
+                                <span class="collection-count">${this.countLabel(collection)}</span>
+                                ${active ? '<span class="collection-active">Saving searches here</span>' : ''}
+                            </span>
+                        </button>
+                    `;
+                    }).join('')}
+                    <button type="button" class="collection-card add-collection" id="addCollection">
+                        <span class="collection-icon" aria-hidden="true">+</span>
+                        <span class="collection-info">
+                            <span class="collection-name">New Collection</span>
+                        </span>
+                    </button>
                 </div>
             </section>
         `;
+    }
+
+    /**
+     * @param {Collection} collection
+     * @returns {string} How many searches a collection holds
+     */
+    countLabel(collection) {
+        const count = Number(collection.count) || 0;
+        return count === 1 ? '1 item' : `${count} items`;
     }
 
     /**
@@ -280,7 +294,7 @@ export class NovaApp {
             : suggestions;
         
         return recentOrSuggestions.map(item => 
-            `<button class="quick-action" data-query="${this.escapeHtml(item)}">${this.escapeHtml(this.truncate(item, 25))}</button>`
+            `<button type="button" class="quick-action" dir="auto" data-query="${this.escapeHtml(item)}">${this.escapeHtml(this.truncate(item, 25))}</button>`
         ).join('');
     }
 
@@ -315,61 +329,31 @@ export class NovaApp {
             });
         });
 
-        // Collections
-        document.querySelectorAll('.collection-card:not(.add-collection)').forEach(card => {
-            card.addEventListener('click', (e) => {
-                const collectionId = parseInt(e.currentTarget.dataset.collectionId);
-                this.openCollection(collectionId);
-            });
-        });
-
-        document.getElementById('addCollection')?.addEventListener('click', () => {
-            this.createNewCollection();
-        });
-
-        // Favorites
-        document.getElementById('editFavorites')?.addEventListener('click', () => {
-            this.toggleEditFavorites();
-        });
-
-        document.getElementById('addFavorite')?.addEventListener('click', () => {
-            this.addNewFavorite();
-        });
-
-        // Collection management
-        document.getElementById('manageCollections')?.addEventListener('click', () => {
-            this.manageCollections();
-        });
-
-        // Modal close handlers
         document.getElementById('closeCollectionBtn')?.addEventListener('click', () => {
-            this.closeCollectionModal();
+            document.getElementById('collectionModal').close();
         });
+        this.attachAPIKeyListeners();
+    }
 
-        // Close modal on backdrop click
-        document.getElementById('collectionModal')?.addEventListener('click', (e) => {
-            if (e.target.id === 'collectionModal') {
-                this.closeCollectionModal();
-            }
+    /**
+     * Attaches event listeners to favorites, frequent sites and collections
+     * @returns {void}
+     */
+    attachSiteListeners() {
+        document.querySelectorAll('.collection-card[data-collection-id]').forEach(card => {
+            card.addEventListener('click', () => this.openCollection(Number(card.dataset.collectionId)));
         });
+        document.getElementById('addCollection')?.addEventListener('click', () => this.createNewCollection());
+        document.getElementById('manageCollections')?.addEventListener('click', () => this.manageCollections());
 
-        // Hide broken site preview favicons and reveal fallback initial without inline onerror
-        document.querySelectorAll('.site-preview-image img').forEach(img => {
-            const revealFallback = () => {
-                img.style.display = 'none';
-                const fallback = img.parentElement?.querySelector('.site-preview-fallback');
-                if (fallback) {
-                    fallback.style.display = 'block';
-                }
-            };
-            img.addEventListener('error', revealFallback);
-            if (img.complete && img.naturalWidth === 0) {
-                revealFallback();
-            }
+        document.getElementById('editFavorites')?.addEventListener('click', () => this.toggleEditFavorites());
+        document.getElementById('addFavorite')?.addEventListener('click', () => this.addNewFavorite());
+        document.querySelectorAll('.delete-favorite').forEach(button => {
+            button.addEventListener('click', () => this.deleteFavorite(Number(button.dataset.id)));
         });
 
         // Track site visits
-        document.querySelectorAll('a[href]').forEach(link => {
+        document.querySelectorAll('#siteSections a[href]').forEach(link => {
             link.addEventListener('click', (e) => {
                 const url = e.currentTarget.href;
                 const title = e.currentTarget.querySelector('.favorite-title')?.textContent || 
@@ -394,6 +378,7 @@ export class NovaApp {
         const toggle = document.getElementById('searchModeToggle');
         toggle.classList.toggle('active', this.searchMode === 'ai');
         toggle.querySelector('span').textContent = this.getSearchModeLabel();
+        toggle.setAttribute('aria-label', `Search mode: ${this.getSearchModeLabel()}`);
         
         const input = document.getElementById('searchInput');
         input.placeholder = this.getSearchPlaceholder();
@@ -442,27 +427,24 @@ export class NovaApp {
         
         this.isLoading = true;
         this.showLoading();
+        // The person may pick another collection before a slow answer arrives
+        const collectionId = this.activeCollectionId;
         
         try {
             const result = await this.search.performSearch(query, this.searchMode);
             
-            if (result.type === 'navigate' || result.type === 'search') {
+            if (result.type === 'ai') {
+                if (await this.performAISearch(query)) {
+                    await this.recordSearch(query, collectionId);
+                }
+            } else {
                 if (!isSafeHttpUrl(result.url)) {
                     throw new Error('Blocked unsafe navigation URL');
                 }
+                // Leaving the page stops its work, so save first
+                await this.recordSearch(query, collectionId);
                 window.location.href = result.url;
-            } else if (result.type === 'ai') {
-                await this.performAISearch(query);
             }
-            
-            // Save to history
-            this.saveToHistory(query);
-            
-            // Optionally add to current collection
-            if (this.currentCollection) {
-                await this.storage.addToCollection(this.currentCollection, query);
-            }
-            
         } catch (error) {
             this.showError(error.message);
         } finally {
@@ -472,21 +454,45 @@ export class NovaApp {
     }
 
     /**
+     * Saves a search to history and to a collection. A failure here never blocks a search.
+     * @param {string} query - The search query
+     * @param {number|null} collectionId - The collection that was active when the search started
+     * @returns {Promise<void>}
+     */
+    async recordSearch(query, collectionId) {
+        try {
+            await this.saveToHistory(query);
+            if (collectionId === null) return;
+
+            this.collections = await this.storage.addToCollection(collectionId, query);
+            if (!this.collections.some(collection => collection.id === collectionId)) {
+                if (this.activeCollectionId === collectionId) this.activeCollectionId = null;
+                this.showActiveCollection();
+                showToast('That collection was deleted, so this search was not saved to it.');
+            }
+            this.refreshSites();
+        } catch (error) {
+            console.error('Could not save the search:', error);
+        }
+    }
+
+    /**
      * Performs an AI search using Perplexity API
      * @param {string} query - The search query
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} False when there is no API key, so nothing was searched
      */
     async performAISearch(query) {
         const apiKey = await this.getAPIKey();
         if (!apiKey) {
             this.showAPIKeyPrompt();
-            return;
+            return false;
         }
         
         try {
             const result = await this.search.performAISearch(query, apiKey);
             this.displayResults(query, result.answer, result.sources);
             this.generateCopilotSuggestions(query, result.answer);
+            return true;
         } catch (error) {
             console.error('AI Search error:', error);
             throw error;
@@ -508,21 +514,22 @@ export class NovaApp {
         const header = document.createElement('div');
         header.className = 'result-header';
 
-        const title = document.createElement('h3');
+        const title = document.createElement('h2');
+        title.dir = 'auto';
         title.textContent = query;
         header.appendChild(title);
 
         const addButton = document.createElement('button');
         addButton.className = 'add-to-collection';
-        addButton.dataset.query = query;
-        addButton.dataset.answer = answer;
+        addButton.type = 'button';
+        addButton.setAttribute('aria-label', 'Add to a collection');
         addButton.innerHTML = `
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
                 <path d="M2 2v12h12V4H9V2H2zm7 0v2h5l-5-2z"/>
             </svg>
         `;
         addButton.addEventListener('click', () => {
-            this.showCollectionPicker(query, answer);
+            this.showCollectionPicker(query);
         });
         header.appendChild(addButton);
         resultCard.appendChild(header);
@@ -563,6 +570,16 @@ export class NovaApp {
     }
 
     /**
+     * The letter that stands in for a site's icon. Fetching real icons would tell another
+     * service which sites the person uses.
+     * @param {string} name - Site title or domain
+     * @returns {string} One uppercase character
+     */
+    siteInitial(name) {
+        return ([...name.trim()][0] || '?').toUpperCase();
+    }
+
+    /**
      * Creates a source card element for citations using safe DOM methods
      * @param {string|{url: string, title?: string}} source - Source information
      * @returns {HTMLElement} Source card element
@@ -585,11 +602,11 @@ export class NovaApp {
         const safeHref = this.safeUrl(rawUrl);
         link.href = safeHref;
 
-        const img = document.createElement('img');
-        img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(this.extractDomain(safeHref))}&sz=32`;
-        img.className = 'source-icon';
-        img.alt = '';
-        link.appendChild(img);
+        const icon = document.createElement('span');
+        icon.className = 'source-icon site-initial';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = this.siteInitial(this.extractDomain(safeHref));
+        link.appendChild(icon);
 
         const titleDiv = document.createElement('div');
         titleDiv.className = 'source-title';
@@ -625,14 +642,14 @@ export class NovaApp {
             copilotSection.innerHTML = `
                 <div class="copilot-section">
                     <div class="copilot-header">
-                        <svg class="copilot-icon" viewBox="0 0 20 20" fill="currentColor">
+                        <svg aria-hidden="true" class="copilot-icon" viewBox="0 0 20 20" fill="currentColor">
                             <path d="M10 2L11 5L14 6L11 7L10 10L9 7L6 6L9 5L10 2Z"/>
                         </svg>
                         <span class="copilot-label">Follow-up</span>
                     </div>
                     <div class="copilot-suggestions">
                         ${suggestions.slice(0, 4).map(s => `
-                            <button class="copilot-suggestion" data-suggestion="${this.escapeHtml(s)}">
+                            <button type="button" class="copilot-suggestion" data-suggestion="${this.escapeHtml(s)}">
                                 ${this.escapeHtml(s)}
                             </button>
                         `).join('')}
@@ -652,68 +669,162 @@ export class NovaApp {
     }
 
     /**
-     * Opens a collection modal
-     * @param {number} collectionId - Collection ID to open
-     * @returns {Promise<void>}
+     * Fills the collection dialog and opens it
+     * @param {string} title
+     * @param {Array<HTMLElement>} content
+     * @param {'collection'|'manage'|'picker'} view - What the dialog shows
+     * @returns {void}
      */
-    async openCollection(collectionId) {
-        const collection = this.collections.find(c => c.id === collectionId);
-        if (!collection) return;
-        
-        this.currentCollection = collectionId;
-        
-        const modal = document.getElementById('collectionModal');
-        const title = document.getElementById('collectionTitle');
-        const content = document.getElementById('collectionContent');
-        
-        title.textContent = `${collection.icon} ${collection.name}`;
-        
-        if (collection.queries && collection.queries.length > 0) {
-            content.innerHTML = `
-                <div class="collection-queries">
-                    ${collection.queries.map(q => `
-                        <div class="query-item">
-                            <span class="query-text">${this.escapeHtml(q.text)}</span>
-                            <span class="query-date">${new Date(q.timestamp).toLocaleDateString()}</span>
-                        </div>
-                    `).join('')}
-                </div>
-            `;
-        } else {
-            content.innerHTML = `
-                <div class="empty-collection">
-                    <p>No items in this collection yet.</p>
-                    <p>Search queries will be saved here when this collection is active.</p>
-                </div>
-            `;
-        }
-        
-        modal.style.display = 'flex';
+    showCollectionDialog(title, content, view) {
+        const dialog = document.getElementById('collectionModal');
+        dialog.dataset.view = view;
+        document.getElementById('collectionTitle').textContent = title;
+        const container = document.getElementById('collectionContent');
+        keepFocus(() => {
+            container.innerHTML = '';
+            content.forEach(element => container.appendChild(element));
+        });
+        openDialog(dialog);
     }
 
     /**
-     * Closes the collection modal
+     * Creates an element with text. Text never becomes markup.
+     * @param {string} tag
+     * @param {string} className
+     * @param {string} [text]
+     * @returns {HTMLElement}
+     */
+    createElement(tag, className, text = '') {
+        const element = document.createElement(tag);
+        element.className = className;
+        element.textContent = text;
+        return element;
+    }
+
+    /**
+     * @param {string} className
+     * @param {string} text
+     * @param {() => void} onClick
+     * @returns {HTMLButtonElement}
+     */
+    createButton(className, text, onClick) {
+        const button = this.createElement('button', className, text);
+        button.type = 'button';
+        button.addEventListener('click', onClick);
+        return button;
+    }
+
+    /**
+     * Shows a collection's saved searches
+     * @param {number} collectionId - Collection ID to open
      * @returns {void}
      */
-    closeCollectionModal() {
-        document.getElementById('collectionModal').style.display = 'none';
-        this.currentCollection = null;
+    openCollection(collectionId) {
+        const collection = this.collections.find(c => c.id === collectionId);
+        if (!collection) return;
+
+        const active = collectionId === this.activeCollectionId;
+        let saved;
+        if (collection.queries?.length > 0) {
+            saved = this.createElement('ul', 'collection-queries');
+            collection.queries.forEach(query => {
+                const button = this.createButton('query-item', '', () => this.rerunSearch(query.text));
+                const text = this.createElement('span', 'query-text', query.text);
+                text.dir = 'auto';
+                button.appendChild(text);
+                button.appendChild(this.createElement('span', 'query-date', new Date(query.timestamp).toLocaleDateString()));
+                const item = this.createElement('li', '');
+                item.appendChild(button);
+                saved.appendChild(item);
+            });
+        } else {
+            saved = this.createElement('p', 'empty-collection', active
+                ? 'No saved searches yet. Your next search is saved here.'
+                : 'No saved searches yet. Search into this collection to save what you look for.');
+        }
+
+        const toggle = active
+            ? this.createButton('secondary-button', 'Stop searching into this collection', () => this.setActiveCollection(null))
+            : this.createButton('primary-button', 'Search into this collection', () => this.setActiveCollection(collectionId));
+        this.showCollectionDialog(`${collection.icon} ${collection.name}`, [saved, toggle], 'collection');
+    }
+
+    /**
+     * Starts or stops saving searches to a collection, and returns to the search box
+     * @param {number|null} collectionId - Collection to save to, or null to stop
+     * @returns {void}
+     */
+    setActiveCollection(collectionId) {
+        this.activeCollectionId = collectionId;
+        document.getElementById('collectionModal').close();
+        this.showActiveCollection();
+        this.refreshSites();
+        document.getElementById('searchInput').focus();
+    }
+
+    /**
+     * Shows by the search box which collection searches are saved to
+     * @returns {void}
+     */
+    showActiveCollection() {
+        const container = document.getElementById('activeCollection');
+        container.innerHTML = '';
+        const collection = this.collections.find(c => c.id === this.activeCollectionId);
+        if (!collection) return;
+
+        const chip = this.createElement('div', 'active-collection');
+        const label = this.createElement('span', '', `Saving searches to ${collection.icon} ${collection.name}`);
+        label.dir = 'auto';
+        chip.appendChild(label);
+        const stop = this.createButton('chip-close', '×', () => this.setActiveCollection(null));
+        stop.setAttribute('aria-label', `Stop saving searches to ${collection.name}`);
+        chip.appendChild(stop);
+        container.appendChild(chip);
+    }
+
+    /**
+     * Runs a saved search again in the current mode
+     * @param {string} query
+     * @returns {Promise<void>}
+     */
+    rerunSearch(query) {
+        document.getElementById('collectionModal').close();
+        const input = document.getElementById('searchInput');
+        input.value = query;
+        input.focus();
+        return this.performSearch(query);
     }
 
     /**
      * Creates a new collection
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} Whether one was created
      */
     async createNewCollection() {
-        const name = prompt('Collection name:');
-        if (!name) return;
-        
-        const icon = prompt('Choose an emoji icon:', '📁') || '📁';
-        
-        await this.storage.createCollection(name, icon);
-        this.collections = await this.storage.getCollections();
-        this.render();
-        this.attachEventListeners();
+        const values = await askForm({
+            title: 'New collection',
+            submitLabel: 'Create',
+            fields: [
+                { name: 'name', label: 'Name' },
+                { name: 'icon', label: 'Emoji icon', value: '📁' }
+            ],
+            validate: ({ name }) => (name ? null : 'Enter a name for the collection.')
+        });
+        if (!values) return false;
+
+        this.collections = await this.storage.createCollection(values.name, values.icon);
+        this.refreshCollections();
+        return true;
+    }
+
+    /**
+     * Redraws collections everywhere they show
+     * @returns {void}
+     */
+    refreshCollections() {
+        this.refreshSites();
+        this.showActiveCollection();
+        const dialog = document.getElementById('collectionModal');
+        if (dialog.open && dialog.dataset.view === 'manage') this.manageCollections();
     }
 
     /**
@@ -721,200 +832,151 @@ export class NovaApp {
      * @returns {Promise<void>}
      */
     async addNewFavorite() {
-        const rawUrl = prompt('Website URL:');
-        if (!rawUrl) return;
+        const values = await askForm({
+            title: 'Add a favorite',
+            submitLabel: 'Add',
+            fields: [
+                { name: 'url', label: 'Website address', placeholder: 'https://example.com' },
+                { name: 'title', label: 'Name', placeholder: "The site's address, if left empty" }
+            ],
+            validate: ({ url }) => (isSafeHttpUrl(url) ? null : 'Enter an address that starts with http:// or https://.')
+        });
+        if (!values) return;
 
-        const url = rawUrl.trim();
-        if (!isSafeHttpUrl(url)) {
-            alert('Please enter a valid http:// or https:// URL.');
-            return;
-        }
-
-        const title = prompt('Title:', this.extractDomain(url));
-        if (!title) return;
-
-        await this.storage.addFavorite({ url, title });
+        const { url, title } = values;
+        await this.storage.addFavorite({ url, title: title || this.extractDomain(url) });
         this.favorites = await this.storage.getFavorites();
-        this.render();
-        this.attachEventListeners();
+        this.refreshSites();
     }
 
     /**
-     * Toggles edit mode for favorites
+     * Shows or hides the delete buttons on favorites
      * @returns {void}
      */
     toggleEditFavorites() {
-        const favSection = document.querySelector('.favorites-grid');
-        if (!favSection) return;
-        
-        favSection.classList.toggle('edit-mode');
-        
-        const editBtn = document.getElementById('editFavorites');
-        editBtn.textContent = favSection.classList.contains('edit-mode') ? 'Done' : 'Edit';
-        
-        // Add delete buttons if in edit mode
-        if (favSection.classList.contains('edit-mode')) {
-            document.querySelectorAll('.favorite-item[data-id]').forEach(item => {
-                if (!item.querySelector('.delete-favorite')) {
-                    const deleteBtn = document.createElement('button');
-                    deleteBtn.className = 'delete-favorite';
-                    deleteBtn.innerHTML = '×';
-                    deleteBtn.onclick = async (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        const id = parseInt(item.dataset.id);
-                        await this.storage.removeFavorite(id);
-                        this.favorites = await this.storage.getFavorites();
-                        this.render();
-                        this.attachEventListeners();
-                    };
-                    item.appendChild(deleteBtn);
-                }
-            });
-        } else {
-            document.querySelectorAll('.delete-favorite').forEach(btn => btn.remove());
-        }
+        this.editingFavorites = !this.editingFavorites;
+        this.refreshSites();
     }
 
     /**
-     * Manages collections (shows delete interface)
+     * Deletes a favorite and offers to undo it
+     * @param {number} id - Favorite ID to delete
+     * @returns {Promise<void>}
+     */
+    async deleteFavorite(id) {
+        const index = this.favorites.findIndex(favorite => favorite.id === id);
+        if (index < 0) return;
+
+        const favorite = this.favorites[index];
+        this.favorites = await this.storage.removeFavorite(id);
+        if (this.favorites.length === 0) this.editingFavorites = false;
+        this.refreshSites();
+        showToast(`Deleted ${favorite.title || this.extractDomain(favorite.url)}`, {
+            undo: async () => {
+                this.favorites = await this.storage.restoreFavorite(favorite, index);
+                this.refreshSites();
+                return document.getElementById(`favorite-${id}`);
+            }
+        });
+    }
+
+    /**
+     * Shows every collection with a way to delete it
      * @returns {void}
      */
     manageCollections() {
-        const modal = document.getElementById('collectionModal');
-        const title = document.getElementById('collectionTitle');
-        const content = document.getElementById('collectionContent');
-
-        title.textContent = 'Manage Collections';
-        content.innerHTML = '';
-
+        const content = [];
         if (this.collections.length === 0) {
-            const empty = document.createElement('div');
-            empty.className = 'empty-collection';
-
-            const p = document.createElement('p');
-            p.textContent = 'No collections yet.';
-            empty.appendChild(p);
-
-            const createBtn = document.createElement('button');
-            createBtn.className = 'quick-action';
-            createBtn.textContent = 'Create First Collection';
-            createBtn.addEventListener('click', () => this.createNewCollection());
-            empty.appendChild(createBtn);
-
-            content.appendChild(empty);
+            content.push(this.createElement('p', 'empty-collection', 'No collections yet.'));
         } else {
-            const list = document.createElement('div');
-            list.className = 'collection-queries';
+            const list = this.createElement('ul', 'collection-queries');
+            this.collections.forEach(collection => {
+                const item = this.createElement('li', 'managed-collection');
+                const icon = this.createElement('span', 'collection-icon', collection.icon || '📁');
+                icon.setAttribute('aria-hidden', 'true');
+                item.appendChild(icon);
 
-            this.collections.forEach(c => {
-                const item = document.createElement('div');
-                item.className = 'query-item';
+                const info = this.createElement('span', 'collection-info');
+                const name = this.createElement('span', 'collection-name', collection.name || '');
+                name.dir = 'auto';
+                info.appendChild(name);
+                info.appendChild(this.createElement('span', 'collection-count', this.countLabel(collection)));
+                item.appendChild(info);
 
-                const header = document.createElement('div');
-                header.className = 'collection-header';
-
-                const iconEl = document.createElement('div');
-                iconEl.className = 'collection-icon';
-                iconEl.textContent = c.icon || '📁';
-                header.appendChild(iconEl);
-
-                const info = document.createElement('div');
-                info.className = 'collection-info';
-
-                const nameEl = document.createElement('div');
-                nameEl.className = 'collection-name';
-                nameEl.textContent = c.name || '';
-                info.appendChild(nameEl);
-
-                const countEl = document.createElement('div');
-                countEl.className = 'collection-count';
-                countEl.textContent = `${Number(c.count) || 0} items`;
-                info.appendChild(countEl);
-
-                header.appendChild(info);
-                item.appendChild(header);
-
-                const deleteBtn = document.createElement('button');
-                deleteBtn.className = 'quick-action';
-                deleteBtn.style.background = '#ff3b30';
-                deleteBtn.style.color = 'white';
-                deleteBtn.textContent = 'Delete';
-                deleteBtn.addEventListener('click', () => this.deleteCollection(c.id));
-                item.appendChild(deleteBtn);
-
+                const remove = this.createButton('danger-button', 'Delete', () => this.deleteCollection(collection.id));
+                remove.id = `delete-collection-${collection.id}`;
+                remove.setAttribute('aria-label', `Delete ${collection.name}`);
+                item.appendChild(remove);
                 list.appendChild(item);
             });
-
-            content.appendChild(list);
-
-            const footer = document.createElement('div');
-            footer.style.marginTop = '20px';
-
-            const addBtn = document.createElement('button');
-            addBtn.className = 'quick-action';
-            addBtn.textContent = '+ Add New Collection';
-            addBtn.addEventListener('click', () => this.createNewCollection());
-            footer.appendChild(addBtn);
-
-            content.appendChild(footer);
+            content.push(list);
         }
-
-        modal.style.display = 'flex';
+        const create = this.createButton('secondary-button', 'New Collection', () => this.createNewCollection());
+        create.id = 'newCollection';
+        content.push(create);
+        this.showCollectionDialog('Manage Collections', content, 'manage');
     }
 
     /**
-     * Deletes a collection
+     * Deletes a collection and offers to undo it
      * @param {number} id - Collection ID to delete
      * @returns {Promise<void>}
      */
     async deleteCollection(id) {
-        if (confirm('Are you sure you want to delete this collection?')) {
-            await this.storage.deleteCollection(id);
-            this.collections = await this.storage.getCollections();
-            this.render();
-            this.attachEventListeners();
-            this.manageCollections(); // Keep modal open with updated list
-        }
-    }
-
-    /**
-     * Shows a picker to add query to a collection
-     * @param {string} query - The query to save
-     * @param {string} answer - The answer to save
-     * @returns {Promise<void>}
-     */
-    async showCollectionPicker(query, answer) {
-        if (this.collections.length === 0) {
-            alert('No collections yet. Create a collection first.');
+        // Another tab may have saved searches since this page opened, and Undo must bring them back
+        this.collections = await this.storage.getCollections();
+        const index = this.collections.findIndex(collection => collection.id === id);
+        if (index < 0) {
+            this.refreshCollections();
             return;
         }
 
-        const collectionId = prompt(
-            'Add to collection:\n' + 
-            this.collections.map((c, i) => `${i+1}. ${c.icon} ${c.name}`).join('\n') +
-            '\n\nEnter number:'
-        );
-        
-        const index = parseInt(collectionId, 10) - 1;
-        if (index >= 0 && index < this.collections.length) {
-            const targetId = this.collections[index].id;
-            const targetName = this.collections[index].name;
-            await this.storage.addToCollection(targetId, query);
-            this.collections = await this.storage.getCollections();
-            const updated = this.collections.find(c => c.id === targetId);
-            if (updated) {
-                document.querySelectorAll('.collection-card[data-collection-id]').forEach(card => {
-                    if (card.dataset?.collectionId === String(updated.id)) {
-                        const countEl = card.querySelector('.collection-count');
-                        if (countEl) {
-                            countEl.textContent = `${Number(updated.count) || 0} items`;
-                        }
-                    }
-                });
+        const collection = this.collections[index];
+        const wasActive = this.activeCollectionId === id;
+        this.collections = await this.storage.deleteCollection(id);
+        if (wasActive) this.activeCollectionId = null;
+        this.refreshCollections();
+        showToast(`Deleted ${collection.name}`, {
+            undo: async () => {
+                this.collections = await this.storage.restoreCollection(collection, index);
+                if (wasActive && this.activeCollectionId === null) this.activeCollectionId = id;
+                this.refreshCollections();
+                return document.getElementById(`delete-collection-${id}`)
+                    ?? document.getElementById(`collection-${id}`);
             }
-            alert(`Added to ${targetName}`);
+        });
+    }
+
+    /**
+     * Asks which collection to save a search to
+     * @param {string} query - The query to save
+     * @returns {void}
+     */
+    showCollectionPicker(query) {
+        if (this.collections.length === 0) {
+            this.showCollectionDialog('Add to a collection', [
+                this.createElement('p', 'empty-collection', 'No collections yet. Create one to save this search.'),
+                this.createButton('primary-button', 'New Collection', async () => {
+                    if (await this.createNewCollection()) this.showCollectionPicker(query);
+                })
+            ], 'picker');
+            return;
         }
+
+        const list = this.createElement('ul', 'collection-queries');
+        this.collections.forEach(collection => {
+            const item = this.createElement('li', '');
+            const button = this.createButton('query-item', `${collection.icon} ${collection.name}`, async () => {
+                this.collections = await this.storage.addToCollection(collection.id, query);
+                this.refreshSites();
+                document.getElementById('collectionModal').close();
+                showToast(`Added to ${collection.name}`);
+            });
+            button.dir = 'auto';
+            item.appendChild(button);
+            list.appendChild(item);
+        });
+        this.showCollectionDialog('Add to a collection', [list], 'picker');
     }
 
     /**
@@ -927,73 +989,59 @@ export class NovaApp {
     }
 
     /**
-     * Checks if API key exists and prompts if missing
+     * Asks for an API key when none is stored, once per Safari session
      * @returns {Promise<void>}
      */
     async checkAPIKey() {
-        const apiKey = await this.getAPIKey();
-        if (!apiKey) {
+        const { perplexityAPIKey, apiKeyPromptDismissed } =
+            await browser.storage.session.get(['perplexityAPIKey', 'apiKeyPromptDismissed']);
+        if (!perplexityAPIKey && !apiKeyPromptDismissed) {
             this.showAPIKeyPrompt();
         }
     }
 
     /**
-     * Shows the API key setup prompt
+     * Shows the API key setup dialog
      * @returns {void}
      */
     showAPIKeyPrompt() {
-        const promptHTML = `
-            <div class="api-key-prompt">
-                <div class="prompt-content">
-                    <svg viewBox="0 0 24 24" fill="none" class="logo-icon" style="width: 48px; height: 48px; margin-bottom: 20px;">
-                        <path d="M12 2L13.5 7.5L19 9L13.5 10.5L12 16L10.5 10.5L5 9L10.5 7.5L12 2Z" fill="currentColor"/>
-                    </svg>
-                    <h2>Welcome to Nova</h2>
-                    <p>Enter your Perplexity API key to enable AI search</p>
-                    <div class="api-key-form">
-                        <input type="password" id="apiKeyInput" placeholder="Enter your Perplexity API key" />
-                        <button id="saveApiKeyBtn" class="save-key-btn">Save & Start</button>
-                    </div>
-                    <a href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer" class="get-key-link">
-                        Get your API key →
-                    </a>
-                </div>
-            </div>
-        `;
-        
-        const promptDiv = document.createElement('div');
-        promptDiv.innerHTML = promptHTML;
-        document.body.appendChild(promptDiv.firstElementChild);
-        
-        document.getElementById('saveApiKeyBtn').addEventListener('click', async () => {
-            const apiKey = document.getElementById('apiKeyInput').value.trim();
-            if (apiKey) {
-                await browser.storage.session.set({ perplexityAPIKey: apiKey });
-                location.reload();
+        openDialog(document.getElementById('apiKeyDialog'));
+    }
+
+    /**
+     * Attaches event listeners to the API key setup dialog
+     * @returns {void}
+     */
+    attachAPIKeyListeners() {
+        const dialog = document.getElementById('apiKeyDialog');
+        document.getElementById('apiKeyForm').addEventListener('submit', async event => {
+            event.preventDefault();
+            const input = document.getElementById('apiKeyInput');
+            const apiKey = input.value.trim();
+            if (!apiKey) {
+                document.getElementById('apiKeyProblem').textContent = 'Enter an API key, or choose Not Now.';
+                input.focus();
+                return;
             }
+            await browser.storage.session.set({ perplexityAPIKey: apiKey });
+            location.reload();
         });
-        
-        document.getElementById('apiKeyInput').addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') {
-                document.getElementById('saveApiKeyBtn').click();
-            }
+        document.getElementById('skipApiKeyBtn').addEventListener('click', () => dialog.close());
+        dialog.addEventListener('close', () => {
+            browser.storage.session.set({ apiKeyPromptDismissed: true });
         });
     }
 
     /**
      * Saves a query to search history
      * @param {string} query - The query to save
-     * @returns {void}
+     * @returns {Promise<void>}
      */
-    saveToHistory(query) {
-        const index = this.searchHistory.indexOf(query);
-        if (index > -1) {
-            this.searchHistory.splice(index, 1);
-        }
-        this.searchHistory.unshift(query);
-        this.searchHistory = this.searchHistory.slice(0, 10);
-        
-        browser.storage.local.set({ searchHistory: this.searchHistory });
+    async saveToHistory(query) {
+        // Read it again: the popup may have cleared it since this page opened
+        const { searchHistory = [] } = await browser.storage.local.get(['searchHistory']);
+        const others = searchHistory.filter(saved => saved !== query);
+        await browser.storage.local.set({ searchHistory: [query, ...others].slice(0, 10) });
     }
 
     /**
@@ -1023,26 +1071,10 @@ export class NovaApp {
         const resultsSection = document.getElementById('resultsSection');
         resultsSection.innerHTML = '';
 
-        const card = document.createElement('div');
-        card.className = 'result-card';
-
-        const inner = document.createElement('div');
-        inner.style.color = 'var(--text-secondary)';
-        inner.style.textAlign = 'center';
-        inner.style.padding = '20px';
-
-        const p = document.createElement('p');
-        p.style.marginBottom = '10px';
-        p.textContent = `⚠️ ${message}`;
-        inner.appendChild(p);
-
-        const retryBtn = document.createElement('button');
-        retryBtn.className = 'quick-action';
-        retryBtn.textContent = 'Try Again';
-        retryBtn.addEventListener('click', () => location.reload());
-        inner.appendChild(retryBtn);
-
-        card.appendChild(inner);
+        const card = this.createElement('div', 'result-card result-error');
+        card.setAttribute('role', 'alert');
+        card.appendChild(this.createElement('p', '', message));
+        card.appendChild(this.createButton('quick-action', 'Try Again', () => location.reload()));
         resultsSection.appendChild(card);
     }
 

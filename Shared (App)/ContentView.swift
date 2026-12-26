@@ -75,7 +75,7 @@ struct SidebarView: View {
             Section("Search Modes") {
                 ForEach(SearchMode.allCases) { mode in
                     Button {
-                        viewModel.searchMode = mode
+                        viewModel.pickMode(mode)
                     } label: {
                         Label(mode.displayName, systemImage: mode.iconName)
                     }
@@ -251,7 +251,7 @@ struct SearchBar: View {
     }
 
     private var modePicker: some View {
-        Picker("Mode", selection: $viewModel.searchMode) {
+        Picker("Mode", selection: Binding(get: { viewModel.searchMode }, set: { viewModel.pickMode($0) })) {
             ForEach(SearchMode.allCases) { mode in
                 Text(mode.displayName).tag(mode)
             }
@@ -536,6 +536,9 @@ struct SettingsView: View {
         .frame(width: 450, height: 300)
         #endif
         .navigationTitle("Settings")
+        .onChange(of: defaultMode) { newValue in
+            viewModel.applyDefaultMode(newValue)
+        }
         .onChange(of: tempAPIKey) { newValue in
             KeychainHelper.save(newValue, forKey: "perplexityAPIKey")
         }

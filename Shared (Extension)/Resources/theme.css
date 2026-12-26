@@ -1,0 +1,235 @@
+/* Colors, focus, dialogs and messages shared by the popup and the new tab.
+   Text colors have at least 4.5:1 contrast on every background they are used on. */
+
+:root {
+    color-scheme: light dark;
+
+    --bg-primary: #ffffff;
+    --bg-popup: #f5f5f7;
+    --bg-secondary: #f5f5f7;
+    --bg-tertiary: #ffffff;
+    --bg-card: #ffffff;
+    --bg-hover: #f5f5f7;
+    --bg-active: #e8e8ed;
+
+    --text-primary: #1d1d1f;
+    --text-secondary: #636366;
+    --text-link: #0066cc;
+    --text-success: #1b6e2f;
+    --text-danger: #c5221f;
+    --bg-danger: #fff5f5;
+
+    --border-color: #d2d2d7;
+    --border-light: #e5e5ea;
+    --border-field: #86868b;
+
+    --accent-color: #0066cc;
+    --accent-hover: #0051a8;
+    --text-on-accent: #ffffff;
+
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+    --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg-primary: #000000;
+        --bg-popup: #000000;
+        --bg-secondary: #2c2c2e;
+        --bg-tertiary: #2c2c2e;
+        --bg-card: #1c1c1e;
+        --bg-hover: #2c2c2e;
+        --bg-active: #3a3a3c;
+
+        --text-primary: #ffffff;
+        --text-secondary: #aeaeb2;
+        --text-link: #5eaeff;
+        --text-success: #30d158;
+        --text-danger: #ff8a80;
+        --bg-danger: #3a1d1d;
+
+        --border-color: #48484a;
+        --border-light: #38383a;
+        --border-field: #8e8e93;
+
+        --accent-color: #5eaeff;
+        --accent-hover: #8cc5ff;
+        --text-on-accent: #000000;
+
+        --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
+        --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+        --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+button,
+input,
+textarea {
+    font-family: inherit;
+}
+
+:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+.primary-button,
+.secondary-button {
+    padding: 8px 16px;
+    border: 1px solid var(--accent-color);
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.primary-button {
+    background: var(--accent-color);
+    color: var(--text-on-accent);
+}
+
+.primary-button:hover {
+    background: var(--accent-hover);
+}
+
+.primary-button:disabled {
+    background: var(--bg-active);
+    border-color: var(--border-color);
+    color: var(--text-secondary);
+    cursor: not-allowed;
+}
+
+.secondary-button {
+    background: transparent;
+    color: var(--text-link);
+}
+
+.secondary-button:hover {
+    background: var(--bg-hover);
+}
+
+.text-field {
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid var(--border-field);
+    border-radius: 8px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-size: 14px;
+}
+
+.text-field::placeholder {
+    color: var(--text-secondary);
+}
+
+.dialog {
+    margin: auto;
+    width: min(90%, 480px);
+    max-height: 85vh;
+    border: 1px solid var(--border-light);
+    border-radius: 16px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-lg);
+    overflow-y: auto;
+}
+
+.dialog::backdrop {
+    background: rgba(0, 0, 0, 0.5);
+}
+
+.dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px;
+}
+
+.dialog-body h2 {
+    font-size: 18px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.dialog-body p {
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.dialog-body .field-problem {
+    color: var(--text-danger);
+    font-size: 13px;
+}
+
+.field-problem:empty {
+    display: none;
+}
+
+.toast {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    padding: 10px 16px;
+    border-radius: 10px;
+    background: #1d1d1f;
+    color: #ffffff;
+    border: 1px solid #6a6a6f;
+    font-size: 13px;
+    z-index: 10;
+}
+
+.toast span {
+    overflow-wrap: anywhere;
+}
+
+.toast button {
+    padding: 4px 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #5eaeff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.toast button:focus-visible {
+    outline-color: #5eaeff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}
