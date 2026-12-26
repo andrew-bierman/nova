@@ -19,7 +19,7 @@
  * names, such as `Node.js`, look like hosts. Keep in step with `SearchService.hostEndings`;
  * Tests/fixtures/address-cases.json checks both.
  */
-const HOST_ENDINGS = new Set(`
+export const HOST_ENDINGS = new Set(`
     ac academy ad ae aero af africa ag agency ai al am amsterdam ao app aq ar art as asia at au
     auto aw ax az ba bank bar bb bd be berlin best bf bg bh bi bike biz bj blog bm bn bo br bs
     bt bw by bz ca cafe capital care cars cat cc cd cf cg ch charity chat church ci city ck cl
@@ -176,7 +176,7 @@ export class NovaSearch {
         // Words around an address, an email address or a URL we do not open are a lookup
         if (/^(https?:\/\/|www\.|localhost|\d{1,3}(\.\d{1,3}){3})/.test(trimmedQuery)
             || /^\S*@\S+\.\S+$/.test(trimmedQuery)
-            || addressURL(trimmedQuery.split(/\s+/).at(-1))) {
+            || (!trimmedQuery.endsWith('?') && addressURL(trimmedQuery.split(/\s+/).at(-1)))) {
             return 'web';
         }
         
@@ -213,8 +213,8 @@ export class NovaSearch {
             return 'ai';
         }
         
-        // Single word that's not a domain - likely a web search
-        if (!query.includes(' ') && !query.includes('.')) {
+        // One word that is not an address, such as Node.js, is likely a web search
+        if (!/\s/.test(trimmedQuery)) {
             return 'web';
         }
         

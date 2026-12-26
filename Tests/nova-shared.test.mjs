@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, it } from 'node:test';
-import { isSafeHttpUrl, NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
+import { HOST_ENDINGS, isSafeHttpUrl, NovaSearch, NovaStorage, requestAISearch } from '../Shared (Extension)/Resources/nova-shared.js';
 
 const addresses = JSON.parse(readFileSync(new URL('./fixtures/address-cases.json', import.meta.url), 'utf8'));
 
@@ -103,6 +103,7 @@ describe('NovaSearch', () => {
             const result = await search.performSearch(input, 'smart');
             assert.equal(result.type === 'navigate' ? result.url : null, url, `for "${input}"`);
         }
+        assert.deepEqual([...HOST_ENDINGS].sort(), addresses.hostEndings.toSorted());
         for (const ending of addresses.hostEndings) {
             const host = `example.${ending}`;
             assert.deepEqual(await search.performSearch(host, 'smart'), { type: 'navigate', url: `https://${host}` });
@@ -127,7 +128,10 @@ describe('NovaSearch', () => {
         for (const word of ['dominos', 'howitzer', 'whatsapp', 'candle', 'helpdesk', 'guidewire']) {
             assert.equal(search.determineSearchType(word, 'smart'), 'web', `for ${word}`);
         }
-        for (const question of ['how do magnets work', "what's a quark", 'do', 'swift tutorial', 'help']) {
+        for (const term of ['Node.js', 'v1.2.3', 'README.md']) {
+            assert.equal(search.determineSearchType(term, 'smart'), 'web', `for ${term}`);
+        }
+        for (const question of ['who owns github.com?', 'is github.com?', 'how do magnets work', "what's a quark", 'do', 'swift tutorial', 'help']) {
             assert.equal(search.determineSearchType(question, 'smart'), 'ai', `for ${question}`);
         }
     });

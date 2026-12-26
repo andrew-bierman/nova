@@ -265,7 +265,7 @@ class SearchService {
     /// Endings that make a bare host an address. A list is needed because file and library
     /// names, such as `Node.js`, look like hosts. Keep in step with `HOST_ENDINGS` in
     /// nova-shared.js; Tests/fixtures/address-cases.json checks both.
-    private static let hostEndings = Set("""
+    static let hostEndings = Set("""
         ac academy ad ae aero af africa ag agency ai al am amsterdam ao app aq ar art as asia at au
         auto aw ax az ba bank bar bb bd be berlin best bf bg bh bi bike biz bj blog bm bn bo br bs
         bt bw by bz ca cafe capital care cars cat cc cd cf cg ch charity chat church ci city ck cl

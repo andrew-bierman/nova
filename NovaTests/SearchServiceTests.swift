@@ -156,6 +156,7 @@ final class SearchServiceTests: XCTestCase {
                 XCTAssertTrue(providers.contains(opened), "\(item.input) opened \(opened)")
             }
         }
+        XCTAssertEqual(SearchService.hostEndings, Set(table.hostEndings))
         for ending in table.hostEndings {
             let opened = try await destination(of: "example.\(ending)", mode: .smart)
             XCTAssertEqual(opened, "https://example.\(ending)")
@@ -177,7 +178,7 @@ final class SearchServiceTests: XCTestCase {
             let opened = try await destination(of: term, mode: .smart)
             XCTAssertEqual(opened, "api.duckduckgo.com", "for \(term)")
         }
-        for question in ["how do magnets work", "what's a quark"] {
+        for question in ["who owns github.com?", "how do magnets work", "what's a quark"] {
             let opened = try await destination(of: question, mode: .smart)
             XCTAssertEqual(opened, "api.perplexity.ai", "for \(question)")
         }
