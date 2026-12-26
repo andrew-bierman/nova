@@ -45,6 +45,16 @@ Run the portable Node tests:
 node --test --test-concurrency=2 Tests/*.test.mjs
 ```
 
+Run the extension end-to-end tests in Chromium:
+
+```sh
+npm ci --prefix Tests/e2e
+npx --prefix Tests/e2e playwright install chromium
+node --test Tests/e2e/extension.e2e.mjs
+```
+
+These load the shipped `background.js`, `content.js`, `popup.js` and `newtab.js`. `Tests/e2e/browser-shim.mjs` stands in for the browser: it carries messages, storage and tabs between the pages and answers no extension message itself. Only the AI provider's network is mocked. Safari is not driven in CI, so check behavior that depends on Safari's own extension runtime, such as permissions, background suspension and the new-tab override, by hand in Safari.
+
 Run the `NovaTests` and `NovaExtensionTests` targets on macOS:
 
 ```sh
