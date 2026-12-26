@@ -1126,6 +1126,43 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: a message shown inside a form outlives the form', async () => {
+        const context = await collectionContext();
+        let release;
+        const held = new Promise(resolve => { release = resolve; });
+        await context.route('https://api.perplexity.ai/**', async route => {
+            await held;
+            await route.fallback();
+        });
+        const [first, second] = [await context.newPage(), await context.newPage()];
+        for (const page of [first, second]) {
+            await page.goto(`${baseUrl}/newtab.html`);
+            await page.waitForSelector('#collection-801');
+        }
+        await first.click('#collection-801');
+        await first.getByRole('button', { name: 'Search into this collection' }).click();
+        await first.fill('#searchInput', 'spring tides');
+        await first.press('#searchInput', 'Enter');
+        await second.click('#manageCollections');
+        await second.click('#delete-collection-801');
+        await eventually(async () => assert.equal(await second.evaluate(async () =>
+            (await browser.storage.local.get(['collections'])).collections.length), 1));
+
+        // The answer arrives while a form is open over another dialog
+        await first.click('#manageCollections');
+        await first.click('#newCollection');
+        const notice = first.getByText('That collection was deleted, so this search was not saved to it.');
+        release();
+        await notice.waitFor();
+        await first.keyboard.press('Escape');
+        await first.locator('#newCollection').waitFor();
+        await first.locator('#collectionModal[open] #toast').waitFor();
+        await first.keyboard.press('Escape');
+        await first.locator('body > #toast').waitFor();
+        assert.equal(await notice.isVisible(), true);
+        await context.close();
+    });
+
     it('newtab: changes made in another tab are never lost or brought back', async () => {
         const context = await collectionContext();
         const [first, second] = [await context.newPage(), await context.newPage()];
