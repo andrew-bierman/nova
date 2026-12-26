@@ -991,9 +991,12 @@ export class NovaApp {
             const item = this.createElement('li', '');
             const button = this.createButton('query-item', `${collection.icon} ${collection.name}`, async () => {
                 this.collections = await this.storage.addToCollection(collection.id, query);
-                this.refreshSites();
                 document.getElementById('collectionModal').close();
-                showToast(`Added to ${collection.name}`);
+                // Another tab may have deleted it, and then nothing was written
+                const added = this.collections.some(({ id }) => id === collection.id);
+                if (!added && this.activeCollectionId === collection.id) this.activeCollectionId = null;
+                this.refreshCollections();
+                showToast(added ? `Added to ${collection.name}` : NOT_SAVED_NOTICE);
             });
             button.dir = 'auto';
             item.appendChild(button);

@@ -1165,6 +1165,36 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: picking a collection that another tab deleted says it was not saved', async () => {
+        const context = await collectionContext();
+        const [first, second] = [await context.newPage(), await context.newPage()];
+        for (const page of [first, second]) {
+            await page.goto(`${baseUrl}/newtab.html`);
+            await page.waitForSelector('#collection-801');
+        }
+        await first.click('#collection-801');
+        await first.getByRole('button', { name: 'Search into this collection' }).click();
+        await first.fill('#searchInput', 'spring tides');
+        await first.press('#searchInput', 'Enter');
+        await first.click('#resultsSection .add-to-collection');
+        const picked = first.getByRole('dialog').getByRole('button', { name: 'Research' });
+        await picked.waitFor();
+
+        await second.click('#manageCollections');
+        await second.click('#delete-collection-801');
+        const stored = () => second.evaluate(async () => (await browser.storage.local.get(['collections'])).collections);
+        await eventually(async () => assert.deepEqual(await stored(), [READING]));
+        await picked.click();
+
+        await first.getByText('That collection was deleted, so this search was not saved to it.').waitFor();
+        assert.equal(await first.getByText('Added to Research').count(), 0);
+        assert.equal(await first.locator('#collection-801').count(), 0);
+        assert.equal(await first.locator('.active-collection').count(), 0);
+        assert.equal(await first.locator('dialog[open]').count(), 0);
+        assert.deepEqual(await stored(), [READING]);
+        await context.close();
+    });
+
     it('newtab: dragging a selection out of a field keeps its dialog open', async () => {
         const context = await collectionContext();
         const page = await context.newPage();
