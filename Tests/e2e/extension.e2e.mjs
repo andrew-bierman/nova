@@ -1163,6 +1163,59 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: a waiting message appears once an Undo offer expires unused', async () => {
+        const context = await collectionContext();
+        let release;
+        const held = new Promise(resolve => { release = resolve; });
+        await context.route('https://api.perplexity.ai/**', async route => {
+            await held;
+            await route.fallback();
+        });
+        const page = await context.newPage();
+        await page.clock.install();
+        await page.goto(`${baseUrl}/newtab.html`);
+        const notice = page.getByText('That collection was deleted, so this search was not saved to it.');
+        const undo = page.getByRole('button', { name: 'Undo' });
+
+        await page.click('#collection-802');
+        await page.getByRole('button', { name: 'Search into this collection' }).click();
+        await page.fill('#searchInput', 'spring tides');
+        await page.press('#searchInput', 'Enter');
+        await page.click('#manageCollections');
+        await page.click('#delete-collection-802');
+        await undo.waitFor();
+        release();
+        await page.waitForSelector('.result-card');
+        assert.equal(await notice.count(), 0);
+
+        // A hovered or keyboard-focused Undo stays, so leave it alone
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => document.activeElement.blur());
+        await page.clock.fastForward(9000);
+        await notice.waitFor();
+        assert.equal(await undo.count(), 0);
+        assert.equal(await page.locator('#collection-802').count(), 0);
+        await context.close();
+    });
+
+    it('newtab: Undo still works after Escape closes the dialog it appeared in', async () => {
+        const context = await collectionContext();
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        const stored = () => page.evaluate(async () => (await browser.storage.local.get(['collections'])).collections);
+
+        await page.click('#manageCollections');
+        await page.click('#delete-collection-801');
+        const undo = page.getByRole('button', { name: 'Undo' });
+        await undo.waitFor();
+        await page.keyboard.press('Escape');
+        await page.locator('#collectionModal').waitFor({ state: 'hidden' });
+        await undo.click();
+        await eventually(async () => assert.deepEqual(await stored(), [RESEARCH, READING]));
+        await page.locator('#collection-801').waitFor();
+        await context.close();
+    });
+
     it('newtab: changes made in another tab are never lost or brought back', async () => {
         const context = await collectionContext();
         const [first, second] = [await context.newPage(), await context.newPage()];
