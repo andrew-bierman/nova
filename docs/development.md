@@ -63,6 +63,10 @@ xcodebuild -scheme "Nova (macOS)" -destination "platform=macOS" test
 
 `NovaExtensionTests` has no host app. It compiles the extension sources it tests directly, so add any newly tested extension file to that target.
 
+## Address routing
+
+Smart mode opens a typed address and sends everything else to AI or web search. The extension (`addressURL` in `nova-shared.js`) and the app (`SearchService.addressURL`) each decide this, and both are tested against `Tests/fixtures/address-cases.json`. To support a new site ending, add it to `hostEndings` in that file and to the list in both sources. An address with `http://` or `https://` always opens, in every mode.
+
 ## Saved summaries (Safari extension)
 
 The Safari extension popup persists saved summaries in `browser.storage.local` under `savedSummaries` (`{ id, url, title, summary, createdAt }`) via `background.js` actions (`saveSummary`, `getSummaries`, `deleteSummary`):
@@ -83,6 +87,7 @@ Run `scripts/e2e` on macOS with Python 3.10+, Xcode 26 and a compatible iOS simu
 - Reading a Web answer from an ephemeral loopback HTTP server, switching to AI to verify the missing-key error replaces the old answer, and recovering in Web.
 - Saving an API key in Settings, rendering an AI answer and cited source, following a related question, keeping the key across relaunch with Smart mode routing, and handling a 401 unauthorized response.
 - Submitting a newer search while an earlier request is still in flight and verifying the slower reply never replaces the newer answer.
+- Changing the default mode in Settings and seeing it apply at once, unless a mode was picked by hand.
 - Entering a local address and verifying it hands off to Safari.
 
 Only Debug simulator builds accept the local loopback ports and state-reset flag. No provider key, public search request or Safari extension activation is needed.

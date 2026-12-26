@@ -75,6 +75,7 @@ function startResourcesServer() {
  */
 async function createExtensionContext(browserInstance, config = {}) {
     const context = await browserInstance.newContext();
+    context.setDefaultTimeout(10_000);
     context.providerRequests = [];
 
     await context.route('https://www.google.com/s2/favicons**', async (route) => {
@@ -804,6 +805,47 @@ describe('Nova Safari extension Playwright E2E', () => {
         assert.equal(context.providerRequests[1].body.input, 'tide times');
 
         assert.equal(await send({ action: 'unknownAction' }), undefined);
+
+        await context.close();
+    });
+
+    it('newtab: Smart opens a typed address, while AI and Web modes keep dotted terms as terms', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            perplexityAnswer: 'A JavaScript runtime.'
+        });
+        const opened = [];
+        await context.route(/^https?:\/\/(example\.com|github\.com|localhost:3999|www\.google\.com\/search)/, async (route) => {
+            opened.push(route.request().url());
+            await route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Opened</title>' });
+        });
+        const page = await context.newPage();
+        const search = async (term, mode) => {
+            await page.goto(`${baseUrl}/newtab.html`);
+            const label = page.locator('#searchModeToggle span');
+            while (await label.textContent() !== mode) await page.click('#searchModeToggle');
+            await page.fill('#searchInput', term);
+            await page.press('#searchInput', 'Enter');
+        };
+
+        for (const [term, url] of [
+            ['example.com', 'https://example.com/'],
+            ['github.com/user?tab=repositories', 'https://github.com/user?tab=repositories'],
+            ['localhost:3999', 'http://localhost:3999/']
+        ]) {
+            await search(term, 'Smart');
+            await page.waitForURL(url);
+        }
+
+        await search('Node.js', 'AI');
+        await page.waitForSelector('#resultsSection .result-card');
+        assert.equal(context.providerRequests.at(-1).body.input, 'Node.js');
+        assert.equal(context.providerRequests.length, 1);
+
+        await search('Node.js', 'Web');
+        await page.waitForURL('https://www.google.com/search?q=Node.js');
+        assert.equal(context.providerRequests.length, 1);
+        assert.equal(opened.length, 4);
 
         await context.close();
     });

@@ -69,6 +69,35 @@ import XCTest
         XCTAssertTrue(selected.evaluate(with: mode), "The saved preference must survive a cold launch")
     }
 
+    func testDefaultModeAppliesWithoutRelaunchUntilAModeIsPicked() {
+        continueAfterFailure = false
+        let app = launch()
+        let settings = app.buttons["nova-settings"]
+        let modes = app.segmentedControls.buttons
+        XCTAssertTrue(modes["Smart"].waitForExistence(timeout: 10))
+        XCTAssertTrue(modes["Smart"].isSelected)
+
+        func setDefault(_ mode: String) {
+            settings.tap()
+            let picker = app.buttons["nova-default-mode"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            picker.tap()
+            app.buttons[mode].firstMatch.tap()
+            let saved = NSPredicate(format: "value == %@ OR label CONTAINS %@", mode, mode)
+            wait(for: [expectation(for: saved, evaluatedWith: picker)], timeout: 5)
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(modes[mode].waitForExistence(timeout: 5))
+        }
+
+        setDefault("Web")
+        XCTAssertTrue(modes["Web"].isSelected, "A new default should apply without a relaunch")
+
+        modes["Smart"].tap()
+        XCTAssertTrue(modes["Smart"].isSelected)
+        setDefault("AI")
+        XCTAssertTrue(modes["Smart"].isSelected, "A mode picked by hand should outlast a new default")
+    }
+
     func testWebAnswerThenMissingKeyThenRecovery() throws {
         continueAfterFailure = false
         let parameters = NWParameters.tcp
