@@ -1,4 +1,4 @@
-import { buildPrompt, requestAISearch } from './nova-shared.js';
+import { buildPrompt, requestAISearch, restoreRecord } from './nova-shared.js';
 
 const SAVED_SUMMARIES_KEY = 'savedSummaries';
 export const MAX_SAVED_SUMMARIES = 100;
@@ -124,6 +124,28 @@ async function readSavedSummaries() {
     );
 }
 
+/**
+ * Puts back a summary that was just deleted, where it was in the list.
+ * @param {Object} summaryInput - The deleted summary
+ * @param {number} index - Where it was
+ * @returns {Promise<{success: boolean, summaries: Array}|{error: string}>}
+ */
+export function handleRestoreSummary(summaryInput, index) {
+    return enqueueSummaryWrite(async () => {
+        try {
+            const summary = normalizeSummaryRecord(summaryInput);
+            if (!summary || !Number.isInteger(index) || index < 0) {
+                return { error: 'Could not restore summary' };
+            }
+            const summaries = restoreRecord(await readSavedSummaries(), summary, index).slice(0, MAX_SAVED_SUMMARIES);
+            await browser.storage.local.set({ [SAVED_SUMMARIES_KEY]: summaries });
+            return { success: true, summaries };
+        } catch (error) {
+            return { error: formatErrorMessage(error, 'Could not restore summary') };
+        }
+    });
+}
+
 export function handleSaveSummary(summaryInput) {
     return enqueueSummaryWrite(async () => {
         try {
@@ -235,6 +257,11 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     if (request.action === "getSummaries") {
         handleGetSummaries().then(sendResponse);
+        return true;
+    }
+
+    if (request.action === "restoreSummary") {
+        handleRestoreSummary(request.summary, request.index).then(sendResponse);
         return true;
     }
 

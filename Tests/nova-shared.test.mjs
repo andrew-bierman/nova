@@ -321,6 +321,27 @@ describe('NovaStorage', () => {
         assert.equal(remaining.some(c => c.id === reading.id), false);
     });
 
+    it('puts removed favorites and collections back in place, once', async () => {
+        const favorites = [1, 2, 3].map(id => ({ id, title: `Site ${id}`, url: `https://${id}.example` }));
+        await storage.saveFavorites(favorites);
+        await storage.removeFavorite(2);
+        assert.deepEqual(await storage.restoreFavorite(favorites[1], 1), favorites);
+        assert.deepEqual(await storage.restoreFavorite(favorites[1], 1), favorites);
+
+        const collections = await storage.getCollections();
+        await storage.deleteCollection(collections[0].id);
+        assert.deepEqual(await storage.restoreCollection(collections[0], 0), collections);
+        assert.deepEqual(await storage.getCollections(), collections);
+    });
+
+    it('moves a repeated query to the top of its collection instead of adding it twice', async () => {
+        const [{ id }] = await storage.getCollections();
+        for (const query of ['tides', 'knots', 'tides']) await storage.addToCollection(id, query);
+        const collection = (await storage.getCollections()).find(c => c.id === id);
+        assert.deepEqual(collection.queries.map(q => q.text), ['tides', 'knots']);
+        assert.equal(collection.count, 2);
+    });
+
     it('tracks visits sorted by frequency, extracts domain fallback, and caps at 20 sites', async () => {
         for (let i = 1; i <= 22; i++) {
             await storage.trackVisit(`https://www.site${i}.example.com/page`);

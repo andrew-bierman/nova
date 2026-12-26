@@ -337,6 +337,9 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
         if (error?.name === 'AbortError') {
             throw new Error('AI search request timed out');
         }
+        if (error instanceof TypeError) {
+            throw new Error("Can't reach Perplexity. Check your internet connection and try again.");
+        }
         throw error;
     } finally {
         clearTimeout(timeoutId);
@@ -420,6 +423,18 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
  * @property {string} lastVisit - ISO timestamp of last visit
  */
 
+/**
+ * Puts a deleted record back where it was, unless it is already there.
+ * @template {{id: number|string}} T
+ * @param {T[]} list
+ * @param {T} record
+ * @param {number} index - Where the record was
+ * @returns {T[]} A new list
+ */
+export function restoreRecord(list, record, index) {
+    return list.some(item => item?.id === record.id) ? list : [...list.slice(0, index), record, ...list.slice(index)];
+}
+
 /** @class NovaStorage - Handles data persistence */
 export class NovaStorage {
     /**
@@ -471,6 +486,18 @@ export class NovaStorage {
     }
 
     /**
+     * Puts back a favorite that was just removed
+     * @param {Favorite} favorite - The removed favorite
+     * @param {number} index - Where it was
+     * @returns {Promise<Favorite[]>} Updated favorites array
+     */
+    async restoreFavorite(favorite, index) {
+        const favorites = restoreRecord(await this.getFavorites(), favorite, index);
+        await this.saveFavorites(favorites);
+        return favorites;
+    }
+
+    /**
      * Gets default favorites for new users
      * @returns {Favorite[]} Default favorites array
      */
@@ -504,7 +531,7 @@ export class NovaStorage {
     }
 
     /**
-     * Adds a query to a collection
+     * Adds a query to the top of a collection. A query that is already there moves up.
      * @param {number} collectionId - Collection ID
      * @param {string} query - Query to add
      * @returns {Promise<Collection[]>} Updated collections array
@@ -514,6 +541,8 @@ export class NovaStorage {
         const collection = collections.find(c => c.id === collectionId);
         if (collection) {
             if (!collection.queries) collection.queries = [];
+            const saved = collection.queries.findIndex(q => q.text === query);
+            if (saved >= 0) collection.queries.splice(saved, 1);
             collection.queries.unshift({
                 text: query,
                 timestamp: new Date().toISOString()
@@ -555,6 +584,18 @@ export class NovaStorage {
         const filtered = collections.filter(c => c.id !== id);
         await this.saveCollections(filtered);
         return filtered;
+    }
+
+    /**
+     * Puts back a collection that was just deleted
+     * @param {Collection} collection - The deleted collection
+     * @param {number} index - Where it was
+     * @returns {Promise<Collection[]>} Updated collections array
+     */
+    async restoreCollection(collection, index) {
+        const collections = restoreRecord(await this.getCollections(), collection, index);
+        await this.saveCollections(collections);
+        return collections;
     }
 
     /**
