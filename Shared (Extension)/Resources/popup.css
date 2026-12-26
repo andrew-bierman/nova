@@ -420,7 +420,7 @@ body {
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: var(--border-field);
+    background: var(--text-secondary);
 }
 
 .saved-summaries-section {
