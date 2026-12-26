@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, extname, resolve, sep } from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { loadExtension } from './browser-shim.mjs';
 
 let baseUrl;
+/** Requests that left for a host the running test did not mock. */
+let strayRequests = [];
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const resourcesDir = resolve(__dirname, '../../Shared (Extension)/Resources');
@@ -22,11 +24,6 @@ const MIME_TYPES = {
     '.svg': 'image/svg+xml',
     '.ico': 'image/x-icon'
 };
-
-const TRANSPARENT_PNG = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    'base64'
-);
 
 function startResourcesServer() {
     return new Promise((resolvePromise, reject) => {
@@ -78,17 +75,10 @@ async function createExtensionContext(browserInstance, config = {}) {
     context.setDefaultTimeout(10_000);
     context.providerRequests = [];
 
-    await context.route('https://www.google.com/s2/favicons**', async (route) => {
-        const reqUrl = route.request().url();
-        if (config.brokenFaviconDomain && reqUrl.includes(config.brokenFaviconDomain)) {
-            await route.fulfill({ status: 404, body: 'Not Found' });
-            return;
-        }
-        await route.fulfill({
-            status: 200,
-            contentType: 'image/png',
-            body: TRANSPARENT_PNG
-        });
+    // Anything a test does not mock stays off the network and fails that test
+    await context.route((url) => url.origin !== baseUrl, async (route) => {
+        strayRequests.push(route.request().url());
+        await route.abort();
     });
 
     await context.route('https://api.perplexity.ai/**', async (route) => {
@@ -165,6 +155,14 @@ describe('Nova Safari extension Playwright E2E', () => {
     after(async () => {
         await browserInstance?.close();
         await new Promise((resolveClose) => server?.close(resolveClose));
+    });
+
+    beforeEach(() => {
+        strayRequests = [];
+    });
+
+    afterEach(() => {
+        assert.deepEqual(strayRequests, []);
     });
 
     it('newtab: welcome API-key setup -> Save & Start -> search input visible', async () => {
@@ -562,17 +560,20 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
-    it('newtab: URL-prefix queries with words search cleanly, Frequently Visited fallback only shows on broken favicon, and API 401 renders error card', async () => {
+    it('newtab: URL-prefix queries with words search cleanly, every site shows a local icon, and API 401 renders error card', async () => {
         const context = await createExtensionContext(browserInstance, {
             initialLocalStorage: {
                 searchMode: 'smart',
+                favorites: [
+                    { id: 1, title: 'Harbor', url: 'https://harbor.example', icon: '⚓' },
+                    { id: 2, title: 'lighthouse', url: 'https://lighthouse.example' }
+                ],
                 frequentlyVisited: [
                     { url: 'https://working.example/home', title: 'Working', visits: 5 },
                     { url: 'https://broken.example/home', title: 'Broken', visits: 4 }
                 ]
             },
             initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
-            brokenFaviconDomain: 'broken.example',
             perplexityStatus: 401
         });
         const page = await context.newPage();
@@ -585,19 +586,12 @@ describe('Nova Safari extension Playwright E2E', () => {
 
         await page.goto(`${baseUrl}/newtab.html`);
 
-        // Working favicon hides fallback initial; broken favicon reveals it
-        await page.waitForFunction(() => {
-            const brokenImg = document.querySelector('.site-preview[data-url="https://broken.example/home"] img');
-            return brokenImg && brokenImg.style.display === 'none';
-        });
-        await eventually(async () => assert.equal(
-            await page.locator('.site-preview[data-url="https://working.example/home"] .site-preview-fallback').isVisible(),
-            false
-        ));
-        await eventually(async () => assert.equal(
-            await page.locator('.site-preview[data-url="https://broken.example/home"] .site-preview-fallback').isVisible(),
-            true
-        ));
+        // Icons come from the page itself: an emoji, or the first letter of the name
+        const icon = (selector) => page.locator(selector).textContent().then((text) => text.trim());
+        await eventually(async () => assert.equal(await icon('.favorite-item[data-id="1"] .favorite-icon'), '⚓'));
+        assert.equal(await icon('.favorite-item[data-id="2"] .favorite-icon'), 'L');
+        assert.equal(await icon('.site-preview[data-url="https://working.example/home"] .site-preview-image'), 'W');
+        assert.equal(await page.locator('.site-preview .site-initial').first().isVisible(), true);
 
         // Perplexity 401 renders actionable error card and hides spinner
         await page.fill('#searchInput', 'Why did my API key fail?');
@@ -665,6 +659,7 @@ describe('Nova Safari extension Playwright E2E', () => {
             askMessages: window.__novaTestEvents.runtimeMessages.filter((m) => m.action === 'askAI')
         }));
         assert.equal(afterPageQ.tabMessages.length, 1);
+        await eventually(() => assert.equal(context.providerRequests.length, 2));
         assert.match(context.providerRequests[1].body.input, /CONFIDENTIAL_TAB_BODY/);
 
         await context.close();
@@ -927,6 +922,8 @@ describe('Nova Safari extension Playwright E2E', () => {
         await page.waitForSelector('#resultsSection .result-card');
         assert.equal(context.providerRequests.at(-1).body.input, 'Node.js');
         assert.equal(context.providerRequests.length, 1);
+        assert.equal(await page.locator('.source-card .source-icon').textContent(), 'P');
+        assert.equal(await page.locator('.source-card .source-icon').isVisible(), true);
 
         await search('Node.js', 'Web');
         await page.waitForURL('https://www.google.com/search?q=Node.js');

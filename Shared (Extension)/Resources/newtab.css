@@ -368,10 +368,15 @@ body {
 }
 
 .source-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     width: 24px;
     height: 24px;
     margin-bottom: 8px;
     border-radius: 4px;
+    background: var(--bg-hover);
+    font-size: 13px;
 }
 
 .source-title {
@@ -586,9 +591,8 @@ body {
     overflow: hidden;
 }
 
-.favorite-icon img {
-    width: 32px;
-    height: 32px;
+.favorite-icon .site-initial {
+    font-size: 26px;
 }
 
 .favorite-icon .emoji-icon {
@@ -693,17 +697,12 @@ body {
     position: relative;
 }
 
-.site-preview-image img {
-    width: 48px;
-    height: 48px;
-    object-fit: contain;
-}
-
-.site-preview-fallback {
-    display: none;
-    position: absolute;
+.site-preview-image .site-initial {
     font-size: 48px;
     font-weight: 300;
+}
+
+.site-initial {
     color: var(--text-secondary);
 }
 
