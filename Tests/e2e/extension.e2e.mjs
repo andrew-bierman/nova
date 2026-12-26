@@ -1201,6 +1201,39 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: a web search into a deleted collection says so once, on the next new tab', async () => {
+        const context = await collectionContext();
+        await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
+        const [searching, other] = [await context.newPage(), await context.newPage()];
+        for (const page of [searching, other]) {
+            await page.goto(`${baseUrl}/newtab.html`);
+            await page.waitForSelector('#collection-801');
+        }
+        await searching.click('#searchModeToggle');
+        await searching.click('#collection-801');
+        await searching.getByRole('button', { name: 'Search into this collection' }).click();
+        await other.click('#manageCollections');
+        await other.click('#delete-collection-801');
+        await eventually(async () => assert.equal(await other.evaluate(async () =>
+            (await browser.storage.local.get(['collections'])).collections.length), 1));
+
+        await searching.fill('#searchInput', 'spring tides');
+        await searching.press('#searchInput', 'Enter');
+        await searching.waitForURL('https://www.google.com/search?q=spring%20tides');
+
+        const next = await context.newPage();
+        await next.goto(`${baseUrl}/newtab.html`);
+        await next.getByText('That collection was deleted, so this search was not saved to it.').waitFor();
+
+        const later = await context.newPage();
+        await later.goto(`${baseUrl}/newtab.html`);
+        await later.waitForSelector('#searchInput');
+        // Answers after the page's own look for a message, which it has asked for by now
+        assert.deepEqual(await later.evaluate(() => browser.storage.session.get(['collectionNotSaved'])), {});
+        assert.equal(await later.locator('#toast').count(), 0);
+        await context.close();
+    });
+
     it('newtab: Undo puts a favorite and a collection back where they were', async () => {
         const favorites = ['Ant', 'Bee', 'Cat'].map((title, i) => ({ id: 900 + i, title, url: `https://${title.toLowerCase()}.example` }));
         const context = await createExtensionContext(browserInstance, {
