@@ -1308,16 +1308,51 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
         const page = await context.newPage();
         await page.goto(`${baseUrl}/newtab.html`);
+        let reportLeaving;
+        const leaving = new Promise((resolveLeaving) => { reportLeaving = resolveLeaving; });
+        await page.exposeFunction('reportLeaving', (saved) => reportLeaving(saved));
+        await page.evaluate(() => {
+            let saved = false;
+            const set = browser.storage.local.set;
+            browser.storage.local.set = async (items) => {
+                await set(items);
+                if ('collections' in items) saved = true;
+            };
+            // Fires as the page sets out, so it sees whether the write had finished by then
+            navigation.addEventListener('navigate', () => window.reportLeaving(saved));
+        });
         await page.click('#searchModeToggle');
         await page.click('#collection-801');
         await page.getByRole('button', { name: 'Search into this collection' }).click();
         await page.keyboard.type('chart datum');
         await page.keyboard.press('Enter');
+        assert.equal(await leaving, true, 'the page started leaving before the collection was saved');
         await page.waitForURL('https://www.google.com/search?q=chart%20datum');
 
         await page.goto(`${baseUrl}/newtab.html`);
         await page.click('#collection-801');
         assert.deepEqual(await page.locator('#collectionContent .query-text').allTextContents(), ['chart datum']);
+        await context.close();
+    });
+
+    it('newtab: a web search still opens when the collection cannot be saved', async () => {
+        const context = await collectionContext();
+        await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.evaluate(() => {
+            const set = browser.storage.local.set;
+            browser.storage.local.set = async (items) => {
+                if ('collections' in items) throw new Error('Storage is full');
+                return set(items);
+            };
+        });
+        await page.click('#searchModeToggle');
+        await page.click('#collection-801');
+        await page.getByRole('button', { name: 'Search into this collection' }).click();
+        await page.keyboard.type('spring tides');
+        await page.keyboard.press('Enter');
+        await page.waitForURL('https://www.google.com/search?q=spring%20tides');
         await context.close();
     });
 
