@@ -73,7 +73,8 @@ const {
     removeSavedSummary,
     handleSaveSummary,
     handleGetSummaries,
-    handleDeleteSummary
+    handleDeleteSummary,
+    handleRestoreSummary
 } = await import('../Shared (Extension)/Resources/background.js');
 
 function dispatch(request) {
@@ -117,6 +118,9 @@ function createDomNode(tagName, id = '') {
         click() {
             const fn = listeners.get('click');
             if (fn) return fn({ target: this });
+        },
+        setAttribute(name, value) {
+            this[name] = value;
         },
         appendChild(child) {
             childrenList.push(child);
@@ -177,7 +181,6 @@ function loadPopupWithPersistentStorage(backingStore) {
         ['clearHistory', createDomNode('button', 'clearHistory')],
         ['newTabStatus', createDomNode('span', 'newTabStatus')],
         ['enableNewTab', createDomNode('button', 'enableNewTab')],
-        ['openSafariPrefs', createDomNode('button', 'openSafariPrefs')],
         ['savedSummariesSection', createDomNode('section', 'savedSummariesSection')],
         ['savedSummariesCount', createDomNode('span', 'savedSummariesCount')],
         ['savedSummariesEmpty', createDomNode('p', 'savedSummariesEmpty')],
@@ -232,7 +235,8 @@ function loadPopupWithPersistentStorage(backingStore) {
         browser,
         URL,
         console: { log() {}, error() {}, warn() {} },
-        alert() {},
+        openDialog() {},
+        showToast() {},
         setTimeout: fn => 1,
         navigator: { clipboard: { writeText: async () => {} } }
     });
@@ -327,6 +331,20 @@ describe('saved summaries persistence & UI flow', () => {
         const afterDelete = await dispatch({ action: 'getSummaries' });
         assert.equal(afterDelete.summaries.length, 0);
         assert.equal(loggedArgs.length, 0);
+    });
+
+    it('restoreSummary puts a summary back in place and rejects bad input', async () => {
+        for (const n of [1, 2, 3]) await handleSaveSummary({ id: `s${n}`, title: `T${n}`, summary: `Body ${n}`, createdAt: '2026-01-02T00:00:00.000Z' });
+        const before = structuredClone(localStore.savedSummaries);
+        await handleDeleteSummary('s2');
+        const response = await dispatch({ action: 'restoreSummary', summary: before[1], index: 1 });
+        assert.equal(response.success, true);
+        assert.deepEqual(localStore.savedSummaries, before);
+
+        for (const [summary, index] of [[null, 0], [before[0], -1], [before[0], '1']]) {
+            assert.equal((await handleRestoreSummary(summary, index)).error, 'Could not restore summary');
+        }
+        assert.deepEqual(localStore.savedSummaries, before);
     });
 
     it('saves, reloads across popup relaunch, reopens safely, and deletes in popup UI', async () => {

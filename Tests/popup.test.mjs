@@ -33,6 +33,10 @@ function createFakeElement(id, overrides = {}) {
         addEventListener(type, fn) {
             listeners.set(type, fn);
         },
+        focus() {},
+        setAttribute(name, value) {
+            this[name] = value;
+        },
         querySelector(selector) {
             return this.children[selector] || null;
         },
@@ -67,10 +71,9 @@ function loadPopupHarness(options = {}) {
         ['copyBtn', createFakeElement('copyBtn', { children: { span: copySpan } })],
         ['newTabStatus', createFakeElement('newTabStatus')],
         ['enableNewTab', createFakeElement('enableNewTab')],
-        ['openSafariPrefs', createFakeElement('openSafariPrefs')]
+        ['settingsMessage', createFakeElement('settingsMessage')]
     ]);
 
-    const alerts = [];
     const timers = [];
     const clearedTimers = [];
     const runtimeMessages = [];
@@ -115,7 +118,9 @@ function loadPopupHarness(options = {}) {
         browser,
         URL,
         console: { log() {}, error() {}, warn() {} },
-        alert: msg => alerts.push(msg),
+        openDialog() {},
+        showToast() {},
+        askForm: async () => (options.declineForms ? null : {}),
         setTimeout: (fn, ms) => {
             timers.push({ fn, ms });
             return timers.length;
@@ -133,7 +138,7 @@ function loadPopupHarness(options = {}) {
     vm.runInContext(rendererSource, context, { filename: rendererPath });
     vm.runInContext(popupSource, context, { filename: popupPath });
 
-    return { context, elements, loadingP, alerts, timers, clearedTimers, runtimeMessages, tabMessages, removedStorageKeys };
+    return { context, elements, loadingP, timers, clearedTimers, runtimeMessages, tabMessages, removedStorageKeys };
 }
 
 describe('popup.js', () => {
@@ -301,7 +306,7 @@ describe('popup.js', () => {
     it('saveAPIKey validates non-empty input, sends saveAPIKey, and restores button text', async () => {
         const empty = loadPopupHarness();
         await empty.context.saveAPIKey();
-        assert.deepEqual(empty.alerts, ['Please enter an API key']);
+        assert.equal(empty.elements.get('settingsMessage').textContent, 'Please enter an API key');
         assert.equal(empty.runtimeMessages.length, 0);
 
         const valid = loadPopupHarness();
@@ -314,6 +319,10 @@ describe('popup.js', () => {
     });
 
     it('clearSearchHistory removes searchHistory from local storage and updates button label', async () => {
+        const declined = loadPopupHarness({ declineForms: true });
+        await declined.context.clearSearchHistory();
+        assert.deepEqual(declined.removedStorageKeys, []);
+
         const { context, elements, removedStorageKeys, timers } = loadPopupHarness();
         await context.clearSearchHistory();
 
@@ -382,7 +391,7 @@ describe('popup.js', () => {
         const whitespaceSave = loadPopupHarness();
         whitespaceSave.elements.get('apiKey').value = '   ';
         await whitespaceSave.context.saveAPIKey();
-        assert.deepEqual(whitespaceSave.alerts, ['Please enter an API key']);
+        assert.equal(whitespaceSave.elements.get('settingsMessage').textContent, 'Please enter an API key');
         assert.equal(whitespaceSave.runtimeMessages.length, 0);
 
         const trimmedSave = loadPopupHarness();
@@ -394,8 +403,7 @@ describe('popup.js', () => {
         const failedSave = loadPopupHarness({ runtimeSendMessage: async () => undefined });
         failedSave.elements.get('apiKey').value = 'sk-valid';
         await failedSave.context.saveAPIKey();
-        assert.equal(failedSave.elements.get('errorMessage').textContent, 'Could not save API key');
-        assert.equal(failedSave.elements.get('errorContainer').style.display, 'flex');
+        assert.equal(failedSave.elements.get('settingsMessage').textContent, 'Could not save API key');
     });
 
     it('double-clicking copySummary, clearSearchHistory, or saveAPIKey cancels prior timers and restores original labels', async () => {

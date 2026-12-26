@@ -79,13 +79,6 @@ function setupEventListeners() {
         saveSummaryBtn.addEventListener('click', saveCurrentSummary);
     }
     document.getElementById('enableNewTab').addEventListener('click', enableNewTab);
-    document.getElementById('openSafariPrefs').addEventListener('click', openSafariPreferences);
-    
-    document.getElementById('settingsModal').addEventListener('click', (e) => {
-        if (e.target.id === 'settingsModal') {
-            hideSettings();
-        }
-    });
 }
 
 /**
@@ -380,6 +373,7 @@ function renderSavedSummaries(summaries) {
 
         const titleSpan = document.createElement('span');
         titleSpan.className = 'saved-summary-title';
+        titleSpan.dir = 'auto';
         titleSpan.textContent = item.title || item.url || 'Untitled';
 
         const hostSpan = document.createElement('span');
@@ -395,6 +389,7 @@ function renderSavedSummaries(summaries) {
         deleteBtn.type = 'button';
         deleteBtn.className = 'saved-summary-delete';
         deleteBtn.textContent = 'Delete';
+        deleteBtn.setAttribute('aria-label', `Delete ${titleSpan.textContent}`);
         deleteBtn.addEventListener('click', () => deleteSavedSummary(item.id, deleteBtn));
 
         li.appendChild(openBtn);
@@ -491,7 +486,7 @@ async function reopenSavedSummary(id) {
 }
 
 /**
- * Deletes a saved summary by id and refreshes the list.
+ * Deletes a saved summary by id, refreshes the list and offers to undo it.
  * @param {string} id - Saved summary ID
  * @param {HTMLButtonElement} [triggerButton] - Optional delete button to disable while in flight
  * @returns {Promise<void>}
@@ -505,6 +500,9 @@ async function deleteSavedSummary(id, triggerButton = null) {
     if (triggerButton) {
         triggerButton.disabled = true;
     }
+
+    const index = savedSummariesCache.findIndex(item => item?.id === id);
+    const summary = savedSummariesCache[index];
 
     try {
         const response = await browser.runtime.sendMessage({
@@ -528,6 +526,9 @@ async function deleteSavedSummary(id, triggerButton = null) {
         if (currentSummaryRecord && currentSummaryRecord.id === id) {
             updateSaveSummaryButton(false);
         }
+        if (summary) {
+            showToast(`Deleted ${summary.title}`, { undo: () => restoreSavedSummary(summary, index) });
+        }
     } catch (error) {
         displayError(error?.message || 'Could not delete summary');
     } finally {
@@ -536,6 +537,25 @@ async function deleteSavedSummary(id, triggerButton = null) {
             triggerButton.disabled = false;
         }
     }
+}
+
+/**
+ * Puts back a summary that was just deleted.
+ * @param {Object} summary - The deleted summary
+ * @param {number} index - Where it was in the list
+ * @returns {Promise<HTMLElement|null>} The restored item's button
+ */
+async function restoreSavedSummary(summary, index) {
+    const response = await browser.runtime.sendMessage({ action: 'restoreSummary', summary, index });
+    if (!response?.success) {
+        throw new Error(response?.error || 'Could not restore summary');
+    }
+    savedSummariesCache = response.summaries;
+    renderSavedSummaries(response.summaries);
+    if (currentSummaryRecord?.id === summary.id) {
+        updateSaveSummaryButton(true);
+    }
+    return document.querySelectorAll('.saved-summary-open')[index] ?? null;
 }
 
 /**
@@ -578,7 +598,7 @@ function copySummary() {
         copyBtn.classList.add('copied');
 
         copyBtn.innerHTML = `
-            <svg viewBox="0 0 20 20" fill="currentColor">
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
                 <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
             </svg>
             <span>Copied!</span>
@@ -589,7 +609,7 @@ function copySummary() {
             copyOriginalLabel = null;
             copyBtn.classList.remove('copied');
             copyBtn.innerHTML = `
-                <svg viewBox="0 0 20 20" fill="currentColor">
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
                     <path d="M8 3a1 1 0 011-1h2a1 1 0 110 2H9a1 1 0 01-1-1z"/>
                     <path d="M6 3a2 2 0 00-2 2v11a2 2 0 002 2h8a2 2 0 002-2V5a2 2 0 00-2-2 3 3 0 01-3 3H9a3 3 0 01-3-3z"/>
                 </svg>
@@ -610,7 +630,8 @@ function copySummary() {
  * @returns {void}
  */
 function showSettings() {
-    document.getElementById('settingsModal').style.display = 'flex';
+    showSettingsProblem('');
+    openDialog(document.getElementById('settingsModal'));
     checkNewTabPermission();
 }
 
@@ -619,7 +640,16 @@ function showSettings() {
  * @returns {void}
  */
 function hideSettings() {
-    document.getElementById('settingsModal').style.display = 'none';
+    document.getElementById('settingsModal').close();
+}
+
+/**
+ * Shows a problem inside the settings dialog, which covers the popup's own error message
+ * @param {string} message - The problem, or empty to clear it
+ * @returns {void}
+ */
+function showSettingsProblem(message) {
+    document.getElementById('settingsMessage').textContent = message;
 }
 
 /**
@@ -645,7 +675,8 @@ async function saveAPIKey() {
     const apiKeyInput = document.getElementById('apiKey');
     const apiKey = typeof apiKeyInput?.value === 'string' ? apiKeyInput.value.trim() : '';
     if (!apiKey) {
-        alert('Please enter an API key');
+        showSettingsProblem('Please enter an API key');
+        apiKeyInput?.focus();
         return;
     }
 
@@ -660,6 +691,7 @@ async function saveAPIKey() {
         }
 
         apiKeyInput.value = apiKey;
+        showSettingsProblem('');
 
         const saveBtn = document.getElementById('saveApiKey');
         if (saveKeyOriginalLabel === null) {
@@ -670,16 +702,14 @@ async function saveAPIKey() {
             clearTimeout(saveKeyResetTimer);
         }
         saveBtn.textContent = 'Saved!';
-        saveBtn.style.background = '#34C759';
 
         saveKeyResetTimer = setTimeout(() => {
             saveKeyResetTimer = null;
             saveKeyOriginalLabel = null;
             saveBtn.textContent = originalText;
-            saveBtn.style.background = '';
         }, 2000);
     } catch (error) {
-        displayError(error?.message || 'Could not save API key');
+        showSettingsProblem(error?.message || 'Could not save API key');
     }
 }
 
@@ -690,11 +720,12 @@ async function saveAPIKey() {
 function toggleAPIKeyVisibility() {
     const apiKeyInput = document.getElementById('apiKey');
     const toggleBtn = document.getElementById('toggleApiKey');
+    toggleBtn.setAttribute('aria-pressed', String(apiKeyInput.type === 'password'));
     
     if (apiKeyInput.type === 'password') {
         apiKeyInput.type = 'text';
         toggleBtn.innerHTML = `
-            <svg viewBox="0 0 20 20" fill="currentColor">
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
                 <path fill-rule="evenodd" d="M3.707 2.293a1 1 0 00-1.414 1.414l14 14a1 1 0 001.414-1.414l-1.473-1.473A10.014 10.014 0 0019.542 10C18.268 5.943 14.478 3 10 3a9.958 9.958 0 00-4.512 1.074l-1.78-1.781zm4.261 4.26l1.514 1.515a2.003 2.003 0 012.45 2.45l1.514 1.514a4 4 0 00-5.478-5.478z" clip-rule="evenodd"/>
                 <path d="M12.454 16.697L9.75 13.992a4 4 0 01-3.742-3.741L2.335 6.578A9.98 9.98 0 00.458 10c1.274 4.057 5.065 7 9.542 7 .847 0 1.669-.105 2.454-.303z"/>
             </svg>
@@ -702,7 +733,7 @@ function toggleAPIKeyVisibility() {
     } else {
         apiKeyInput.type = 'password';
         toggleBtn.innerHTML = `
-            <svg viewBox="0 0 20 20" fill="currentColor">
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
                 <path d="M10 12a2 2 0 100-4 2 2 0 000 4z"/>
                 <path fill-rule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clip-rule="evenodd"/>
             </svg>
@@ -711,10 +742,17 @@ function toggleAPIKeyVisibility() {
 }
 
 /**
- * Clears the search history from storage
+ * Clears the search history from storage, after asking
  * @returns {Promise<void>}
  */
 async function clearSearchHistory() {
+    const confirmed = await askForm({
+        title: 'Clear search history?',
+        message: "This can't be undone. Favorites, collections and saved summaries stay.",
+        submitLabel: 'Clear History'
+    });
+    if (!confirmed) return;
+
     await browser.storage.local.remove(['searchHistory']);
     
     const clearBtn = document.getElementById('clearHistory');
@@ -766,29 +804,9 @@ async function checkNewTabPermission() {
 }
 
 /**
- * Shows instructions for enabling new tab override
- * @returns {Promise<void>}
- */
-async function enableNewTab() {
-    // Show instructions for enabling new tab
-    const status = document.getElementById('newTabStatus');
-    status.textContent = 'Check Safari Settings';
-    status.className = 'permission-status';
-    
-    alert('To enable Nova new tab:\n\n1. Open Safari Settings (Safari → Settings)\n2. Click "Extensions" tab\n3. Select "Nova" from the list\n4. Check "Allow Nova to override new tab page"\n5. Open a new tab to start using Nova!');
-    
-    // Try to open a new tab to test
-    browser.tabs.create({ url: 'about:blank' });
-}
-
-/**
- * Shows instructions for opening Safari preferences
+ * Shows how to turn on the new tab page. Only Safari's own settings can do it.
  * @returns {void}
  */
-function openSafariPreferences() {
-    // This will guide users to open Safari preferences
-    alert('To enable Nova:\n\n1. Open Safari Preferences (Safari → Settings on macOS 13+)\n2. Click on "Extensions" tab\n3. Select "Nova" from the list\n4. Check "Allow Nova to override new tab page"\n5. Open a new tab to use Nova!\n\nNote: You may need to refresh Safari after enabling.');
-    
-    // Don't try to open setup.html as it causes errors
-    // Just show the alert with instructions
+function enableNewTab() {
+    document.getElementById('newTabHelp').open = true;
 }
