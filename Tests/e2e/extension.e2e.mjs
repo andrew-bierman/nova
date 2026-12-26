@@ -301,6 +301,31 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: history cleared from Settings stays cleared after a search in an older tab', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: { searchMode: 'web', searchHistory: ['old search'] },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
+        });
+        await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
+        const olderTab = await context.newPage();
+        await olderTab.goto(`${baseUrl}/newtab.html`);
+        await olderTab.waitForSelector('#quickActions .quick-action[data-query="old search"]');
+
+        const popup = await context.newPage();
+        await popup.goto(`${baseUrl}/popup.html`);
+        await popup.click('#settingsBtn');
+        await popup.click('#clearHistory');
+        await eventually(async () => assert.equal(await popup.locator('#clearHistory').textContent(), 'Cleared!'));
+
+        await olderTab.fill('#searchInput', 'chart datum');
+        await olderTab.press('#searchInput', 'Enter');
+        await olderTab.waitForURL('https://www.google.com/search?q=chart%20datum');
+        await eventually(async () => assert.deepEqual(
+            await popup.evaluate(() => browser.storage.local.get(['searchHistory'])),
+            { searchHistory: ['chart datum'] }));
+        await context.close();
+    });
+
     it('popup: Summarize Page and Ask Question render sanitized Markdown with XSS escaped', async () => {
         const context = await createExtensionContext(browserInstance, {
             initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },

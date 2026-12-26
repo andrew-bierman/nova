@@ -432,13 +432,17 @@ export class NovaApp {
                 if (!isSafeHttpUrl(result.url)) {
                     throw new Error('Blocked unsafe navigation URL');
                 }
+                // Leaving the page stops its work, so save first
+                await this.saveToHistory(query);
                 window.location.href = result.url;
             } else if (result.type === 'ai') {
                 await this.performAISearch(query);
             }
             
-            // Save to history
-            this.saveToHistory(query);
+            // Save to history; web and direct searches did so before leaving
+            if (result.type === 'ai') {
+                await this.saveToHistory(query);
+            }
             
             // Optionally add to current collection
             if (this.currentCollection) {
@@ -973,19 +977,20 @@ export class NovaApp {
     }
 
     /**
-     * Saves a query to search history
+     * Saves a query to search history. A failure here never blocks a search.
      * @param {string} query - The query to save
-     * @returns {void}
+     * @returns {Promise<void>}
      */
-    saveToHistory(query) {
-        const index = this.searchHistory.indexOf(query);
-        if (index > -1) {
-            this.searchHistory.splice(index, 1);
+    async saveToHistory(query) {
+        try {
+            // Read it again: the popup may have cleared it since this page opened
+            const { searchHistory = [] } = await browser.storage.local.get(['searchHistory']);
+            const others = searchHistory.filter(saved => saved !== query);
+            this.searchHistory = [query, ...others].slice(0, 10);
+            await browser.storage.local.set({ searchHistory: this.searchHistory });
+        } catch (error) {
+            console.error('Could not save the search:', error);
         }
-        this.searchHistory.unshift(query);
-        this.searchHistory = this.searchHistory.slice(0, 10);
-        
-        browser.storage.local.set({ searchHistory: this.searchHistory });
     }
 
     /**
