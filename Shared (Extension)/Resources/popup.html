@@ -35,6 +35,11 @@
             <div class="search-section">
                 <label for="aiQuery" class="search-label">Ask about this page or any topic:</label>
                 <textarea id="aiQuery" class="search-input" placeholder="e.g., 'What are the key points?' or 'Explain quantum computing' or leave empty to summarize..." rows="3"></textarea>
+                <label id="includePageControl" class="include-page" style="display: none;">
+                    <input type="checkbox" id="includePage" aria-describedby="sharingNote">
+                    <span>Include this page</span>
+                </label>
+                <p id="sharingNote" class="sharing-note">Sends this page's title, address and text to Perplexity.</p>
             </div>
             
             <button id="summarizeBtn" class="primary-button">

@@ -17,6 +17,8 @@ let currentSummaryRecord = null;
 let currentPageMetadata = { title: '', url: '' };
 let savedSummariesCache = [];
 let summaryViewToken = 0;
+/** Whether the person set "Include this page" themselves for the question being typed. */
+let pageChoiceMade = false;
 let isSavingSummary = false;
 const deletingSummaryIds = new Set();
 let copyResetTimer = null;
@@ -58,8 +60,14 @@ function setupEventListeners() {
             if (buttonText) {
                 buttonText.textContent = e.target.value.trim() ? 'Ask Question' : 'Summarize Page';
             }
+            updatePageChoice();
         });
     }
+    document.getElementById('includePage').addEventListener('change', () => {
+        pageChoiceMade = true;
+        updatePageChoice();
+    });
+    updatePageChoice();
     document.getElementById('settingsBtn').addEventListener('click', showSettings);
     document.getElementById('closeSettings').addEventListener('click', hideSettings);
     document.getElementById('saveApiKey').addEventListener('click', saveAPIKey);
@@ -103,6 +111,54 @@ async function loadCurrentPageInfo() {
 }
 
 /**
+ * Shows what the next request will share. A question that sounds like it is about the page
+ * starts with the page included, until the person chooses for themselves.
+ * @returns {boolean} Whether the next request includes the page
+ */
+function updatePageChoice() {
+    const question = document.getElementById('aiQuery').value.trim();
+    const includePage = document.getElementById('includePage');
+    if (!question) {
+        pageChoiceMade = false;
+    }
+    if (!pageChoiceMade) {
+        includePage.checked = PAGE_RELATED_QUERY_PATTERN.test(question);
+    }
+
+    const sharesPage = !question || includePage.checked;
+    document.getElementById('includePageControl').style.display = question ? 'flex' : 'none';
+    document.getElementById('sharingNote').textContent = sharesPage
+        ? "Sends this page's title, address and text to Perplexity."
+        : 'Sends only your question to Perplexity.';
+    return sharesPage;
+}
+
+/**
+ * Reads the active page through the content script.
+ * @param {Tab} tab - The active tab
+ * @param {string} question - The question being asked, or empty for a summary
+ * @returns {Promise<{title: string, url: string, text: string}>}
+ * @throws {Error} When the page cannot be read, so its context is never dropped silently
+ */
+async function readPage(tab, question) {
+    let pageContent;
+    try {
+        pageContent = await browser.tabs.sendMessage(tab.id, { action: 'getPageContent' });
+    } catch {
+        throw new Error(question
+            ? 'Nova can\'t read this page. Turn off "Include this page" to ask without it.'
+            : 'Nova can\'t read this page. Safari blocks extensions on some pages.');
+    }
+    if (!pageContent || !pageContent.content) {
+        throw new Error(question
+            ? 'Nova found no text on this page. Turn off "Include this page" to ask without it.'
+            : 'Could not extract page content');
+    }
+    // The page's own title: a browser may show an untitled page's full address as the tab's title
+    return { title: pageContent.title ?? tab.title, url: tab.url, text: pageContent.content };
+}
+
+/**
  * Summarizes the current page using AI or answers a question
  * @returns {Promise<void>}
  */
@@ -113,6 +169,7 @@ async function summarizePage() {
     const errorContainer = document.getElementById('errorContainer');
     const aiQuery = document.getElementById('aiQuery');
     const userQuery = aiQuery ? aiQuery.value.trim() : '';
+    const includePage = updatePageChoice();
     
     summarizeBtn.disabled = true;
     loadingState.style.display = 'block';
@@ -131,45 +188,8 @@ async function summarizePage() {
             throw new Error('No active tab found');
         }
         
-        let finalQuery = userQuery;
-        
-        // If user has a question, include page context if relevant
-        if (userQuery) {
-            // Check if the question seems related to the current page using word boundaries
-            const isPageRelated = PAGE_RELATED_QUERY_PATTERN.test(userQuery);
-            
-            if (isPageRelated) {
-                try {
-                    const pageContent = await browser.tabs.sendMessage(tabs[0].id, { 
-                        action: 'getPageContent' 
-                    });
-                    
-                    if (pageContent && pageContent.content) {
-                        finalQuery = `${userQuery}\n\nContext from page "${tabs[0].title}":\n${pageContent.content.substring(0, 2000)}`;
-                    }
-                } catch (e) {
-                    // If we can't get page content, just use the query as-is
-                    console.log('Could not get page content for context');
-                }
-            }
-        } else {
-            // Default summarization
-            const pageContent = await browser.tabs.sendMessage(tabs[0].id, { 
-                action: 'getPageContent' 
-            });
-            
-            if (!pageContent || !pageContent.content) {
-                throw new Error('Could not extract page content');
-            }
-            
-            finalQuery = `Please provide a concise summary of this webpage:\n\nTitle: ${tabs[0].title}\nURL: ${tabs[0].url}\n\nContent:\n${pageContent.content.substring(0, 3000)}`;
-        }
-        
-        // Send to background script for processing
-        const response = await browser.runtime.sendMessage({
-            action: 'askAI',
-            query: finalQuery
-        });
+        const page = includePage ? await readPage(tabs[0], userQuery) : null;
+        const response = await browser.runtime.sendMessage({ action: 'askAI', query: userQuery, page });
         
         if (!response || response.error) {
             throw new Error(response?.error || 'Could not get AI response');

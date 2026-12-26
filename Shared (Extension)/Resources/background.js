@@ -1,4 +1,4 @@
-import { requestAISearch } from './nova-shared.js';
+import { buildPrompt, requestAISearch } from './nova-shared.js';
 
 const SAVED_SUMMARIES_KEY = 'savedSummaries';
 export const MAX_SAVED_SUMMARIES = 100;
@@ -200,7 +200,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
 
     if (request.action === "search" || request.action === "askAI") {
-        handleSearch(request.query).then(sendResponse);
+        handleSearch(request.query, request.page).then(sendResponse);
         return true;
     }
 
@@ -296,7 +296,7 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
                         },
                         {
                             role: 'user',
-                            content: `Please summarize the following webpage:\n\nTitle: ${title}\nContent: ${content}`
+                            content: buildPrompt({ page: { title, url, text: content } })
                         }
                     ],
                     temperature: 0.2,
@@ -338,9 +338,10 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
     }
 }
 
-async function handleSearch(query) {
+async function handleSearch(question, page) {
     try {
-        if (typeof query !== 'string' || !query.trim()) {
+        // Summarize Page sends the page with an empty question
+        if (typeof question !== 'string' || (!question.trim() && !page?.text)) {
             return { error: 'Search query is required' };
         }
         const { perplexityAPIKey } = await browser.storage.session.get(['perplexityAPIKey']);
@@ -348,7 +349,7 @@ async function handleSearch(query) {
             return { error: 'API key not configured' };
         }
 
-        return await requestAISearch(query, perplexityAPIKey);
+        return await requestAISearch(buildPrompt({ question, page }), perplexityAPIKey);
     } catch (error) {
         return { error: error.message };
     }

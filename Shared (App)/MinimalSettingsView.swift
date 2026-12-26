@@ -34,7 +34,7 @@ struct MinimalSettingsView: View {
                         .foregroundColor(.green)
                 }
                 
-                Link("Privacy Policy", destination: URL(string: "https://biermancollective.com/privacy")!)
+                Link("Privacy Policy", destination: URL(string: AppConfig.shared.urls.privacyPolicy)!)
                     .foregroundColor(.accentColor)
                 
                 Link("Support", destination: URL(string: "https://github.com/andrew-bierman/nova/issues")!)

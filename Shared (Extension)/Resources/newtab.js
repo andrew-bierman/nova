@@ -170,7 +170,7 @@ export class NovaApp {
                             <div class="favorite-icon">
                                 ${fav.icon ? 
                                     `<span class="emoji-icon">${this.escapeHtml(fav.icon)}</span>` : 
-                                    `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64" alt="${this.escapeHtml(title)}">`
+                                    `<span class="site-initial" aria-hidden="true">${this.escapeHtml(this.siteInitial(title))}</span>`
                                 }
                             </div>
                             <div class="favorite-title">${this.escapeHtml(title)}</div>
@@ -209,13 +209,10 @@ export class NovaApp {
                         const safeHref = this.safeUrl(site.url);
                         const domain = this.extractDomain(safeHref);
                         const title = site.title || domain;
-                        const fallbackInitial = (title.trim().charAt(0) || '?').toUpperCase();
                         return `
                         <a href="${this.escapeHtml(safeHref)}" class="site-preview" data-url="${this.escapeHtml(safeHref)}">
                             <div class="site-preview-image">
-                                <img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128" 
-                                     alt="${this.escapeHtml(title)}">
-                                <div class="site-preview-fallback">${this.escapeHtml(fallbackInitial)}</div>
+                                <span class="site-initial" aria-hidden="true">${this.escapeHtml(this.siteInitial(title))}</span>
                             </div>
                             <div class="site-preview-title">${this.escapeHtml(title)}</div>
                             <div class="site-preview-url">${this.escapeHtml(domain)}</div>
@@ -350,21 +347,6 @@ export class NovaApp {
         document.getElementById('collectionModal')?.addEventListener('click', (e) => {
             if (e.target.id === 'collectionModal') {
                 this.closeCollectionModal();
-            }
-        });
-
-        // Hide broken site preview favicons and reveal fallback initial without inline onerror
-        document.querySelectorAll('.site-preview-image img').forEach(img => {
-            const revealFallback = () => {
-                img.style.display = 'none';
-                const fallback = img.parentElement?.querySelector('.site-preview-fallback');
-                if (fallback) {
-                    fallback.style.display = 'block';
-                }
-            };
-            img.addEventListener('error', revealFallback);
-            if (img.complete && img.naturalWidth === 0) {
-                revealFallback();
             }
         });
 
@@ -563,6 +545,16 @@ export class NovaApp {
     }
 
     /**
+     * The letter that stands in for a site's icon. Fetching real icons would tell another
+     * service which sites the person uses.
+     * @param {string} name - Site title or domain
+     * @returns {string} One uppercase character
+     */
+    siteInitial(name) {
+        return ([...name.trim()][0] || '?').toUpperCase();
+    }
+
+    /**
      * Creates a source card element for citations using safe DOM methods
      * @param {string|{url: string, title?: string}} source - Source information
      * @returns {HTMLElement} Source card element
@@ -585,11 +577,11 @@ export class NovaApp {
         const safeHref = this.safeUrl(rawUrl);
         link.href = safeHref;
 
-        const img = document.createElement('img');
-        img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(this.extractDomain(safeHref))}&sz=32`;
-        img.className = 'source-icon';
-        img.alt = '';
-        link.appendChild(img);
+        const icon = document.createElement('span');
+        icon.className = 'source-icon site-initial';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = this.siteInitial(this.extractDomain(safeHref));
+        link.appendChild(icon);
 
         const titleDiv = document.createElement('div');
         titleDiv.className = 'source-title';

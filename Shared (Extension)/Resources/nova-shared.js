@@ -14,6 +14,77 @@
  * @property {Array<string|{url: string, title: string}>} sources - Source citations
  */
 
+/**
+ * Endings that make a bare host an address. A list is needed because file and library
+ * names, such as `Node.js`, look like hosts. Keep in step with `SearchService.hostEndings`;
+ * Tests/fixtures/address-cases.json checks both.
+ */
+export const HOST_ENDINGS = new Set(`
+    ac academy ad ae aero af africa ag agency ai al am amsterdam ao app aq ar art as asia at au
+    auto aw ax az ba bank bar bb bd be berlin best bf bg bh bi bike biz bj blog bm bn bo br bs
+    bt bw by bz ca cafe capital care cars cat cc cd cf cg ch charity chat church ci city ck cl
+    click clinic cloud club cm cn co codes coffee college com community company computer
+    consulting cool coop cr cu cv cw cx cy cz dating de design dev digital dj dk dm do dog dz ec
+    edu ee eg email engineering er es estate et eu eus events expert family fashion fi finance
+    fitness fj fk flights fm fo foundation fr fun fund fyi ga gal gallery game games garden gay
+    gd ge gf gg gh gi gl gm gn gov gp gq gr group gs gt gu guru gw gy health hk hm hn holiday
+    homes house hr ht hu icu id ie il im in info int io iq ir is it je jm jo jobs jp ke kg kh ki
+    kids kitchen km kn kp kr kw ky kz la land law lb lc legal lgbt li life link live lk lol
+    london love lr ls lt lu lv ly ma marketing mc me media mg mh mil mk ml mm mn mo mobi money
+    mp mq mr ms mt mu museum mv mw mx my mz na nc ne net network news nf ng ngo ni ninja nl no
+    np nr nu nyc nz om one ong online org pa page paris partners pe pf pg ph photography photos
+    pizza pk pl plus pm pn pr pro ps pt pw qa re rent restaurant ro rocks ru rw sa sb sc school
+    scot sd se services sg shop shopping si site sk sl sm sn so social software solutions space
+    sr ss st store studio su support sv swiss sx sy systems sz taxi tc td team tech technology
+    tel tf tg th tj tk tl tm tn to today tokyo tools top tours toys tr travel tt tv tw tz ua ug
+    uk university us uy uz va vacations vc ve ventures vg vi video vip vn vu wales web website
+    wf wiki win world ws wtf xyz ye yt za zm zone zw
+`.trim().split(/\s+/));
+
+/** Real endings that are far more often file names, so a bare host needs a path as well. */
+const FILE_LIKE_ENDINGS = new Set(['md', 'py', 'rs', 'sh']);
+
+function isIPv4(host) {
+    const octets = host.split('.');
+    return octets.length === 4 && octets.every(octet => /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255);
+}
+
+function isNamedHost(host, hasPath) {
+    const labels = host.toLowerCase().split('.');
+    if (labels.length < 2 || !labels.every(label => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label))) {
+        return false;
+    }
+    const ending = labels.at(-1);
+    return HOST_ENDINGS.has(ending)
+        || ending.startsWith('xn--')
+        || (FILE_LIKE_ENDINGS.has(ending) && hasPath)
+        || (labels[0] === 'www' && labels.length > 2 && /^[a-z]{2,}$/.test(ending));
+}
+
+/**
+ * Reads a typed term as a web address.
+ * @param {string} input - What the person typed
+ * @param {'smart'|'ai'|'web'} mode - Only Smart mode guesses; every mode follows http(s)://
+ * @returns {string|null} The URL to open, or null when the term is not an address
+ */
+export function addressURL(input, mode = 'smart') {
+    const text = input.trim();
+    if (!text || /\s/.test(text)) return null;
+
+    const scheme = text.match(/^https?:\/\//i)?.[0];
+    if (scheme) {
+        const url = scheme.toLowerCase() + text.slice(scheme.length);
+        return isSafeHttpUrl(url) ? url : null;
+    }
+    if (mode !== 'smart') return null;
+
+    const [, host, port, rest] = text.match(/^([^/?#:@\\]+)(?::(\d{1,5}))?([/?#].*)?$/) ?? [];
+    if (!host || Number(port ?? 0) > 65535) return null;
+
+    if (host.toLowerCase() === 'localhost' || isIPv4(host)) return `http://${text}`;
+    return isNamedHost(host, Boolean(rest?.startsWith('/'))) ? `https://${text}` : null;
+}
+
 /** @class NovaSearch - Handles search logic and routing */
 export class NovaSearch {
     constructor() {
@@ -91,6 +162,7 @@ export class NovaSearch {
      * @returns {'direct'|'web'|'ai'} The determined search type
      */
     determineSearchType(query, mode = 'smart') {
+        if (addressURL(query, mode)) return 'direct';
         if (mode === 'web') return 'web';
         if (mode === 'ai') return 'ai';
         
@@ -101,23 +173,16 @@ export class NovaSearch {
             return 'direct';
         }
         
-        // Check for URL patterns
-        const urlPatterns = [
-            /^(https?:\/\/)/i,
-            /^www\./i,
-            /\.(com|org|net|edu|gov|io|co|uk|ca|de|fr|au|jp|cn|in|br|mx|ru|it|es|nl|se|no|dk|fi|pl|kr|tw|hk|sg|my|th|vn|id|ph|nz|za|eg|ng|ke|ma|tn|gh|et|ug|tz|zm|zw|bw|mz|na|sz|ls|mw|rw|bi|dj|so|er|sd|ss|ly|td|cf|cm|gq|ga|cg|cd|ao|zm|zw|bw|mz|na|sz|ls|mw|rw|bi|dj|so|er|sd|ss|ly|td|cf|cm|gq|ga|cg|cd|ao)$/i,
-            /^localhost/i,
-            /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/  // IP address
-        ];
-        
-        if (urlPatterns.some(pattern => pattern.test(trimmedQuery))) {
+        // Words around an address, an email address or a URL we do not open are a lookup
+        if (/^(https?:\/\/|www\.|localhost|\d{1,3}(\.\d{1,3}){3})/.test(trimmedQuery)
+            || /^\S*@\S+\.\S+$/.test(trimmedQuery)
+            || (!trimmedQuery.endsWith('?') && addressURL(trimmedQuery.split(/\s+/).at(-1)))) {
             return 'web';
         }
         
         // Navigation commands
         const navigationPhrases = [
-            /^(go to|navigate to|open|visit|browse to)\b/i,
-            /^(www\.|https?:\/\/)/i
+            /^(go to|navigate to|open|visit|browse to)\b/i
         ];
         
         if (navigationPhrases.some(pattern => pattern.test(trimmedQuery))) {
@@ -148,8 +213,8 @@ export class NovaSearch {
             return 'ai';
         }
         
-        // Single word that's not a domain - likely a web search
-        if (!query.includes(' ') && !query.includes('.')) {
+        // One word that is not an address, such as Node.js, is likely a web search
+        if (!/\s/.test(trimmedQuery)) {
             return 'web';
         }
         
@@ -168,27 +233,16 @@ export class NovaSearch {
         
         switch (searchType) {
             case 'direct':
-                const url = this.commonSites[query.trim().toLowerCase()];
-                return { type: 'navigate', url };
+                return {
+                    type: 'navigate',
+                    url: addressURL(query, mode) ?? this.commonSites[query.trim().toLowerCase()]
+                };
                 
-            case 'web': {
-                const trimmedQuery = query.trim();
-                if (/^(https?:\/\/|www\.)/i.test(trimmedQuery) && !/\s/.test(trimmedQuery) && !/^www\.?$/i.test(trimmedQuery)) {
-                    let url = trimmedQuery;
-                    if (!/^https?:\/\//i.test(url)) {
-                        url = 'https://' + url;
-                    } else {
-                        url = url.replace(/^https?:\/\//i, match => match.toLowerCase());
-                    }
-                    if (isSafeHttpUrl(url)) {
-                        return { type: 'navigate', url };
-                    }
-                }
+            case 'web':
                 return {
                     type: 'search',
-                    url: `https://www.google.com/search?q=${encodeURIComponent(trimmedQuery)}`
+                    url: `https://www.google.com/search?q=${encodeURIComponent(query.trim())}`
                 };
-            }
                 
             case 'ai':
                 return { type: 'ai', query };
@@ -226,6 +280,38 @@ export function isSafeHttpUrl(url) {
     } catch {
         return false;
     }
+}
+
+/**
+ * Reduces a URL to what may leave the browser: scheme, host and path. Credentials, query
+ * and fragment often carry secrets. Pages that are not on the web have no shareable URL.
+ * @param {string} url - The page URL
+ * @returns {string} The shareable URL, or an empty string
+ */
+function shareableURL(url) {
+    if (!isSafeHttpUrl(url)) return '';
+    const { origin, pathname } = new URL(url);
+    return origin + pathname;
+}
+
+/**
+ * Builds the text sent to the AI provider. This is the only place page data enters a prompt.
+ * @param {Object} request
+ * @param {string} [request.question] - What the person asked; empty to summarize the page
+ * @param {{title?: string, url?: string, text: string}} [request.page] - The page, when the
+ *     person chose to include it
+ * @returns {string} The prompt
+ */
+export function buildPrompt({ question = '', page = null }) {
+    if (!page) return question;
+
+    const about = [`Title: ${page.title || 'Untitled'}`];
+    const url = shareableURL(page.url);
+    if (url) about.push(`URL: ${url}`);
+
+    return question
+        ? `${question}\n\nContext from this webpage:\n\n${about.join('\n')}\n\nContent:\n${page.text.slice(0, 2000)}`
+        : `Please provide a concise summary of this webpage:\n\n${about.join('\n')}\n\nContent:\n${page.text.slice(0, 3000)}`;
 }
 
 export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {}) {

@@ -57,6 +57,10 @@ class FakeElement {
         return child;
     }
 
+    setAttribute(name, value) {
+        this[name] = value;
+    }
+
     addEventListener(type, fn) {
         if (!this.listeners.has(type)) this.listeners.set(type, []);
         this.listeners.get(type).push(fn);

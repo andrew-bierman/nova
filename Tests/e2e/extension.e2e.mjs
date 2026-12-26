@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, extname, resolve, sep } from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { loadExtension } from './browser-shim.mjs';
 
 let baseUrl;
+/** Requests that left for a host the running test did not mock. */
+let strayRequests = [];
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const resourcesDir = resolve(__dirname, '../../Shared (Extension)/Resources');
@@ -22,11 +24,6 @@ const MIME_TYPES = {
     '.svg': 'image/svg+xml',
     '.ico': 'image/x-icon'
 };
-
-const TRANSPARENT_PNG = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    'base64'
-);
 
 function startResourcesServer() {
     return new Promise((resolvePromise, reject) => {
@@ -75,19 +72,13 @@ function startResourcesServer() {
  */
 async function createExtensionContext(browserInstance, config = {}) {
     const context = await browserInstance.newContext();
+    context.setDefaultTimeout(10_000);
     context.providerRequests = [];
 
-    await context.route('https://www.google.com/s2/favicons**', async (route) => {
-        const reqUrl = route.request().url();
-        if (config.brokenFaviconDomain && reqUrl.includes(config.brokenFaviconDomain)) {
-            await route.fulfill({ status: 404, body: 'Not Found' });
-            return;
-        }
-        await route.fulfill({
-            status: 200,
-            contentType: 'image/png',
-            body: TRANSPARENT_PNG
-        });
+    // Anything a test does not mock stays off the network and fails that test
+    await context.route((url) => url.origin !== baseUrl, async (route) => {
+        strayRequests.push(route.request().url());
+        await route.abort();
     });
 
     await context.route('https://api.perplexity.ai/**', async (route) => {
@@ -164,6 +155,14 @@ describe('Nova Safari extension Playwright E2E', () => {
     after(async () => {
         await browserInstance?.close();
         await new Promise((resolveClose) => server?.close(resolveClose));
+    });
+
+    beforeEach(() => {
+        strayRequests = [];
+    });
+
+    afterEach(() => {
+        assert.deepEqual(strayRequests, []);
     });
 
     it('newtab: welcome API-key setup -> Save & Start -> search input visible', async () => {
@@ -561,17 +560,20 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
-    it('newtab: URL-prefix queries with words search cleanly, Frequently Visited fallback only shows on broken favicon, and API 401 renders error card', async () => {
+    it('newtab: URL-prefix queries with words search cleanly, every site shows a local icon, and API 401 renders error card', async () => {
         const context = await createExtensionContext(browserInstance, {
             initialLocalStorage: {
                 searchMode: 'smart',
+                favorites: [
+                    { id: 1, title: 'Harbor', url: 'https://harbor.example', icon: '⚓' },
+                    { id: 2, title: 'lighthouse', url: 'https://lighthouse.example' }
+                ],
                 frequentlyVisited: [
                     { url: 'https://working.example/home', title: 'Working', visits: 5 },
                     { url: 'https://broken.example/home', title: 'Broken', visits: 4 }
                 ]
             },
             initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
-            brokenFaviconDomain: 'broken.example',
             perplexityStatus: 401
         });
         const page = await context.newPage();
@@ -584,19 +586,12 @@ describe('Nova Safari extension Playwright E2E', () => {
 
         await page.goto(`${baseUrl}/newtab.html`);
 
-        // Working favicon hides fallback initial; broken favicon reveals it
-        await page.waitForFunction(() => {
-            const brokenImg = document.querySelector('.site-preview[data-url="https://broken.example/home"] img');
-            return brokenImg && brokenImg.style.display === 'none';
-        });
-        await eventually(async () => assert.equal(
-            await page.locator('.site-preview[data-url="https://working.example/home"] .site-preview-fallback').isVisible(),
-            false
-        ));
-        await eventually(async () => assert.equal(
-            await page.locator('.site-preview[data-url="https://broken.example/home"] .site-preview-fallback').isVisible(),
-            true
-        ));
+        // Icons come from the page itself: an emoji, or the first letter of the name
+        const icon = (selector) => page.locator(selector).textContent().then((text) => text.trim());
+        await eventually(async () => assert.equal(await icon('.favorite-item[data-id="1"] .favorite-icon'), '⚓'));
+        assert.equal(await icon('.favorite-item[data-id="2"] .favorite-icon'), 'L');
+        assert.equal(await icon('.site-preview[data-url="https://working.example/home"] .site-preview-image'), 'W');
+        assert.equal(await page.locator('.site-preview .site-initial').first().isVisible(), true);
 
         // Perplexity 401 renders actionable error card and hides spinner
         await page.fill('#searchInput', 'Why did my API key fail?');
@@ -641,7 +636,7 @@ describe('Nova Safari extension Playwright E2E', () => {
         }));
         assert.equal(afterGeneral.tabMessages.length, 0);
         assert.equal(afterGeneral.askMessages[0].query, 'Where is Paris?');
-        assert.equal(afterGeneral.askMessages[0].query.includes('CONFIDENTIAL_TAB_BODY'), false);
+        assert.equal(context.providerRequests[0].body.input, 'Where is Paris?');
 
         // Markdown rendering assertions on the rendered summary
         await eventually(async () => assert.equal(
@@ -664,7 +659,8 @@ describe('Nova Safari extension Playwright E2E', () => {
             askMessages: window.__novaTestEvents.runtimeMessages.filter((m) => m.action === 'askAI')
         }));
         assert.equal(afterPageQ.tabMessages.length, 1);
-        assert.match(afterPageQ.askMessages[1].query, /CONFIDENTIAL_TAB_BODY/);
+        await eventually(() => assert.equal(context.providerRequests.length, 2));
+        assert.match(context.providerRequests[1].body.input, /CONFIDENTIAL_TAB_BODY/);
 
         await context.close();
 
@@ -704,6 +700,92 @@ describe('Nova Safari extension Playwright E2E', () => {
         assert.equal(request.headers.authorization, 'Bearer pplx-seeded');
         assert.match(request.body.input, /Tides High water is at noon\./);
         assert.doesNotMatch(request.body.input, /Harbor navigation|Hidden draft/);
+
+        await context.close();
+    });
+
+    it('popup: the provider sees a page address without credentials, query or fragment', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            activeTab: { id: 14, active: true, title: 'Site Doc', url: 'https://user:pw@site.test/doc?token=abc#x' },
+            pageContent: 'Opening hours are nine to five.'
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/popup.html`);
+
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#summaryContainer', { state: 'visible' });
+        await page.fill('#aiQuery', 'What are the key points?');
+        await page.click('#summarizeBtn');
+        await eventually(() => assert.equal(context.providerRequests.length, 2));
+
+        for (const request of context.providerRequests) {
+            assert.match(request.body.input, /https:\/\/site\.test\/doc\n/);
+            assert.match(request.body.input, /Opening hours are nine to five\./);
+            assert.doesNotMatch(JSON.stringify(request), /pw|token|#x/);
+        }
+
+        await context.close();
+    });
+
+    it('popup: "Include this page" shows and decides what a question shares', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            activeTab: { id: 15, active: true, title: 'PRIVATE_TITLE', url: 'https://site.test/private-path' },
+            pageContent: 'PRIVATE_BODY'
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/popup.html`);
+        const includePage = page.getByRole('checkbox', { name: 'Include this page' });
+        const note = page.locator('#sharingNote');
+        const ask = async (count) => {
+            await page.click('#summarizeBtn');
+            await eventually(() => assert.equal(context.providerRequests.length, count));
+            await page.waitForSelector('#summaryContainer', { state: 'visible' });
+            return context.providerRequests.at(-1).body.input;
+        };
+
+        // A summary always uses the page, so there is nothing to turn off
+        assert.equal(await includePage.isVisible(), false);
+        assert.match(await note.textContent(), /page's title, address and text/);
+
+        // A question about the page starts with it included, and the person can leave it out
+        await page.fill('#aiQuery', 'What does this page say?');
+        assert.equal(await includePage.isChecked(), true);
+        await includePage.uncheck();
+        assert.match(await note.textContent(), /only your question/);
+        assert.equal(await ask(1), 'What does this page say?');
+
+        // An unrelated question starts without the page, and the person can add it
+        await page.fill('#aiQuery', '');
+        await page.fill('#aiQuery', 'Where is Paris?');
+        assert.equal(await includePage.isChecked(), false);
+        await includePage.check();
+        assert.match(await note.textContent(), /page's title, address and text/);
+        assert.match(await ask(2), /^Where is Paris\?[^]*PRIVATE_TITLE[^]*private-path[^]*PRIVATE_BODY/);
+
+        await context.close();
+    });
+
+    it('popup: a page that blocks content scripts gets a clear message and sends nothing', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            activeTab: { id: 16, active: true, title: 'Start Page', url: 'about:blank' }
+        });
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/popup.html`);
+
+        await page.fill('#aiQuery', 'What does this page say?');
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#errorContainer', { state: 'visible' });
+        assert.match(await page.locator('#errorMessage').textContent(), /can't read this page.*Include this page/);
+        assert.equal(context.providerRequests.length, 0);
+
+        // Following the message works
+        await page.getByRole('checkbox', { name: 'Include this page' }).uncheck();
+        await page.click('#summarizeBtn');
+        await page.waitForSelector('#summaryContainer', { state: 'visible' });
+        assert.equal(context.providerRequests[0].body.input, 'What does this page say?');
 
         await context.close();
     });
@@ -804,6 +886,49 @@ describe('Nova Safari extension Playwright E2E', () => {
         assert.equal(context.providerRequests[1].body.input, 'tide times');
 
         assert.equal(await send({ action: 'unknownAction' }), undefined);
+
+        await context.close();
+    });
+
+    it('newtab: Smart opens a typed address, while AI and Web modes keep dotted terms as terms', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
+            perplexityAnswer: 'A JavaScript runtime.'
+        });
+        const opened = [];
+        await context.route(/^https?:\/\/(example\.com|github\.com|localhost:3999|www\.google\.com\/search)/, async (route) => {
+            opened.push(route.request().url());
+            await route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Opened</title>' });
+        });
+        const page = await context.newPage();
+        const search = async (term, mode) => {
+            await page.goto(`${baseUrl}/newtab.html`);
+            const label = page.locator('#searchModeToggle span');
+            while (await label.textContent() !== mode) await page.click('#searchModeToggle');
+            await page.fill('#searchInput', term);
+            await page.press('#searchInput', 'Enter');
+        };
+
+        for (const [term, url] of [
+            ['example.com', 'https://example.com/'],
+            ['github.com/user?tab=repositories', 'https://github.com/user?tab=repositories'],
+            ['localhost:3999', 'http://localhost:3999/']
+        ]) {
+            await search(term, 'Smart');
+            await page.waitForURL(url);
+        }
+
+        await search('Node.js', 'AI');
+        await page.waitForSelector('#resultsSection .result-card');
+        assert.equal(context.providerRequests.at(-1).body.input, 'Node.js');
+        assert.equal(context.providerRequests.length, 1);
+        assert.equal(await page.locator('.source-card .source-icon').textContent(), 'P');
+        assert.equal(await page.locator('.source-card .source-icon').isVisible(), true);
+
+        await search('Node.js', 'Web');
+        await page.waitForURL('https://www.google.com/search?q=Node.js');
+        assert.equal(context.providerRequests.length, 1);
+        assert.equal(opened.length, 4);
 
         await context.close();
     });
