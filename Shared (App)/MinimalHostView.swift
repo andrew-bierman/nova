@@ -14,6 +14,7 @@ import AppKit
 
 struct MinimalHostView: View {
     @AppStorage("nova_developer_mode") private var developerMode = false
+    @StateObject private var extensionStatus = ExtensionStatus()
     @State private var tapCount = 0
     @State private var showingDeveloperAlert = false
     
@@ -58,14 +59,14 @@ struct MinimalHostView: View {
                 // Status Card
                 VStack(alignment: .leading, spacing: 12) {
                     Label {
-                        Text("Safari Extension Ready")
+                        Text(extensionStatus.state.title)
                             .fontWeight(.medium)
                     } icon: {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundColor(.green)
+                        Image(systemName: extensionStatus.state.symbol)
+                            .foregroundColor(extensionStatus.state.color)
                     }
                     
-                    Text("To get started, enable Nova in Safari:")
+                    Text(extensionStatus.state.advice)
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 }
@@ -136,6 +137,7 @@ struct MinimalHostView: View {
         #if os(macOS)
         .frame(width: 600, height: 700)
         #endif
+        .task { await extensionStatus.refresh() }
         .alert("Developer Mode", isPresented: $showingDeveloperAlert) {
             Button("Cancel", role: .cancel) { }
             Button(developerMode ? "Disable" : "Enable") {

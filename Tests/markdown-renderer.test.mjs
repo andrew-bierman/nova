@@ -146,15 +146,15 @@ describe('renderMarkdown', () => {
     it('renders bullet and numbered lists', () => {
         assert.equal(
             renderMarkdown('* one\n* two'),
-            '<ul><li>one</li><br><li>two</li></ul>'
+            '<ul><li>one</li><li>two</li></ul>'
         );
         assert.equal(
             renderMarkdown('- alpha\n- beta'),
-            '<ul><li>alpha</li><br><li>beta</li></ul>'
+            '<ul><li>alpha</li><li>beta</li></ul>'
         );
         assert.equal(
             renderMarkdown('1. first\n2. second'),
-            '<ul><li>first</li><br><li>second</li></ul>'
+            '<ul><li>first</li><li>second</li></ul>'
         );
     });
 

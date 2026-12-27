@@ -282,6 +282,38 @@ export function isSafeHttpUrl(url) {
     }
 }
 
+/**
+ * Reduces a URL to what may leave the browser: scheme, host and path. Credentials, query
+ * and fragment often carry secrets. Pages that are not on the web have no shareable URL.
+ * @param {string} url - The page URL
+ * @returns {string} The shareable URL, or an empty string
+ */
+function shareableURL(url) {
+    if (!isSafeHttpUrl(url)) return '';
+    const { origin, pathname } = new URL(url);
+    return origin + pathname;
+}
+
+/**
+ * Builds the text sent to the AI provider. This is the only place page data enters a prompt.
+ * @param {Object} request
+ * @param {string} [request.question] - What the person asked; empty to summarize the page
+ * @param {{title?: string, url?: string, text: string}} [request.page] - The page, when the
+ *     person chose to include it
+ * @returns {string} The prompt
+ */
+export function buildPrompt({ question = '', page = null }) {
+    if (!page) return question;
+
+    const about = [`Title: ${page.title || 'Untitled'}`];
+    const url = shareableURL(page.url);
+    if (url) about.push(`URL: ${url}`);
+
+    return question
+        ? `${question}\n\nContext from this webpage:\n\n${about.join('\n')}\n\nContent:\n${page.text.slice(0, 2000)}`
+        : `Please provide a concise summary of this webpage:\n\n${about.join('\n')}\n\nContent:\n${page.text.slice(0, 3000)}`;
+}
+
 export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {}) {
     if (!apiKey) {
         throw new Error('API key required for AI search');
@@ -320,6 +352,9 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
     } catch (error) {
         if (error?.name === 'AbortError') {
             throw new Error('AI search request timed out');
+        }
+        if (error instanceof TypeError) {
+            throw new Error("Can't reach Perplexity. Check your internet connection and try again.");
         }
         throw error;
     } finally {
@@ -390,6 +425,18 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
  * @property {string} lastVisit - ISO timestamp of last visit
  */
 
+/**
+ * Puts a deleted record back where it was, unless it is already there.
+ * @template {{id: number|string}} T
+ * @param {T[]} list
+ * @param {T} record
+ * @param {number} index - Where the record was
+ * @returns {T[]} A new list
+ */
+export function restoreRecord(list, record, index) {
+    return list.some(item => item?.id === record.id) ? list : [...list.slice(0, index), record, ...list.slice(index)];
+}
+
 /** @class NovaStorage - Handles data persistence */
 export class NovaStorage {
     /**
@@ -441,6 +488,18 @@ export class NovaStorage {
     }
 
     /**
+     * Puts back a favorite that was just removed
+     * @param {Favorite} favorite - The removed favorite
+     * @param {number} index - Where it was
+     * @returns {Promise<Favorite[]>} Updated favorites array
+     */
+    async restoreFavorite(favorite, index) {
+        const favorites = restoreRecord(await this.getFavorites(), favorite, index);
+        await this.saveFavorites(favorites);
+        return favorites;
+    }
+
+    /**
      * Gets default favorites for new users
      * @returns {Favorite[]} Default favorites array
      */
@@ -474,7 +533,7 @@ export class NovaStorage {
     }
 
     /**
-     * Adds a query to a collection
+     * Adds a query to the top of a collection. A query that is already there moves up.
      * @param {number} collectionId - Collection ID
      * @param {string} query - Query to add
      * @returns {Promise<Collection[]>} Updated collections array
@@ -484,6 +543,8 @@ export class NovaStorage {
         const collection = collections.find(c => c.id === collectionId);
         if (collection) {
             if (!collection.queries) collection.queries = [];
+            const saved = collection.queries.findIndex(q => q.text === query);
+            if (saved >= 0) collection.queries.splice(saved, 1);
             collection.queries.unshift({
                 text: query,
                 timestamp: new Date().toISOString()
@@ -525,6 +586,18 @@ export class NovaStorage {
         const filtered = collections.filter(c => c.id !== id);
         await this.saveCollections(filtered);
         return filtered;
+    }
+
+    /**
+     * Puts back a collection that was just deleted
+     * @param {Collection} collection - The deleted collection
+     * @param {number} index - Where it was
+     * @returns {Promise<Collection[]>} Updated collections array
+     */
+    async restoreCollection(collection, index) {
+        const collections = restoreRecord(await this.getCollections(), collection, index);
+        await this.saveCollections(collections);
+        return collections;
     }
 
     /**
