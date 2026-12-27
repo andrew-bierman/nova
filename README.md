@@ -12,7 +12,7 @@ Not on the App Store yet — build from source for now.
 
 - Smart, AI and Web search modes.
 - New tab page with favorites, collections and search history.
-- Your API key and data stay on your device. No analytics.
+- No analytics. Your data stays on your device, except what you search or ask, which goes to the search provider. The popup shows when a page is included.
 
 ## Requirements
 
