@@ -228,6 +228,10 @@ describe('background.js message handlers', () => {
                 assert.deepEqual(await dispatch({ action, query }), { error: 'Search query is required' });
             }
         }
+        assert.deepEqual(await dispatch({ action: 'askAI', query: '', page: { title: 'Doc' } }), { error: 'Search query is required' });
         assert.equal(fetch.mock.callCount(), 0);
+
+        await dispatch({ action: 'askAI', query: '', page: { title: 'Doc', url: 'https://example.com/', text: 'Body' } });
+        assert.equal(fetch.mock.callCount(), 1, 'a page without a question is a summary request');
     });
 });
