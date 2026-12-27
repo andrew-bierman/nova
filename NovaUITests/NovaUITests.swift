@@ -312,7 +312,7 @@ import XCTest
         // Bring Nova back without terminating Safari: on CI simulators
         // `terminate()` can race Safari's launch and fail with pid 0.
         app.activate()
-        XCTAssertTrue(app.staticTexts["Navigating to localhost"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Navigating to localhost"].waitForExistence(timeout: 10), state(of: app))
     }
 
     func testWebSearchPreservesReservedCharactersAndKeepsEmailsInSearch() throws {
