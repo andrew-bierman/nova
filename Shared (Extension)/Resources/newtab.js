@@ -1,4 +1,4 @@
-import { NovaSearch, NovaStorage, isSafeHttpUrl } from './nova-shared.js';
+import { AI_PROVIDERS, DEFAULT_AI_PROVIDER, NovaSearch, NovaStorage, isSafeHttpUrl } from './nova-shared.js';
 
 // Nova - AI-Powered New Tab with Safari-style Interface
 
@@ -472,19 +472,22 @@ export class NovaApp {
     }
 
     /**
-     * Performs an AI search using Perplexity API
+     * Performs an AI search using the configured AI provider
      * @param {string} query - The search query
      * @returns {Promise<void>}
      */
     async performAISearch(query) {
-        const apiKey = await this.getAPIKey();
-        if (!apiKey) {
+        const config = await this.getProviderConfig();
+        if (!config.apiKey) {
             this.showAPIKeyPrompt();
             return;
         }
         
         try {
-            const result = await this.search.performAISearch(query, apiKey);
+            const payload = config.provider === DEFAULT_AI_PROVIDER && !config.baseURL && !config.model
+                ? config.apiKey
+                : config;
+            const result = await this.search.performAISearch(query, payload);
             this.displayResults(query, result.answer, result.sources);
             this.generateCopilotSuggestions(query, result.answer);
         } catch (error) {
@@ -918,12 +921,34 @@ export class NovaApp {
     }
 
     /**
+     * Gets the stored provider configuration from session storage
+     * @returns {Promise<{provider: string, apiKey: string|undefined, baseURL: string, model: string}>}
+     */
+    async getProviderConfig() {
+        const result = await browser.storage.session.get(['aiProvider', 'providerConfigs', 'perplexityAPIKey']);
+        const provider = typeof result?.aiProvider === 'string' && result.aiProvider.trim()
+            ? result.aiProvider.trim().toLowerCase()
+            : DEFAULT_AI_PROVIDER;
+        const configs = result?.providerConfigs && typeof result.providerConfigs === 'object'
+            ? result.providerConfigs
+            : {};
+        const entry = configs[provider] && typeof configs[provider] === 'object' ? configs[provider] : {};
+        const apiKey = entry.apiKey || (provider === DEFAULT_AI_PROVIDER ? result?.perplexityAPIKey : undefined);
+        return {
+            provider,
+            apiKey,
+            baseURL: typeof entry.baseURL === 'string' ? entry.baseURL : '',
+            model: typeof entry.model === 'string' ? entry.model : ''
+        };
+    }
+
+    /**
      * Gets the stored API key
      * @returns {Promise<string|undefined>} The API key if exists
      */
     async getAPIKey() {
-        const result = await browser.storage.session.get(['perplexityAPIKey']);
-        return result.perplexityAPIKey;
+        const config = await this.getProviderConfig();
+        return config.apiKey;
     }
 
     /**
@@ -949,12 +974,22 @@ export class NovaApp {
                         <path d="M12 2L13.5 7.5L19 9L13.5 10.5L12 16L10.5 10.5L5 9L10.5 7.5L12 2Z" fill="currentColor"/>
                     </svg>
                     <h2>Welcome to Nova</h2>
-                    <p>Enter your Perplexity API key to enable AI search</p>
+                    <p>Choose your AI provider and enter an API key to enable AI search</p>
                     <div class="api-key-form">
+                        <select id="providerSelect">
+                            <option value="perplexity">Perplexity</option>
+                            <option value="openai">OpenAI</option>
+                            <option value="anthropic">Anthropic</option>
+                            <option value="google">Google Gemini</option>
+                            <option value="openrouter">OpenRouter</option>
+                            <option value="custom">Custom (OpenAI-compatible)</option>
+                        </select>
+                        <input type="url" id="providerBaseUrlInput" placeholder="Base URL (e.g., http://localhost:11434/v1)" style="display: none;" />
+                        <input type="text" id="providerModelInput" placeholder="Model (optional, default: sonar)" />
                         <input type="password" id="apiKeyInput" placeholder="Enter your Perplexity API key" />
                         <button id="saveApiKeyBtn" class="save-key-btn">Save & Start</button>
                     </div>
-                    <a href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer" class="get-key-link">
+                    <a id="providerSignupLink" href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer" class="get-key-link">
                         Get your API key →
                     </a>
                 </div>
@@ -964,16 +999,65 @@ export class NovaApp {
         const promptDiv = document.createElement('div');
         promptDiv.innerHTML = promptHTML;
         document.body.appendChild(promptDiv.firstElementChild);
+
+        const providerSelect = document.getElementById('providerSelect');
+        const baseUrlInput = document.getElementById('providerBaseUrlInput');
+        const modelInput = document.getElementById('providerModelInput');
+        const apiKeyInput = document.getElementById('apiKeyInput');
+        const signupLink = document.getElementById('providerSignupLink');
+
+        if (providerSelect) {
+            providerSelect.addEventListener('change', () => {
+                const meta = AI_PROVIDERS[providerSelect.value] || AI_PROVIDERS.perplexity;
+                if (baseUrlInput) {
+                    baseUrlInput.style.display = meta.id === 'custom' ? 'block' : 'none';
+                }
+                if (modelInput) {
+                    modelInput.placeholder = meta.defaultModel
+                        ? `Model (optional, default: ${meta.defaultModel})`
+                        : 'Model name (required)';
+                }
+                if (apiKeyInput) {
+                    apiKeyInput.placeholder = `Enter your ${meta.name} API key`;
+                }
+                if (signupLink) {
+                    if (meta.signupURL) {
+                        signupLink.href = meta.signupURL;
+                        signupLink.textContent = `Get your ${meta.name} API key →`;
+                        signupLink.style.display = 'inline-block';
+                    } else {
+                        signupLink.style.display = 'none';
+                    }
+                }
+            });
+        }
         
         document.getElementById('saveApiKeyBtn').addEventListener('click', async () => {
-            const apiKey = document.getElementById('apiKeyInput').value.trim();
-            if (apiKey) {
+            const apiKey = apiKeyInput.value.trim();
+            if (!apiKey) return;
+
+            const provider = providerSelect?.value || DEFAULT_AI_PROVIDER;
+            const baseURL = baseUrlInput?.value.trim().replace(/\/+$/, '') || '';
+            const model = modelInput?.value.trim() || '';
+
+            if (provider === DEFAULT_AI_PROVIDER && !baseURL && !model) {
                 await browser.storage.session.set({ perplexityAPIKey: apiKey });
-                location.reload();
+            } else {
+                const existing = await browser.storage.session.get(['providerConfigs']);
+                const nextConfigs = {
+                    ...(existing?.providerConfigs && typeof existing.providerConfigs === 'object' ? existing.providerConfigs : {}),
+                    [provider]: { apiKey, baseURL, model }
+                };
+                const payload = { aiProvider: provider, providerConfigs: nextConfigs };
+                if (provider === DEFAULT_AI_PROVIDER) {
+                    payload.perplexityAPIKey = apiKey;
+                }
+                await browser.storage.session.set(payload);
             }
+            location.reload();
         });
         
-        document.getElementById('apiKeyInput').addEventListener('keypress', (e) => {
+        apiKeyInput.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') {
                 document.getElementById('saveApiKeyBtn').click();
             }

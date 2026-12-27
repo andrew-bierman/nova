@@ -27,7 +27,7 @@ struct AppConfig {
     struct AppStore {
         let category = "Productivity"
         let ageRating = "4+"
-        let keywords = "safari, extension, ai, search, perplexity, productivity, browser"
+        let keywords = "safari, extension, ai, search, perplexity, openai, anthropic, gemini, openrouter, productivity, browser"
         let title = BrandConfig.appName
         let subtitle = BrandConfig.subtitle
         let description = """

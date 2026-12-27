@@ -91,7 +91,17 @@
                 <h2>Settings</h2>
                 
                 <div class="settings-section">
-                    <label for="apiKey">Perplexity API Key</label>
+                    <label for="aiProvider">AI Provider</label>
+                    <select id="aiProvider" class="provider-select">
+                        <option value="perplexity">Perplexity</option>
+                        <option value="openai">OpenAI</option>
+                        <option value="anthropic">Anthropic</option>
+                        <option value="google">Google Gemini</option>
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="custom">Custom (OpenAI-compatible)</option>
+                    </select>
+
+                    <label for="apiKey" id="apiKeyLabel">Perplexity API Key</label>
                     <div class="api-key-input-group">
                         <input type="password" id="apiKey" placeholder="Enter your API key">
                         <button id="toggleApiKey" class="icon-button small">
@@ -101,8 +111,19 @@
                             </svg>
                         </button>
                     </div>
+
+                    <div id="customBaseUrlGroup" class="provider-field" style="display: none;">
+                        <label for="providerBaseURL">Base URL</label>
+                        <input type="url" id="providerBaseURL" placeholder="https://api.example.com/v1">
+                    </div>
+
+                    <div class="provider-field">
+                        <label for="providerModel">Model <span class="optional-hint">(optional)</span></label>
+                        <input type="text" id="providerModel" placeholder="sonar">
+                    </div>
+
                     <button id="saveApiKey" class="primary-button small">Save Key</button>
-                    <a href="https://www.perplexity.ai/settings/api" target="_blank" class="help-link">Get your API key →</a>
+                    <a id="providerHelpLink" href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer" class="help-link">Get your API key →</a>
                 </div>
                 
                 <div class="settings-section">

@@ -436,9 +436,28 @@ body {
     font-size: 13px;
 }
 
-.api-key-input-group input:focus {
+.api-key-input-group input:focus,
+.provider-select:focus,
+.provider-field input:focus {
     outline: none;
     border-color: #007AFF;
+}
+
+.provider-select,
+.provider-field input {
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid #d2d2d7;
+    border-radius: 6px;
+    font-size: 13px;
+    background: #fff;
+    margin-bottom: 10px;
+}
+
+.optional-hint {
+    font-weight: 400;
+    color: #8e8e93;
+    font-size: 11px;
 }
 
 .help-link {

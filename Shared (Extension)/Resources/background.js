@@ -1,4 +1,11 @@
-import { requestAISearch } from './nova-shared.js';
+import {
+    AI_PROVIDERS,
+    DEFAULT_AI_PROVIDER,
+    buildProviderRequest,
+    normalizeProviderConfig,
+    parseProviderResponse,
+    requestAISearch
+} from './nova-shared.js';
 
 const SAVED_SUMMARIES_KEY = 'savedSummaries';
 export const MAX_SAVED_SUMMARIES = 100;
@@ -175,6 +182,83 @@ export function handleDeleteSummary(id) {
     });
 }
 
+async function getStoredProviderConfig() {
+    const stored = await browser.storage.session.get([
+        'aiProvider',
+        'providerConfigs',
+        'perplexityAPIKey'
+    ]);
+    const provider = typeof stored?.aiProvider === 'string' && stored.aiProvider.trim()
+        ? stored.aiProvider.trim().toLowerCase()
+        : DEFAULT_AI_PROVIDER;
+    const providerConfigs = stored?.providerConfigs && typeof stored.providerConfigs === 'object'
+        ? stored.providerConfigs
+        : {};
+    const activeEntry = providerConfigs[provider] && typeof providerConfigs[provider] === 'object'
+        ? providerConfigs[provider]
+        : {};
+    const apiKey = activeEntry.apiKey
+        || (provider === DEFAULT_AI_PROVIDER ? stored?.perplexityAPIKey : undefined)
+        || '';
+
+    return {
+        provider,
+        apiKey,
+        baseURL: typeof activeEntry.baseURL === 'string' ? activeEntry.baseURL : '',
+        model: typeof activeEntry.model === 'string' ? activeEntry.model : '',
+        providerConfigs
+    };
+}
+
+async function saveProviderSettings(request) {
+    if (typeof request.apiKey !== 'string' || !request.apiKey.trim()) {
+        return { error: 'Valid API key is required' };
+    }
+
+    let existing;
+    try {
+        existing = await getStoredProviderConfig();
+    } catch {
+        existing = { provider: DEFAULT_AI_PROVIDER, providerConfigs: {} };
+    }
+
+    const provider = typeof request.provider === 'string' && request.provider.trim()
+        ? request.provider.trim().toLowerCase()
+        : (existing.provider || DEFAULT_AI_PROVIDER);
+
+    let normalized;
+    try {
+        normalized = normalizeProviderConfig({
+            provider,
+            apiKey: request.apiKey,
+            baseURL: request.baseURL,
+            model: request.model
+        });
+    } catch (error) {
+        return { error: formatErrorMessage(error, 'Invalid provider configuration') };
+    }
+
+    const nextConfigs = {
+        ...existing.providerConfigs,
+        [normalized.provider]: {
+            apiKey: normalized.apiKey,
+            baseURL: typeof request.baseURL === 'string' ? request.baseURL.trim().replace(/\/+$/, '') : '',
+            model: typeof request.model === 'string' ? request.model.trim() : ''
+        }
+    };
+
+    const payload = {
+        aiProvider: normalized.provider,
+        providerConfigs: nextConfigs
+    };
+    if (normalized.provider === DEFAULT_AI_PROVIDER) {
+        payload.perplexityAPIKey = normalized.apiKey;
+    }
+
+    await browser.storage.session.set(payload);
+    return { success: true };
+}
+
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.action !== 'string') {
         return false;
@@ -204,21 +288,31 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     }
 
-    if (request.action === "saveAPIKey") {
-        if (typeof request.apiKey !== 'string' || !request.apiKey.trim()) {
-            sendResponse({ error: 'Valid API key is required' });
-            return true;
-        }
-        browser.storage.session.set({ perplexityAPIKey: request.apiKey.trim() })
-            .then(() => sendResponse({ success: true }))
+    if (request.action === "saveAPIKey" || request.action === "saveProviderConfig") {
+        saveProviderSettings(request)
+            .then(sendResponse)
             .catch(error => sendResponse({ error: formatErrorMessage(error, 'Could not save API key') }));
         return true;
     }
 
     if (request.action === "getAPIKey") {
-        browser.storage.session.get(['perplexityAPIKey'])
-            .then(result => sendResponse({ apiKey: result?.perplexityAPIKey }))
+        getStoredProviderConfig()
+            .then(config => sendResponse({ apiKey: config.apiKey || undefined }))
             .catch(error => sendResponse({ error: formatErrorMessage(error, 'Could not get API key') }));
+        return true;
+    }
+
+    if (request.action === "getProviderConfig") {
+        getStoredProviderConfig()
+            .then(config => sendResponse({
+                provider: config.provider,
+                apiKey: config.apiKey || undefined,
+                baseURL: config.baseURL,
+                model: config.model,
+                providerConfigs: config.providerConfigs,
+                providers: AI_PROVIDERS
+            }))
+            .catch(error => sendResponse({ error: formatErrorMessage(error, 'Could not get provider configuration') }));
         return true;
     }
 
@@ -272,41 +366,35 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
         const url = typeof data.url === 'string' ? data.url : '';
         const content = data.content.trim();
 
-        const { perplexityAPIKey } = await browser.storage.session.get(['perplexityAPIKey']);
-        if (!perplexityAPIKey) {
+        const stored = await getStoredProviderConfig();
+        if (!stored.apiKey) {
             return { error: 'API key not configured' };
         }
+
+        const config = normalizeProviderConfig(stored);
+        const req = buildProviderRequest(config, {
+            operation: 'summarize',
+            systemPrompt: 'You are a helpful assistant that summarizes web content concisely. Keep summaries under 200 words.',
+            userPrompt: `Please summarize the following webpage:\n\nTitle: ${title}\nContent: ${content}`,
+            maxTokens: 512
+        });
 
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
         let result;
         try {
-            const response = await fetch('https://api.perplexity.ai/chat/completions', {
+            const response = await fetch(req.url, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${perplexityAPIKey}`
-                },
-                body: JSON.stringify({
-                    model: 'sonar',
-                    messages: [
-                        {
-                            role: 'system',
-                            content: 'You are a helpful assistant that summarizes web content concisely. Keep summaries under 200 words.'
-                        },
-                        {
-                            role: 'user',
-                            content: `Please summarize the following webpage:\n\nTitle: ${title}\nContent: ${content}`
-                        }
-                    ],
-                    temperature: 0.2,
-                    max_tokens: 512
-                }),
+                headers: req.headers,
+                body: req.body,
                 signal: controller.signal
             });
 
             if (response.status === 401) {
                 throw new Error('Invalid API key (401)');
+            }
+            if (response.status === 403) {
+                throw new Error('Access denied (403)');
             }
             if (response.status === 429) {
                 throw new Error('Rate limit exceeded (429). Please try again later.');
@@ -321,12 +409,9 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
             clearTimeout(timeoutId);
         }
 
-        if (!result.choices || !result.choices[0] || !result.choices[0].message) {
-            throw new Error('Invalid API response format');
-        }
-
+        const parsed = parseProviderResponse(config.provider, 'summarize', result);
         return {
-            summary: result.choices[0].message.content,
+            summary: parsed.answer,
             title,
             url
         };
@@ -343,12 +428,12 @@ async function handleSearch(query) {
         if (typeof query !== 'string' || !query.trim()) {
             return { error: 'Search query is required' };
         }
-        const { perplexityAPIKey } = await browser.storage.session.get(['perplexityAPIKey']);
-        if (!perplexityAPIKey) {
+        const stored = await getStoredProviderConfig();
+        if (!stored.apiKey) {
             return { error: 'API key not configured' };
         }
 
-        return await requestAISearch(query, perplexityAPIKey);
+        return await requestAISearch(query, stored);
     } catch (error) {
         return { error: error.message };
     }

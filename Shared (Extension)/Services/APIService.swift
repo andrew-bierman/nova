@@ -7,26 +7,130 @@ import Combine
 import FoundationNetworking
 #endif
 
+enum AIProvider: String, CaseIterable, Identifiable, Codable {
+    case perplexity
+    case openai
+    case anthropic
+    case google
+    case openrouter
+    case custom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .perplexity: return "Perplexity"
+        case .openai: return "OpenAI"
+        case .anthropic: return "Anthropic"
+        case .google: return "Google Gemini"
+        case .openrouter: return "OpenRouter"
+        case .custom: return "Custom (OpenAI-compatible)"
+        }
+    }
+
+    var defaultBaseURL: String {
+        switch self {
+        case .perplexity: return "https://api.perplexity.ai"
+        case .openai: return "https://api.openai.com/v1"
+        case .anthropic: return "https://api.anthropic.com/v1"
+        case .google: return "https://generativelanguage.googleapis.com/v1beta"
+        case .openrouter: return "https://openrouter.ai/api/v1"
+        case .custom: return ""
+        }
+    }
+
+    var defaultModel: String {
+        switch self {
+        case .perplexity: return "sonar"
+        case .openai: return "gpt-4o-mini"
+        case .anthropic: return "claude-3-5-haiku-latest"
+        case .google: return "gemini-2.5-flash"
+        case .openrouter: return "openai/gpt-4o-mini"
+        case .custom: return ""
+        }
+    }
+
+    var signupURL: URL? {
+        switch self {
+        case .perplexity: return URL(string: "https://www.perplexity.ai/settings/api")
+        case .openai: return URL(string: "https://platform.openai.com/api-keys")
+        case .anthropic: return URL(string: "https://console.anthropic.com/settings/keys")
+        case .google: return URL(string: "https://aistudio.google.com/apikey")
+        case .openrouter: return URL(string: "https://openrouter.ai/keys")
+        case .custom: return nil
+        }
+    }
+
+    var keychainKey: String {
+        switch self {
+        case .perplexity: return "perplexityAPIKey"
+        default: return "nova_api_key_\(rawValue)"
+        }
+    }
+}
+
+struct AIProviderConfig: Equatable {
+    var provider: AIProvider
+    var apiKey: String
+    var baseURL: String
+    var model: String
+
+    init(
+        provider: AIProvider = .perplexity,
+        apiKey: String = "",
+        baseURL: String = "",
+        model: String = ""
+    ) {
+        self.provider = provider
+        self.apiKey = apiKey
+        self.baseURL = baseURL
+        self.model = model
+    }
+}
+
 class APIService: ObservableObject {
     static let requestTimeoutInterval: TimeInterval = 30
     static let shared = APIService()
 
     private static let keychainKey = "perplexityAPIKey"
-    private let baseURL = "https://api.perplexity.ai"
+    private static let activeProviderDefaultsKey = "nova_ai_provider"
     private let sendSearch: (URLRequest) async throws -> (Data, URLResponse)
+    @Published var provider: AIProvider
     @Published var apiKey: String
+    @Published var baseURL: String
+    @Published var model: String
 
     init(apiKey: String, sendSearch: @escaping (URLRequest) async throws -> (Data, URLResponse)) {
+        self.provider = .perplexity
         self.apiKey = apiKey
+        self.baseURL = ""
+        self.model = ""
+        self.sendSearch = sendSearch
+    }
+
+    init(config: AIProviderConfig, sendSearch: @escaping (URLRequest) async throws -> (Data, URLResponse)) {
+        self.provider = config.provider
+        self.apiKey = config.apiKey
+        self.baseURL = config.baseURL
+        self.model = config.model
         self.sendSearch = sendSearch
     }
 
     private init() {
         self.sendSearch = { try await URLSession.shared.data(for: $0) }
-        // Migrate any key previously stored in UserDefaults to the Keychain.
-        self.apiKey = APIService.migrateLegacyKey(from: .standard) {
-            KeychainHelper.save($0, forKey: APIService.keychainKey) == errSecSuccess
-        } ?? KeychainHelper.load(forKey: APIService.keychainKey) ?? ""
+        let rawProvider = UserDefaults.standard.string(forKey: Self.activeProviderDefaultsKey) ?? AIProvider.perplexity.rawValue
+        let activeProvider = AIProvider(rawValue: rawProvider) ?? .perplexity
+        self.provider = activeProvider
+        self.baseURL = UserDefaults.standard.string(forKey: "nova_ai_base_url_\(activeProvider.rawValue)") ?? ""
+        self.model = UserDefaults.standard.string(forKey: "nova_ai_model_\(activeProvider.rawValue)") ?? ""
+        if activeProvider == .perplexity {
+            // Migrate any key previously stored in UserDefaults to the Keychain.
+            self.apiKey = APIService.migrateLegacyKey(from: .standard) {
+                KeychainHelper.save($0, forKey: APIService.keychainKey) == errSecSuccess
+            } ?? KeychainHelper.load(forKey: APIService.keychainKey) ?? ""
+        } else {
+            self.apiKey = KeychainHelper.load(forKey: activeProvider.keychainKey) ?? ""
+        }
     }
 
     /// Returns the legacy key, if any, removing it from `defaults` only once `save` has succeeded.
@@ -41,29 +145,33 @@ class APIService: ObservableObject {
     }
     
     func search(_ query: String) async throws -> SearchResult {
-        guard !apiKey.isEmpty else {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
             throw APIError.missingAPIKey
         }
 
-        let url = URL(string: "\(baseURL)/v1/agent")!
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = Self.requestTimeoutInterval
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONEncoder().encode(["effort": "fast", "input": query])
+        let resolved = try resolveConfiguration()
+        let systemPrompt = "You are Nova, a concise and accurate AI search assistant. Answer clearly using Markdown."
+        let request = try buildRequest(
+            provider: provider,
+            apiKey: trimmedKey,
+            baseURL: resolved.baseURL,
+            model: resolved.model,
+            isSearch: true,
+            systemPrompt: systemPrompt,
+            userPrompt: query,
+            maxTokens: 1024
+        )
 
         let data = try await performRequest(request)
-        guard let result = try? JSONDecoder().decode(AgentResponse.self, from: data),
-              !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw APIError.invalidResponse
-        }
+        let parsed = try parseResponse(provider: provider, isSearch: true, data: data)
 
-        return SearchResult(query: query, answer: result.answer, sources: result.sources, suggestions: [])
+        return SearchResult(query: query, answer: parsed.answer, sources: parsed.sources, suggestions: [])
     }
 
     func summarize(_ content: String, title: String, url pageURL: String) async throws -> PageSummary {
-        guard !apiKey.isEmpty else {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
             throw APIError.missingAPIKey
         }
 
@@ -77,28 +185,179 @@ class APIService: ObservableObject {
         Content: \(content)
         """
 
-        guard let requestURL = URL(string: "\(baseURL)/chat/completions") else {
+        let resolved = try resolveConfiguration()
+        let request = try buildRequest(
+            provider: provider,
+            apiKey: trimmedKey,
+            baseURL: resolved.baseURL,
+            model: resolved.model,
+            isSearch: false,
+            systemPrompt: "You are a helpful assistant that summarizes web content concisely.",
+            userPrompt: prompt,
+            maxTokens: 512
+        )
+
+        let data = try await performRequest(request)
+        let parsed = try parseResponse(provider: provider, isSearch: false, data: data)
+
+        return PageSummary(url: pageURL, title: title, summary: parsed.answer)
+    }
+
+    private func resolveConfiguration() throws -> (baseURL: String, model: String) {
+        let rawBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveBaseURL: String
+        if !rawBaseURL.isEmpty {
+            guard Self.isSafeHTTPURLString(rawBaseURL) else {
+                throw APIError.invalidConfiguration("Invalid base URL for \(provider.displayName): must be a valid http(s) URL")
+            }
+            effectiveBaseURL = rawBaseURL.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        } else if provider == .custom {
+            throw APIError.invalidConfiguration("Base URL is required for custom provider")
+        } else {
+            effectiveBaseURL = provider.defaultBaseURL
+        }
+
+        let rawModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveModel = rawModel.isEmpty ? provider.defaultModel : rawModel
+        if provider == .custom && effectiveModel.isEmpty {
+            throw APIError.invalidConfiguration("Model name is required for custom provider")
+        }
+
+        return (effectiveBaseURL, effectiveModel)
+    }
+
+    private static func isSafeHTTPURLString(_ value: String) -> Bool {
+        guard let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              let host = url.host,
+              !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    private func buildRequest(
+        provider: AIProvider,
+        apiKey: String,
+        baseURL: String,
+        model: String,
+        isSearch: Bool,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int
+    ) throws -> URLRequest {
+        let urlString: String
+        if provider == .perplexity && isSearch {
+            urlString = "\(baseURL)/v1/agent"
+        } else if provider == .anthropic {
+            urlString = "\(baseURL)/messages"
+        } else if provider == .google {
+            let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+            urlString = "\(baseURL)/models/\(encodedModel):generateContent"
+        } else {
+            urlString = "\(baseURL)/chat/completions"
+        }
+
+        guard let requestURL = URL(string: urlString) else {
             throw APIError.invalidResponse
         }
         var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
         request.timeoutInterval = Self.requestTimeoutInterval
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
-        let body: [String: Any] = [
-            "model": "sonar",
-            "messages": [
-                ["role": "system", "content": "You are a helpful assistant that summarizes web content concisely."],
-                ["role": "user", "content": prompt]
-            ],
-            "temperature": 0.2,
-            "max_tokens": 512
-        ]
+        if provider == .perplexity && isSearch {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            request.httpBody = try JSONEncoder().encode(["effort": "fast", "input": userPrompt])
+        } else if provider == .anthropic {
+            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            let body: [String: Any] = [
+                "model": model,
+                "max_tokens": maxTokens,
+                "system": systemPrompt,
+                "messages": [["role": "user", "content": userPrompt]]
+            ]
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        } else if provider == .google {
+            request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+            let body: [String: Any] = [
+                "systemInstruction": ["parts": [["text": systemPrompt]]],
+                "contents": [["role": "user", "parts": [["text": userPrompt]]]],
+                "generationConfig": ["temperature": 0.2, "maxOutputTokens": maxTokens]
+            ]
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        } else {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            if provider == .openrouter {
+                request.setValue("Nova", forHTTPHeaderField: "X-Title")
+            }
+            let body: [String: Any] = [
+                "model": model,
+                "messages": [
+                    ["role": "system", "content": systemPrompt],
+                    ["role": "user", "content": userPrompt]
+                ],
+                "temperature": 0.2,
+                "max_tokens": maxTokens
+            ]
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
 
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
 
-        let data = try await performRequest(request)
+    private func parseResponse(provider: AIProvider, isSearch: Bool, data: Data) throws -> (answer: String, sources: [SearchSource]) {
+        if provider == .perplexity && isSearch {
+            guard let result = try? JSONDecoder().decode(AgentResponse.self, from: data),
+                  !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw APIError.invalidResponse
+            }
+            return (result.answer, result.sources)
+        }
+
+        if provider == .anthropic {
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let blocks = json["content"] as? [[String: Any]] else {
+                throw APIError.invalidResponse
+            }
+            let answer = blocks.compactMap { block -> String? in
+                guard (block["type"] as? String) == "text" else { return nil }
+                return block["text"] as? String
+            }.joined()
+            guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw APIError.invalidResponse
+            }
+            return (answer, [])
+        }
+
+        if provider == .google {
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let candidates = json["candidates"] as? [[String: Any]],
+                  let first = candidates.first,
+                  let content = first["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]] else {
+                throw APIError.invalidResponse
+            }
+            let answer = parts.compactMap { $0["text"] as? String }.joined()
+            guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw APIError.invalidResponse
+            }
+            var sources: [SearchSource] = []
+            if let grounding = first["groundingMetadata"] as? [String: Any],
+               let chunks = grounding["groundingChunks"] as? [[String: Any]] {
+                for chunk in chunks {
+                    if let web = chunk["web"] as? [String: Any],
+                       let uri = web["uri"] as? String,
+                       Self.isSafeHTTPURLString(uri),
+                       let url = URL(string: uri) {
+                        sources.append(SearchSource(title: url.host ?? "Source", url: url))
+                    }
+                }
+            }
+            return (answer, sources)
+        }
 
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
@@ -107,8 +366,15 @@ class APIService: ObservableObject {
               !summaryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw APIError.invalidResponse
         }
-
-        return PageSummary(url: pageURL, title: title, summary: summaryText)
+        var sources: [SearchSource] = []
+        if let citations = json["citations"] as? [String] {
+            for citation in citations {
+                if Self.isSafeHTTPURLString(citation), let url = URL(string: citation) {
+                    sources.append(SearchSource(title: url.host ?? "Source", url: url))
+                }
+            }
+        }
+        return (summaryText, sources)
     }
 
     private func performRequest(_ request: URLRequest) async throws -> Data {
@@ -136,9 +402,29 @@ class APIService: ObservableObject {
     }
     
     func saveAPIKey(_ key: String) {
-        apiKey = key
-        APIService.storeKey(key, legacyDefaults: .standard) {
-            KeychainHelper.save($0, forKey: APIService.keychainKey) == errSecSuccess
+        saveConfiguration(provider: .perplexity, apiKey: key, baseURL: "", model: "")
+    }
+
+    func saveConfiguration(provider: AIProvider, apiKey: String, baseURL: String, model: String) {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        self.provider = provider
+        self.apiKey = trimmedKey
+        self.baseURL = trimmedBaseURL
+        self.model = trimmedModel
+
+        UserDefaults.standard.set(provider.rawValue, forKey: Self.activeProviderDefaultsKey)
+        UserDefaults.standard.set(trimmedBaseURL, forKey: "nova_ai_base_url_\(provider.rawValue)")
+        UserDefaults.standard.set(trimmedModel, forKey: "nova_ai_model_\(provider.rawValue)")
+
+        if provider == .perplexity {
+            APIService.storeKey(trimmedKey, legacyDefaults: .standard) {
+                KeychainHelper.save($0, forKey: APIService.keychainKey) == errSecSuccess
+            }
+        } else {
+            _ = KeychainHelper.save(trimmedKey, forKey: provider.keychainKey)
         }
     }
 
@@ -153,6 +439,7 @@ class APIService: ObservableObject {
 
 enum APIError: LocalizedError, Equatable {
     case missingAPIKey
+    case invalidConfiguration(String)
     case invalidResponse
     case networkError
     case httpError(statusCode: Int)
@@ -161,6 +448,8 @@ enum APIError: LocalizedError, Equatable {
         switch self {
         case .missingAPIKey:
             return "Please set your Perplexity API key in settings"
+        case .invalidConfiguration(let message):
+            return message
         case .invalidResponse:
             return "Invalid response from server"
         case .networkError:

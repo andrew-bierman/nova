@@ -1,6 +1,6 @@
 # Privacy Policy for Nova
 
-**Last Updated: August 2025**
+**Last Updated: December 2026**
 
 ## Overview
 Nova ("we", "our", or "the app") is committed to protecting your privacy. This policy explains how we handle information when you use our Safari extension and native apps.
@@ -8,7 +8,7 @@ Nova ("we", "our", or "the app") is committed to protecting your privacy. This p
 ## Information Collection and Use
 
 ### What We Collect
-- **Search Queries**: When you perform searches using the AI mode, your queries are sent to Perplexity AI's API for processing
+- **Search Queries**: When you perform searches or page summarizations using AI mode, your queries (and, when summarizing, page content) are sent directly to your configured AI provider (such as Perplexity, OpenAI, Anthropic, Google Gemini, OpenRouter, or a custom endpoint you configure)
 - **Local Preferences**: Your settings, favorites, and collections are stored locally on your device
 
 ### What We Don't Collect
@@ -20,11 +20,11 @@ Nova ("we", "our", or "the app") is committed to protecting your privacy. This p
 
 ## Third-Party Services
 
-### Perplexity AI API
-When using AI search features:
-- Your search queries are sent to Perplexity AI for processing
-- Perplexity's privacy policy applies to their processing of this data
-- You provide your own API key - we don't store or have access to it
+### AI Providers (User-Configured)
+When using AI search or page summarization features:
+- Your queries are sent directly from your device to the AI provider you select (Perplexity, OpenAI, Anthropic, Google Gemini, OpenRouter, or your custom OpenAI-compatible endpoint)
+- That provider's privacy policy applies to their processing of your requests
+- You provide your own API key — Nova never sends your key to any Nova-operated server
 
 ### DuckDuckGo
 When using web search mode:
