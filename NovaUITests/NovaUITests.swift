@@ -72,13 +72,18 @@ import XCTest
         _ text: String, in app: XCUIApplication, _ provider: LoopbackProvider,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        if app.staticTexts[text].waitForExistence(timeout: 10) { return }
-        let received = provider.requests.map { $0.query ?? $0.json?["input"] as? String ?? $0.line }
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 10),
+                      "\"\(text)\" never appeared. \(state(of: app, provider))", file: file, line: line)
+    }
+
+    /// What the app shows, and what the provider received, for a failure message.
+    private func state(of app: XCUIApplication, _ provider: LoopbackProvider? = nil) -> String {
         let field = app.textFields["nova-search"]
-        let typed = field.exists ? String(describing: field.value) : "missing"
+        let typed = field.exists ? field.value as? String ?? "" : "missing"
         let shown = app.staticTexts.allElementsBoundByIndex.map(\.label)
-        XCTFail("\"\(text)\" never appeared. Search field: \(typed). Provider received: \(received). On screen: \(shown)",
-                file: file, line: line)
+        let received = provider?.requests.map { $0.query ?? $0.json?["input"] as? String ?? $0.line }
+        return "Search field: \(typed). On screen: \(shown)."
+            + (received.map { " Provider received: \($0)." } ?? "")
     }
 
     func testSearchWithoutCredentialsAndSavePreferences() {
@@ -93,7 +98,7 @@ import XCTest
         search.tap()
         enter("summarize the ocean", into: search)
         search.typeText("\n")
-        XCTAssertTrue(app.staticTexts["Please configure your API key in settings"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Please configure your API key in settings"].waitForExistence(timeout: 8), state(of: app))
 
         let settings = app.buttons["nova-settings"]
         settings.tap()
@@ -184,10 +189,10 @@ import XCTest
             if search.value as? String != "otters" { enter("otters", into: search) }
             search.typeText("\n")
             if mode == "AI" {
-                XCTAssertTrue(missing.waitForExistence(timeout: 10))
+                XCTAssertTrue(missing.waitForExistence(timeout: 10), state(of: app))
                 XCTAssertFalse(answer.exists)
             } else {
-                XCTAssertTrue(answer.waitForExistence(timeout: 10))
+                XCTAssertTrue(answer.waitForExistence(timeout: 10), state(of: app))
                 XCTAssertTrue(app.staticTexts["Sources"].exists)
                 XCTAssertFalse(missing.exists)
             }
@@ -230,7 +235,7 @@ import XCTest
 
         // A related question runs as a new search with the same saved key.
         let related = element(app, containing: "what do otters eat? tutorial")
-        XCTAssertTrue(related.waitForExistence(timeout: 5))
+        XCTAssertTrue(related.waitForExistence(timeout: 5), state(of: app, provider))
         related.tap()
         assertShown("Answer for what do otters eat? tutorial", in: app, provider)
         XCTAssertEqual(search.value as? String, "what do otters eat? tutorial")
@@ -282,7 +287,7 @@ import XCTest
         search.tap()
         enter("slow otters", into: search)
         search.typeText("\n")
-        wait(for: [slowArrived], timeout: 10)
+        XCTAssertEqual(XCTWaiter.wait(for: [slowArrived], timeout: 10), .completed, state(of: app, provider))
 
         // The user changes their mind while the first search is still loading.
         replaceSearch("fast otters", in: app)
