@@ -34,6 +34,21 @@ import XCTest
         search.typeText("\(query)\n")
     }
 
+    /// Waits for `text`. A failure says what the app showed and what the provider received,
+    /// which is the only record left once the CI simulator is gone.
+    private func assertShown(
+        _ text: String, in app: XCUIApplication, _ provider: LoopbackProvider,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        if app.staticTexts[text].waitForExistence(timeout: 10) { return }
+        let received = provider.requests.map { $0.query ?? $0.json?["input"] as? String ?? $0.line }
+        let field = app.textFields["nova-search"]
+        let typed = field.exists ? String(describing: field.value) : "missing"
+        let shown = app.staticTexts.allElementsBoundByIndex.map(\.label)
+        XCTFail("\"\(text)\" never appeared. Search field: \(typed). Provider received: \(received). On screen: \(shown)",
+                file: file, line: line)
+    }
+
     func testSearchWithoutCredentialsAndSavePreferences() {
         continueAfterFailure = false
         let app = launch()
@@ -175,14 +190,14 @@ import XCTest
         app.segmentedControls.buttons["AI"].tap()
         search.tap()
         search.typeText("what do otters eat?\n")
-        XCTAssertTrue(app.staticTexts["Answer for what do otters eat?"].waitForExistence(timeout: 10))
+        assertShown("Answer for what do otters eat?", in: app, provider)
         XCTAssertTrue(element(app, containing: "otters.example").exists, "The cited source should be listed")
 
         // A related question runs as a new search with the same saved key.
         let related = element(app, containing: "what do otters eat? tutorial")
         XCTAssertTrue(related.waitForExistence(timeout: 5))
         related.tap()
-        XCTAssertTrue(app.staticTexts["Answer for what do otters eat? tutorial"].waitForExistence(timeout: 10))
+        assertShown("Answer for what do otters eat? tutorial", in: app, provider)
         XCTAssertEqual(search.value as? String, "what do otters eat? tutorial")
 
         // The key survives a cold launch, and Smart mode routes questions to AI.
@@ -193,11 +208,11 @@ import XCTest
         XCTAssertTrue(app.segmentedControls.buttons["Smart"].isSelected)
         search.tap()
         search.typeText("why do otters hold hands?\n")
-        XCTAssertTrue(app.staticTexts["Answer for why do otters hold hands?"].waitForExistence(timeout: 10))
+        assertShown("Answer for why do otters hold hands?", in: app, provider)
 
         // A rejected key replaces the old answer with an actionable error.
         replaceSearch("what if my key is revoked?", in: app)
-        XCTAssertTrue(app.staticTexts["Invalid API key (401 Unauthorized)"].waitForExistence(timeout: 10))
+        assertShown("Invalid API key (401 Unauthorized)", in: app, provider)
         XCTAssertFalse(app.staticTexts["Answer for why do otters hold hands?"].exists)
         XCTAssertEqual(provider.requests.count, 4, "Every search should reach the provider exactly once")
     }
@@ -235,7 +250,7 @@ import XCTest
         // The user changes their mind while the first search is still loading.
         replaceSearch("fast otters", in: app)
         let fast = app.staticTexts["Fast otters swim."]
-        XCTAssertTrue(fast.waitForExistence(timeout: 10))
+        assertShown("Fast otters swim.", in: app, provider)
         XCTAssertFalse(app.staticTexts["Slow otters nap."].waitForExistence(timeout: 5),
                        "A superseded search must not replace the newer answer")
         XCTAssertTrue(fast.exists)
@@ -281,11 +296,11 @@ import XCTest
         app.segmentedControls.buttons["Web"].tap()
         search.tap()
         search.typeText("AT&T + C++\n")
-        XCTAssertTrue(app.staticTexts["Encoded query intact."].waitForExistence(timeout: 10))
+        assertShown("Encoded query intact.", in: app, provider)
 
         app.segmentedControls.buttons["Smart"].tap()
         replaceSearch("user@example.com", in: app)
-        XCTAssertTrue(app.staticTexts["Email stayed in search."].waitForExistence(timeout: 10))
+        assertShown("Email stayed in search.", in: app, provider)
 
         replaceSearch("   ", in: app)
         XCTAssertFalse(app.staticTexts["Error"].waitForExistence(timeout: 2),
