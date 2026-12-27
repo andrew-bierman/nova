@@ -24,6 +24,25 @@ import XCTest
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
+    /// Types `text` into an empty, focused field and waits until all of it is there. Simulator
+    /// typing sometimes drops one of two repeated letters, so a short result is typed again.
+    private func enter(_ text: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        var value = ""
+        for _ in 1...3 {
+            field.typeText(text)
+            let deadline = Date(timeIntervalSinceNow: 2)
+            repeat {
+                value = field.value as? String ?? ""
+                // A secure field shows one bullet for each character.
+                if field.elementType == .secureTextField ? value.count == text.count : value == text { return }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            } while Date() < deadline
+            print("Typed \"\(text)\" but the field has \"\(value)\"")
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count * 2))
+        }
+        XCTFail("Could not type \"\(text)\". The field has \"\(value)\"", file: file, line: line)
+    }
+
     private func replaceSearch(_ query: String, in app: XCUIApplication) {
         let clear = app.buttons["nova-search-clear"]
         if clear.waitForExistence(timeout: 3) {
@@ -31,7 +50,8 @@ import XCTest
         }
         let search = app.textFields["nova-search"]
         search.tap()
-        search.typeText("\(query)\n")
+        enter(query, into: search)
+        search.typeText("\n")
     }
 
     /// Waits for `text`. A failure says what the app showed and what the provider received,
@@ -59,7 +79,8 @@ import XCTest
         XCTAssertTrue(ai.isSelected)
         let search = app.textFields["nova-search"]
         search.tap()
-        search.typeText("summarize the ocean\n")
+        enter("summarize the ocean", into: search)
+        search.typeText("\n")
         XCTAssertTrue(app.staticTexts["Please configure your API key in settings"].waitForExistence(timeout: 8))
 
         let settings = app.buttons["nova-settings"]
@@ -148,7 +169,8 @@ import XCTest
             segment.tap()
             XCTAssertTrue(segment.isSelected)
             search.tap()
-            search.typeText(search.value as? String == "otters" ? "\n" : "otters\n")
+            if search.value as? String != "otters" { enter("otters", into: search) }
+            search.typeText("\n")
             if mode == "AI" {
                 XCTAssertTrue(missing.waitForExistence(timeout: 10))
                 XCTAssertFalse(answer.exists)
@@ -182,14 +204,15 @@ import XCTest
         let field = app.secureTextFields["Enter API key"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
-        field.typeText(key)
+        enter(key, into: field)
         app.navigationBars.buttons.firstMatch.tap()
 
         let search = app.textFields["nova-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         app.segmentedControls.buttons["AI"].tap()
         search.tap()
-        search.typeText("what do otters eat?\n")
+        enter("what do otters eat?", into: search)
+        search.typeText("\n")
         assertShown("Answer for what do otters eat?", in: app, provider)
         XCTAssertTrue(element(app, containing: "otters.example").exists, "The cited source should be listed")
 
@@ -207,7 +230,8 @@ import XCTest
         XCTAssertTrue(app.segmentedControls.buttons["Smart"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.segmentedControls.buttons["Smart"].isSelected)
         search.tap()
-        search.typeText("why do otters hold hands?\n")
+        enter("why do otters hold hands?", into: search)
+        search.typeText("\n")
         assertShown("Answer for why do otters hold hands?", in: app, provider)
 
         // A rejected key replaces the old answer with an actionable error.
@@ -244,7 +268,8 @@ import XCTest
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         app.segmentedControls.buttons["Web"].tap()
         search.tap()
-        search.typeText("slow otters\n")
+        enter("slow otters", into: search)
+        search.typeText("\n")
         wait(for: [slowArrived], timeout: 10)
 
         // The user changes their mind while the first search is still loading.
@@ -262,7 +287,8 @@ import XCTest
         let search = app.textFields["nova-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
-        search.typeText("localhost:9/otters\n")
+        enter("localhost:9/otters", into: search)
+        search.typeText("\n")
 
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "A typed address should open in the browser")
@@ -295,7 +321,8 @@ import XCTest
 
         app.segmentedControls.buttons["Web"].tap()
         search.tap()
-        search.typeText("AT&T + C++\n")
+        enter("AT&T + C++", into: search)
+        search.typeText("\n")
         assertShown("Encoded query intact.", in: app, provider)
 
         app.segmentedControls.buttons["Smart"].tap()
