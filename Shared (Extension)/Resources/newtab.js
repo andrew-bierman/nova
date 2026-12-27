@@ -1,5 +1,7 @@
 import { NovaSearch, NovaStorage, isSafeHttpUrl } from './nova-shared.js';
 
+const NOT_SAVED_NOTICE = 'That collection was deleted, so this search was not saved to it.';
+
 // Nova - AI-Powered New Tab with Safari-style Interface
 
 /**
@@ -49,6 +51,7 @@ export class NovaApp {
         this.attachEventListeners();
         this.refreshSites();
         this.checkAPIKey();
+        this.showPendingNotice();
     }
 
     /**
@@ -442,7 +445,7 @@ export class NovaApp {
                     throw new Error('Blocked unsafe navigation URL');
                 }
                 // Leaving the page stops its work, so save first
-                await this.recordSearch(query, collectionId);
+                await this.recordSearch(query, collectionId, { leaving: true });
                 window.location.href = result.url;
             }
         } catch (error) {
@@ -457,9 +460,12 @@ export class NovaApp {
      * Saves a search to history and to a collection. A failure here never blocks a search.
      * @param {string} query - The search query
      * @param {number|null} collectionId - The collection that was active when the search started
+     * @param {Object} [options]
+     * @param {boolean} [options.leaving] - The page is about to be left, so a message waits
+     *     for the next new tab
      * @returns {Promise<void>}
      */
-    async recordSearch(query, collectionId) {
+    async recordSearch(query, collectionId, { leaving = false } = {}) {
         try {
             await this.saveToHistory(query);
             if (collectionId === null) return;
@@ -467,12 +473,30 @@ export class NovaApp {
             this.collections = await this.storage.addToCollection(collectionId, query);
             if (!this.collections.some(collection => collection.id === collectionId)) {
                 if (this.activeCollectionId === collectionId) this.activeCollectionId = null;
-                this.showActiveCollection();
-                showToast('That collection was deleted, so this search was not saved to it.');
+                this.refreshCollections();
+                if (leaving) await browser.storage.session.set({ collectionNotSaved: true });
+                else showToast(NOT_SAVED_NOTICE);
+            } else {
+                this.refreshSites();
             }
-            this.refreshSites();
         } catch (error) {
             console.error('Could not save the search:', error);
+        }
+    }
+
+    /**
+     * Shows, once, a message left by a search that navigated away
+     * @returns {Promise<void>}
+     */
+    async showPendingNotice() {
+        try {
+            const { collectionNotSaved } = await browser.storage.session.get(['collectionNotSaved']);
+            if (!collectionNotSaved) return;
+
+            await browser.storage.session.remove(['collectionNotSaved']);
+            showToast(NOT_SAVED_NOTICE);
+        } catch (error) {
+            console.error('Could not show the notice:', error);
         }
     }
 
@@ -968,9 +992,12 @@ export class NovaApp {
             const item = this.createElement('li', '');
             const button = this.createButton('query-item', `${collection.icon} ${collection.name}`, async () => {
                 this.collections = await this.storage.addToCollection(collection.id, query);
-                this.refreshSites();
                 document.getElementById('collectionModal').close();
-                showToast(`Added to ${collection.name}`);
+                // Another tab may have deleted it, and then nothing was written
+                const added = this.collections.some(({ id }) => id === collection.id);
+                if (!added && this.activeCollectionId === collection.id) this.activeCollectionId = null;
+                this.refreshCollections();
+                showToast(added ? `Added to ${collection.name}` : NOT_SAVED_NOTICE);
             });
             button.dir = 'auto';
             item.appendChild(button);
