@@ -25,18 +25,30 @@ import XCTest
     }
 
     /// Types `text` into an empty, focused field and waits until all of it is there. Simulator
-    /// typing sometimes drops one of two repeated letters, so a short result is typed again.
+    /// typing sometimes drops one of two repeated letters, so text with letters missing is typed
+    /// again. Leftover or changed text is a failure.
     private func enter(_ text: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         var value = ""
-        for _ in 1...3 {
-            field.typeText(text)
+        func waitForValue(_ matches: (String) -> Bool) -> Bool {
             let deadline = Date(timeIntervalSinceNow: 2)
             repeat {
                 value = field.value as? String ?? ""
-                // A secure field shows one bullet for each character.
-                if field.elementType == .secureTextField ? value.count == text.count : value == text { return }
+                if matches(value) { return true }
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
             } while Date() < deadline
+            return false
+        }
+
+        for _ in 1...3 {
+            // An empty field reports its placeholder.
+            guard waitForValue({ $0.isEmpty || $0 == field.placeholderValue }) else {
+                return XCTFail("The field should be empty but has \"\(value)\"", file: file, line: line)
+            }
+            field.typeText(text)
+            // A secure field shows one bullet for each character.
+            let isSecure = field.elementType == .secureTextField
+            if waitForValue({ isSecure ? $0.count == text.count : $0 == text }) { return }
+            guard value.count < text.count else { break }
             print("Typed \"\(text)\" but the field has \"\(value)\"")
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count * 2))
         }
