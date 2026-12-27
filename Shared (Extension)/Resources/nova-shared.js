@@ -437,6 +437,22 @@ export function restoreRecord(list, record, index) {
     return list.some(item => item?.id === record.id) ? list : [...list.slice(0, index), record, ...list.slice(index)];
 }
 
+/**
+ * Runs read-modify-write storage changes one at a time. Two changes that overlap would each
+ * read the same list, and the second write would drop the first.
+ */
+let storageWrites = Promise.resolve();
+function serialized(change) {
+    const run = storageWrites.then(change, change);
+    storageWrites = run.catch(() => {});
+    return run;
+}
+
+/** An id above every id in the list, so records made in the same millisecond stay distinct. */
+function newId(list) {
+    return list.reduce((highest, item) => Math.max(highest, Number(item?.id) || 0), Date.now() - 1) + 1;
+}
+
 /** @class NovaStorage - Handles data persistence */
 export class NovaStorage {
     /**
@@ -463,16 +479,18 @@ export class NovaStorage {
      * @returns {Promise<Favorite[]>} Updated favorites array
      */
     async addFavorite(site) {
-        const favorites = await this.getFavorites();
-        if (!favorites.find(f => f.url === site.url)) {
-            favorites.push({
-                id: Date.now(),
-                ...site,
-                addedAt: new Date().toISOString()
-            });
-            await this.saveFavorites(favorites);
-        }
-        return favorites;
+        return serialized(async () => {
+            const favorites = await this.getFavorites();
+            if (!favorites.find(f => f.url === site.url)) {
+                favorites.push({
+                    id: newId(favorites),
+                    ...site,
+                    addedAt: new Date().toISOString()
+                });
+                await this.saveFavorites(favorites);
+            }
+            return favorites;
+        });
     }
 
     /**
@@ -481,10 +499,12 @@ export class NovaStorage {
      * @returns {Promise<Favorite[]>} Updated favorites array
      */
     async removeFavorite(id) {
-        const favorites = await this.getFavorites();
-        const filtered = favorites.filter(f => f.id !== id);
-        await this.saveFavorites(filtered);
-        return filtered;
+        return serialized(async () => {
+            const favorites = await this.getFavorites();
+            const filtered = favorites.filter(f => f.id !== id);
+            await this.saveFavorites(filtered);
+            return filtered;
+        });
     }
 
     /**
@@ -494,9 +514,11 @@ export class NovaStorage {
      * @returns {Promise<Favorite[]>} Updated favorites array
      */
     async restoreFavorite(favorite, index) {
-        const favorites = restoreRecord(await this.getFavorites(), favorite, index);
-        await this.saveFavorites(favorites);
-        return favorites;
+        return serialized(async () => {
+            const favorites = restoreRecord(await this.getFavorites(), favorite, index);
+            await this.saveFavorites(favorites);
+            return favorites;
+        });
     }
 
     /**
@@ -539,20 +561,22 @@ export class NovaStorage {
      * @returns {Promise<Collection[]>} Updated collections array
      */
     async addToCollection(collectionId, query) {
-        const collections = await this.getCollections();
-        const collection = collections.find(c => c.id === collectionId);
-        if (collection) {
-            if (!collection.queries) collection.queries = [];
-            const saved = collection.queries.findIndex(q => q.text === query);
-            if (saved >= 0) collection.queries.splice(saved, 1);
-            collection.queries.unshift({
-                text: query,
-                timestamp: new Date().toISOString()
-            });
-            collection.count = collection.queries.length;
-            await this.saveCollections(collections);
-        }
-        return collections;
+        return serialized(async () => {
+            const collections = await this.getCollections();
+            const collection = collections.find(c => c.id === collectionId);
+            if (collection) {
+                if (!collection.queries) collection.queries = [];
+                const saved = collection.queries.findIndex(q => q.text === query);
+                if (saved >= 0) collection.queries.splice(saved, 1);
+                collection.queries.unshift({
+                    text: query,
+                    timestamp: new Date().toISOString()
+                });
+                collection.count = collection.queries.length;
+                await this.saveCollections(collections);
+            }
+            return collections;
+        });
     }
 
     /**
@@ -562,18 +586,20 @@ export class NovaStorage {
      * @returns {Promise<Collection[]>} Updated collections array
      */
     async createCollection(name, icon) {
-        const collections = await this.getCollections();
-        const newCollection = {
-            id: Date.now(),
-            name,
-            icon: icon || '📁',
-            count: 0,
-            queries: [],
-            createdAt: new Date().toISOString()
-        };
-        collections.push(newCollection);
-        await this.saveCollections(collections);
-        return collections;
+        return serialized(async () => {
+            const collections = await this.getCollections();
+            const newCollection = {
+                id: newId(collections),
+                name,
+                icon: icon || '📁',
+                count: 0,
+                queries: [],
+                createdAt: new Date().toISOString()
+            };
+            collections.push(newCollection);
+            await this.saveCollections(collections);
+            return collections;
+        });
     }
 
     /**
@@ -582,10 +608,12 @@ export class NovaStorage {
      * @returns {Promise<Collection[]>} Updated collections array
      */
     async deleteCollection(id) {
-        const collections = await this.getCollections();
-        const filtered = collections.filter(c => c.id !== id);
-        await this.saveCollections(filtered);
-        return filtered;
+        return serialized(async () => {
+            const collections = await this.getCollections();
+            const filtered = collections.filter(c => c.id !== id);
+            await this.saveCollections(filtered);
+            return filtered;
+        });
     }
 
     /**
@@ -595,9 +623,11 @@ export class NovaStorage {
      * @returns {Promise<Collection[]>} Updated collections array
      */
     async restoreCollection(collection, index) {
-        const collections = restoreRecord(await this.getCollections(), collection, index);
-        await this.saveCollections(collections);
-        return collections;
+        return serialized(async () => {
+            const collections = restoreRecord(await this.getCollections(), collection, index);
+            await this.saveCollections(collections);
+            return collections;
+        });
     }
 
     /**
@@ -629,29 +659,31 @@ export class NovaStorage {
      * @returns {Promise<VisitedSite[]>} Updated visited sites array
      */
     async trackVisit(url, title) {
-        const visited = await this.getFrequentlyVisited();
-        const existing = visited.find(v => v.url === url);
+        return serialized(async () => {
+            const visited = await this.getFrequentlyVisited();
+            const existing = visited.find(v => v.url === url);
         
-        if (existing) {
-            existing.visits = (existing.visits || 0) + 1;
-            existing.lastVisit = new Date().toISOString();
-        } else {
-            visited.unshift({
-                url,
-                title: title || this.extractDomain(url),
-                visits: 1,
-                firstVisit: new Date().toISOString(),
-                lastVisit: new Date().toISOString()
-            });
-        }
+            if (existing) {
+                existing.visits = (existing.visits || 0) + 1;
+                existing.lastVisit = new Date().toISOString();
+            } else {
+                visited.unshift({
+                    url,
+                    title: title || this.extractDomain(url),
+                    visits: 1,
+                    firstVisit: new Date().toISOString(),
+                    lastVisit: new Date().toISOString()
+                });
+            }
         
-        // Keep only top 20 most visited
-        visited.sort((a, b) =>
-            (b.visits - a.visits) || String(b.lastVisit).localeCompare(String(a.lastVisit)));
-        const topVisited = visited.slice(0, 20);
+            // Keep only top 20 most visited
+            visited.sort((a, b) =>
+                (b.visits - a.visits) || String(b.lastVisit).localeCompare(String(a.lastVisit)));
+            const topVisited = visited.slice(0, 20);
         
-        await browser.storage.local.set({ frequentlyVisited: topVisited });
-        return topVisited;
+            await browser.storage.local.set({ frequentlyVisited: topVisited });
+            return topVisited;
+        });
     }
 
     /**

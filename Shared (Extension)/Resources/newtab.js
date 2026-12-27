@@ -362,7 +362,8 @@ export class NovaApp {
                 const title = e.currentTarget.querySelector('.favorite-title')?.textContent || 
                             e.currentTarget.querySelector('.site-preview-title')?.textContent ||
                             this.extractDomain(url);
-                this.storage.trackVisit(url, title);
+                // The link is followed either way, so a failure here must not surface as a rejection
+                this.storage.trackVisit(url, title).catch(error => console.error('Could not track the visit:', error));
             });
         });
     }

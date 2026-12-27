@@ -398,6 +398,39 @@ describe('NovaStorage', () => {
         assert.ok(urls.includes('https://www.fresh.example.com/'), 'new site must not be evicted immediately');
     });
 
+    it('keeps every change when several overlap', async () => {
+        const [{ id }] = await storage.getCollections();
+        await Promise.all([
+            storage.addFavorite({ title: 'A', url: 'https://a.example' }),
+            storage.addFavorite({ title: 'B', url: 'https://b.example' }),
+            storage.addToCollection(id, 'tides'),
+            storage.addToCollection(id, 'knots'),
+            storage.createCollection('One'),
+            storage.createCollection('Two'),
+            storage.trackVisit('https://x.example/'),
+            storage.trackVisit('https://x.example/')
+        ]);
+
+        const favorites = await storage.getFavorites();
+        assert.deepEqual(favorites.slice(6).map(f => f.title), ['A', 'B']);
+        assert.equal(new Set(favorites.map(f => f.id)).size, favorites.length);
+
+        const collections = await storage.getCollections();
+        assert.deepEqual(collections.find(c => c.id === id).queries.map(q => q.text), ['knots', 'tides']);
+        assert.deepEqual(collections.slice(4).map(c => c.name), ['One', 'Two']);
+        assert.equal(new Set(collections.map(c => c.id)).size, collections.length);
+
+        assert.equal((await storage.getFrequentlyVisited())[0].visits, 2);
+    });
+
+    it('keeps changing storage after one change fails', async () => {
+        const set = browser.storage.local.set;
+        browser.storage.local.set = async () => { throw new Error('quota'); };
+        await assert.rejects(storage.addFavorite({ title: 'A', url: 'https://a.example' }), /quota/);
+        browser.storage.local.set = set;
+        assert.equal((await storage.addFavorite({ title: 'B', url: 'https://b.example' })).at(-1).title, 'B');
+    });
+
     it('extractDomain strips www. and falls back on invalid URLs', () => {
         assert.equal(storage.extractDomain('https://www.apple.com/safari/'), 'apple.com');
         assert.equal(storage.extractDomain('https://docs.swift.org/guide'), 'docs.swift.org');
