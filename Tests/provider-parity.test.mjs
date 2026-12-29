@@ -292,8 +292,9 @@ function namesHost(pattern, host) {
 function matchPatternCovers(pattern, url) {
     const [, scheme, host] = pattern.match(/^(\*|https?):\/\/([^/]+)\/\*$/) ?? [];
     if (!host) return false;
+    // Unlike a CSP source, the match pattern `*.example.com` also covers example.com itself.
     return (scheme === '*' || `${scheme}:` === url.protocol)
-        && (namesHost(host, url.hostname) || namesHost(host, url.host));
+        && (namesHost(host, url.hostname) || namesHost(host, url.host) || host === `*.${url.hostname}`);
 }
 
 /** Whether a CSP source such as `https://api.example.com` covers the URL's origin. */
@@ -311,7 +312,14 @@ function parseConnectSources(file) {
         .map(([tag]) => tag)
         .filter((tag) => /\shttp-equiv="Content-Security-Policy"/i.test(tag))
         .map((tag) => tag.match(/\scontent="([^"]*)"/)?.[1]);
-    if (policies.length !== 1 || !policies[0]) failMoved(file, 'exactly one Content-Security-Policy <meta>');
+    if (policies.length !== 1 || !policies[0]) {
+        // A page that lost its policy is a regression in the page, so do not blame this test alone.
+        assert.fail(
+            `${file}: expected exactly one Content-Security-Policy <meta> with a content attribute, ` +
+            `found ${policies.length}. The page must keep its policy; if the policy now lives ` +
+            'somewhere else, Tests/provider-parity.test.mjs needs updating to read it.'
+        );
+    }
 
     const directives = new Map();
     for (const directive of policies[0].split(';')) {
