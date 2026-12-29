@@ -638,4 +638,39 @@ describe('showToast', () => {
         assert.equal(document.getElementById('toast'), null);
         assert.equal(toast.parentNode, null);
     });
+
+    it('keeps a toast alive while its Undo button has focus-visible until focus leaves', () => {
+        const { context, document, advanceTimers, flushAnimationFrames } = createDialogsHarness();
+        context.showToast('Focus to keep', { undo: async () => null });
+        flushAnimationFrames();
+        const toast = document.getElementById('toast');
+        const undoButton = toast.querySelector('button');
+        undoButton.focusedVisible = true;
+
+        advanceTimers(8000);
+        assert.equal(document.getElementById('toast'), toast);
+
+        undoButton.focusedVisible = false;
+        advanceTimers(8000);
+        assert.equal(document.getElementById('toast'), null);
+    });
+
+    it('closes a dialog only when both pointerdown and click target the dialog backdrop', () => {
+        const { document } = createDialogsHarness();
+        const dialog = document.createElement('dialog');
+        const input = document.createElement('input');
+        dialog.append(input);
+        document.body.append(dialog);
+        dialog.showModal();
+
+        // Dragging text selection from inside an input onto the backdrop must not close the dialog.
+        document.emit('pointerdown', { target: input });
+        document.emit('click', { target: dialog });
+        assert.equal(dialog.open, true);
+
+        // Clicking directly on the backdrop closes the dialog.
+        document.emit('pointerdown', { target: dialog });
+        document.emit('click', { target: dialog });
+        assert.equal(dialog.open, false);
+    });
 });
