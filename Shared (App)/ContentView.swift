@@ -509,9 +509,11 @@ struct SettingsView: View {
                     if showAPIKey {
                         TextField("Enter \(selectedProvider.displayName) API key", text: $tempAPIKey)
                             .textFieldStyle(.roundedBorder)
+                            .accessibilityIdentifier("nova-api-key")
                     } else {
                         SecureField("Enter \(selectedProvider.displayName) API key", text: $tempAPIKey)
                             .textFieldStyle(.roundedBorder)
+                             .accessibilityIdentifier("nova-api-key")
                     }
                     Button(action: { showAPIKey.toggle() }) {
                         Image(systemName: showAPIKey ? "eye.slash" : "eye")
