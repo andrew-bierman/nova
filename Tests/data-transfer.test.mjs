@@ -489,6 +489,18 @@ describe('extension storage', () => {
             session: { clear: async () => { throw new Error('Storage is not available'); } }
         }), /Storage is not available/);
     });
+
+    it('has no other way to read storage, in the logic or in the page', () => {
+        const logic = readResource('data-transfer.js');
+        const page = readResource('options.js');
+        for (const source of [logic, page]) {
+            // API keys are in session storage: it may be cleared, and nothing else
+            assert.doesNotMatch(source, /\.session\.(?!clear\(\))/);
+            assert.doesNotMatch(source, /\.sync\./);
+        }
+        assert.deepEqual(logic.match(/\.local\.get\([^)]*\)/g), ['.local.get(BACKUP_KEYS)']);
+        assert.doesNotMatch(page, /\.local\.get\b/);
+    });
 });
 
 describe('Nova data page', () => {
