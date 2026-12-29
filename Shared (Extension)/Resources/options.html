@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nova data</title>
+    <link rel="stylesheet" href="theme.css">
+    <link rel="stylesheet" href="options.css">
+</head>
+<body>
+    <main class="page">
+        <header>
+            <h1>Nova data</h1>
+            <p>Your favorites, collections, search history and saved summaries are stored only in Safari on this device. Use a backup to keep a copy or move them to another device.</p>
+        </header>
+
+        <section class="panel" aria-labelledby="exportTitle">
+            <h2 id="exportTitle">Back up</h2>
+            <dl id="dataCounts" class="counts"></dl>
+            <p>A backup never includes your API keys. It isn't encrypted, so keep it somewhere private.</p>
+            <div class="actions">
+                <button type="button" id="downloadBackup" class="primary-button" disabled>Download Backup</button>
+                <button type="button" id="copyBackup" class="secondary-button" disabled>Copy Backup</button>
+            </div>
+            <label id="backupTextField" class="field" hidden>
+                Backup text
+                <textarea id="backupText" class="text-field" rows="6" readonly spellcheck="false"></textarea>
+            </label>
+        </section>
+
+        <section class="panel" aria-labelledby="importTitle">
+            <h2 id="importTitle">Restore</h2>
+            <label class="field">
+                Backup file
+                <input type="file" id="importFile" class="text-field" accept=".json,application/json">
+            </label>
+            <label class="field">
+                Or paste a backup
+                <textarea id="importText" class="text-field" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+            </label>
+            <div class="actions">
+                <button type="button" id="checkPasted" class="secondary-button">Check Pasted Backup</button>
+            </div>
+            <p id="importProblem" class="field-problem" role="alert"></p>
+
+            <div id="importPreview" class="preview" role="group" aria-labelledby="previewTitle" tabindex="-1" hidden>
+                <h3 id="previewTitle">In this backup</h3>
+                <p id="previewDate"></p>
+                <dl id="previewCounts" class="counts"></dl>
+                <p id="previewSkipped" hidden></p>
+                <p>Merge adds what is missing and keeps what you have. Replace removes what you have and restores only this backup.</p>
+                <div class="actions">
+                    <button type="button" id="mergeBackup" class="primary-button">Merge</button>
+                    <button type="button" id="replaceBackup" class="secondary-button">Replace…</button>
+                </div>
+            </div>
+        </section>
+
+        <section class="panel" aria-labelledby="eraseTitle">
+            <h2 id="eraseTitle">Erase</h2>
+            <p>Removes everything Nova's Safari extension stores on this device, including the API keys it is keeping for this Safari session. The Nova app's own settings stay.</p>
+            <div class="actions">
+                <button type="button" id="eraseData" class="danger-button">Erase All Nova Data…</button>
+            </div>
+        </section>
+
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+    </main>
+
+    <dialog id="confirmDialog" class="dialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+        <form method="dialog" class="dialog-body">
+            <h2 id="confirmTitle"></h2>
+            <p id="confirmMessage"></p>
+            <div class="dialog-actions">
+                <button type="submit" value="cancel" class="secondary-button" autofocus>Cancel</button>
+                <button type="submit" value="confirm" id="confirmAction" class="danger-button"></button>
+            </div>
+        </form>
+    </dialog>
+
+    <script type="module" src="options.js"></script>
+</body>
+</html>
