@@ -1,10 +1,12 @@
 import {
     AI_PROVIDERS,
     DEFAULT_AI_PROVIDER,
+    buildPrompt,
     buildProviderRequest,
     normalizeProviderConfig,
     parseProviderResponse,
-    requestAISearch
+    requestAISearch,
+    restoreRecord
 } from './nova-shared.js';
 
 const SAVED_SUMMARIES_KEY = 'savedSummaries';
@@ -129,6 +131,28 @@ async function readSavedSummaries() {
     return result[SAVED_SUMMARIES_KEY].filter(
         item => item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim()
     );
+}
+
+/**
+ * Puts back a summary that was just deleted, where it was in the list.
+ * @param {Object} summaryInput - The deleted summary
+ * @param {number} index - Where it was
+ * @returns {Promise<{success: boolean, summaries: Array}|{error: string}>}
+ */
+export function handleRestoreSummary(summaryInput, index) {
+    return enqueueSummaryWrite(async () => {
+        try {
+            const summary = normalizeSummaryRecord(summaryInput);
+            if (!summary || !Number.isInteger(index) || index < 0) {
+                return { error: 'Could not restore summary' };
+            }
+            const summaries = restoreRecord(await readSavedSummaries(), summary, index).slice(0, MAX_SAVED_SUMMARIES);
+            await browser.storage.local.set({ [SAVED_SUMMARIES_KEY]: summaries });
+            return { success: true, summaries };
+        } catch (error) {
+            return { error: formatErrorMessage(error, 'Could not restore summary') };
+        }
+    });
 }
 
 export function handleSaveSummary(summaryInput) {
@@ -284,7 +308,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
 
     if (request.action === "search" || request.action === "askAI") {
-        handleSearch(request.query).then(sendResponse);
+        handleSearch(request.query, request.page).then(sendResponse);
         return true;
     }
 
@@ -332,6 +356,11 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     }
 
+    if (request.action === "restoreSummary") {
+        handleRestoreSummary(request.summary, request.index).then(sendResponse);
+        return true;
+    }
+
     if (request.action === "deleteSummary") {
         handleDeleteSummary(request.id).then(sendResponse);
         return true;
@@ -375,7 +404,7 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
         const req = buildProviderRequest(config, {
             operation: 'summarize',
             systemPrompt: 'You are a helpful assistant that summarizes web content concisely. Keep summaries under 200 words.',
-            userPrompt: `Please summarize the following webpage:\n\nTitle: ${title}\nContent: ${content}`,
+            userPrompt: buildPrompt({ page: { title, url, text: content } }),
             maxTokens: 512
         });
 
@@ -423,9 +452,10 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
     }
 }
 
-async function handleSearch(query) {
+async function handleSearch(question, page) {
     try {
-        if (typeof query !== 'string' || !query.trim()) {
+        // Summarize Page sends the page with an empty question
+        if (typeof question !== 'string' || (!question.trim() && !page?.text)) {
             return { error: 'Search query is required' };
         }
         const stored = await getStoredProviderConfig();
@@ -433,7 +463,7 @@ async function handleSearch(query) {
             return { error: 'API key not configured' };
         }
 
-        return await requestAISearch(query, stored);
+        return await requestAISearch(buildPrompt({ question, page }), stored);
     } catch (error) {
         return { error: error.message };
     }

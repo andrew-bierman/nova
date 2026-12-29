@@ -78,6 +78,10 @@ final class AppConfigTests: XCTestCase {
         XCTAssertNotNil(URL(string: urls.apiKeySignup))
     }
 
+    func testPrivacyPolicyIsTheCanonicalPage() {
+        XCTAssertEqual(AppConfig.shared.urls.privacyPolicy, "https://biermancollective.com/privacy-policy")
+    }
+
     func testURLsUseHTTPS() {
         let urls = AppConfig.shared.urls
 

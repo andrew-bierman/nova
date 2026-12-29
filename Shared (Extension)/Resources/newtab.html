@@ -2,14 +2,63 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src https://api.perplexity.ai; img-src 'self' https://www.google.com;">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src https://api.perplexity.ai https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://openrouter.ai http://localhost:* http://127.0.0.1:* https://*; img-src 'self';">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Nova - New Tab</title>
+    <link rel="stylesheet" href="theme.css">
     <link rel="stylesheet" href="newtab.css">
 </head>
 <body>
-    <div id="nova-app" class="container"></div>
-    <script src="markdown-renderer.js"></script>
+    <main id="nova-app" class="container"></main>
+
+    <dialog id="collectionModal" class="dialog" aria-labelledby="collectionTitle">
+        <div class="dialog-body">
+            <div class="dialog-header">
+                <h2 id="collectionTitle" dir="auto">Collection</h2>
+                <button type="button" class="dialog-close" id="closeCollectionBtn" aria-label="Close">×</button>
+            </div>
+            <div id="collectionContent" class="dialog-content"></div>
+        </div>
+    </dialog>
+
+    <dialog id="apiKeyDialog" class="dialog" aria-labelledby="apiKeyTitle">
+        <form id="apiKeyForm" class="dialog-body" novalidate>
+            <h2 id="apiKeyTitle">Welcome to Nova</h2>
+            <p>Choose your AI provider and enter your own API key. Web search and favorites work without one.</p>
+            <label class="field">
+                AI Provider
+                <select id="providerSelect" class="text-field">
+                    <option value="perplexity">Perplexity</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="google">Google Gemini</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="custom">Custom (OpenAI-compatible)</option>
+                </select>
+            </label>
+            <label id="providerBaseUrlLabel" class="field" style="display: none;">
+                Base URL
+                <input type="url" id="providerBaseUrlInput" class="text-field" placeholder="http://localhost:11434/v1" autocomplete="off">
+            </label>
+            <label class="field">
+                Model (optional)
+                <input type="text" id="providerModelInput" class="text-field" placeholder="Model (optional, default: sonar)" autocomplete="off">
+            </label>
+            <label class="field">
+                <span id="apiKeyFieldLabel">Perplexity API key</span>
+                <input type="password" id="apiKeyInput" class="text-field" placeholder="Enter your Perplexity API key" autocomplete="off" autofocus aria-describedby="apiKeyNote apiKeyProblem">
+            </label>
+            <p id="apiKeyNote">Nova keeps the key until you quit Safari, and sends it only to your chosen provider.</p>
+            <p id="apiKeyProblem" class="field-problem" role="alert"></p>
+            <a id="providerSignupLink" href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer" class="text-link">Get your Perplexity API key</a>
+            <div class="dialog-actions">
+                <button type="button" id="skipApiKeyBtn" class="secondary-button">Not Now</button>
+                <button type="submit" id="saveApiKeyBtn" class="primary-button">Save &amp; Start</button>
+            </div>
+        </form>
+    </dialog>
+
+    <script src="dialogs.js"></script>
     <script type="module" src="newtab.js"></script>
 </body>
 </html>

@@ -52,7 +52,7 @@ function renderMarkdown(text) {
 
     // Wrap consecutive li elements in ul without swallowing content between separate lists
     html = html.replace(/(?:<li>[^\n]*<\/li>)(?:\r?\n<li>[^\n]*<\/li>)*/g, function(match) {
-        return '<ul>' + match + '</ul>';
+        return '<ul>' + match.replace(/\r?\n/g, '') + '</ul>';
     });
     
     // Bold and Italic
