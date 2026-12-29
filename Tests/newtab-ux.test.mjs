@@ -591,7 +591,9 @@ describe('New Tab UX polish (Issue #111)', () => {
         const resultsSection = elements.get('resultsSection');
         const copyBtn = findElements(resultsSection, el => el.id === 'copyAnswerBtn')[0];
         assert.ok(copyBtn, 'Copy Markdown button should be rendered in result header');
-        assert.equal(copyBtn.getAttribute('aria-label'), 'Copy answer as Markdown');
+        // The accessible name must contain the visible text, so no overriding label
+        assert.equal(copyBtn.textContent, 'Copy Markdown');
+        assert.ok(!copyBtn.getAttribute('aria-label'));
 
         const ok = await app.copyAnswerAsMarkdown('What is WebKit?', '**WebKit** is a browser engine.', ['https://webkit.org/'], copyBtn);
         assert.equal(ok, true);

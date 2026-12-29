@@ -1158,6 +1158,14 @@ kbd {
 .opacity-75 { opacity: 0.75; }
 .hover\:opacity-100:hover { opacity: 1; }
 
+/* content-visibility clips painting to the section, so leave room for card shadows and focus rings */
+.collections-section,
+.favorites-section,
+.frequently-visited-section {
+    margin: 0 -12px 28px;
+    padding: 0 12px 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
     html {
         scroll-behavior: auto;

@@ -1273,12 +1273,10 @@ export class NovaApp {
             await navigator.clipboard.writeText(markdown);
             if (button) {
                 button.textContent = 'Copied';
-                button.setAttribute('aria-label', 'Copied answer as Markdown');
                 clearTimeout(this._copyResetTimer);
                 this._copyResetTimer = setTimeout(() => {
                     if (button.isConnected !== false) {
                         button.textContent = 'Copy Markdown';
-                        button.setAttribute('aria-label', 'Copy answer as Markdown');
                     }
                 }, 2000);
                 this._copyResetTimer?.unref?.();
@@ -1321,7 +1319,6 @@ export class NovaApp {
         copyButton.className = 'result-action-btn copy-markdown-btn';
         copyButton.type = 'button';
         copyButton.textContent = 'Copy Markdown';
-        copyButton.setAttribute('aria-label', 'Copy answer as Markdown');
         copyButton.addEventListener('click', () => {
             this.copyAnswerAsMarkdown(query, answer, sources, copyButton);
         });
@@ -1977,20 +1974,17 @@ export class NovaApp {
             const baseURL = baseUrlInput?.value.trim().replace(/\/+$/, '') || '';
             const model = modelInput?.value.trim() || '';
 
-            if (provider === DEFAULT_AI_PROVIDER && !baseURL && !model) {
-                await browser.storage.session.set({ perplexityAPIKey: apiKey });
-            } else {
-                const existing = await browser.storage.session.get(['providerConfigs']);
-                const nextConfigs = {
-                    ...(existing?.providerConfigs && typeof existing.providerConfigs === 'object' ? existing.providerConfigs : {}),
-                    [provider]: { apiKey, baseURL, model }
-                };
-                const payload = { aiProvider: provider, providerConfigs: nextConfigs };
-                if (provider === DEFAULT_AI_PROVIDER) {
-                    payload.perplexityAPIKey = apiKey;
-                }
-                await browser.storage.session.set(payload);
+            // Always record the provider and its config: an older entry would otherwise win over this key.
+            const existing = await browser.storage.session.get(['providerConfigs']);
+            const nextConfigs = {
+                ...(existing?.providerConfigs && typeof existing.providerConfigs === 'object' ? existing.providerConfigs : {}),
+                [provider]: { apiKey, baseURL, model }
+            };
+            const payload = { aiProvider: provider, providerConfigs: nextConfigs };
+            if (provider === DEFAULT_AI_PROVIDER) {
+                payload.perplexityAPIKey = apiKey;
             }
+            await browser.storage.session.set(payload);
             location.reload();
         });
         document.getElementById('skipApiKeyBtn').addEventListener('click', () => dialog.close());
