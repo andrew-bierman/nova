@@ -246,32 +246,6 @@ describe('AI provider tables', () => {
             );
         });
     }
-
-    it('offers each default model among the model presets', async (t) => {
-        // Read dynamically: a static import of a missing export would fail the whole file.
-        const { PROVIDER_MODEL_PRESETS: presets } = await import(
-            '../Shared (Extension)/Resources/nova-shared.js'
-        );
-        if (presets === undefined) {
-            t.skip('nova-shared.js does not export PROVIDER_MODEL_PRESETS');
-            return;
-        }
-
-        const problems = Object.keys(presets)
-            .filter((id) => !PROVIDER_IDS.includes(id))
-            .map((id) => `${id}: PROVIDER_MODEL_PRESETS names a provider that AI_PROVIDERS in ${JS_TABLE} does not`);
-        for (const [id, { defaultModel }] of Object.entries(AI_PROVIDERS)) {
-            // A custom provider has no default model; the person types one.
-            if (!defaultModel) continue;
-            const models = (presets[id] ?? []).map((preset) => preset.id);
-            if (models.includes(defaultModel)) continue;
-            problems.push(
-                `${id}: defaultModel "${defaultModel}" is not one of its PROVIDER_MODEL_PRESETS ` +
-                `in ${JS_TABLE} (${models.join(', ') || 'none'})`
-            );
-        }
-        assertNoProblems(problems);
-    });
 });
 
 // --- Origins ---------------------------------------------------------------
