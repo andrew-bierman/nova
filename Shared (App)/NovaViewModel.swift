@@ -24,9 +24,20 @@ class NovaViewModel: ObservableObject {
     private var searchGeneration = 0
     /// Whether the person picked a mode since launch. The default no longer applies then.
     private var hasPickedMode = false
-    
-    init() {
-        if let savedMode = UserDefaults.standard.string(forKey: "nova_default_mode") {
+    private let defaults: UserDefaults
+    private let searchRunner: @Sendable (String, SearchMode) async throws -> SearchResult
+
+    var activeSearchTask: Task<Void, Never>? { searchTask }
+
+    init(
+        defaults: UserDefaults = .standard,
+        search: @escaping @Sendable (String, SearchMode) async throws -> SearchResult = { query, mode in
+            try await SearchService.shared.search(query: query, mode: mode)
+        }
+    ) {
+        self.defaults = defaults
+        self.searchRunner = search
+        if let savedMode = defaults.string(forKey: "nova_default_mode") {
             applyDefaultMode(savedMode)
         }
         loadUserData()
@@ -59,7 +70,7 @@ class NovaViewModel: ObservableObject {
         
         searchTask = Task {
             do {
-                let result = try await SearchService.shared.search(query: query, mode: mode)
+                let result = try await searchRunner(query, mode)
                 guard !Task.isCancelled, self.searchGeneration == generation else { return }
 
                 self.currentResult = result
@@ -85,6 +96,13 @@ class NovaViewModel: ObservableObject {
             }
         }
     }
+
+    func cancelSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        searchGeneration += 1
+        isLoading = false
+    }
     
     // MARK: - Favorites
     func addFavorite(title: String, url: URL, emoji: String? = nil) {
@@ -100,14 +118,24 @@ class NovaViewModel: ObservableObject {
     
     // MARK: - Collections
     func addCollection(name: String, emoji: String) {
-        let collection = Collection(name: name, emoji: emoji, queries: [])
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let collection = Collection(name: trimmed, emoji: emoji, queries: [])
         collections.append(collection)
         saveCollections()
     }
-    
+
+    func removeCollection(_ collection: Collection) {
+        collections.removeAll { $0.id == collection.id }
+        saveCollections()
+    }
+
     func addToCollection(_ collection: Collection, query: String) {
-        if let index = collections.firstIndex(where: { $0.id == collection.id }) {
-            collections[index].queries.append(query)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let index = collections.firstIndex(where: { $0.id == collection.id }),
+           !collections[index].queries.contains(trimmed) {
+            collections[index].queries.append(trimmed)
             saveCollections()
         }
     }
@@ -120,7 +148,7 @@ class NovaViewModel: ObservableObject {
     }
     
     private func loadFavorites() {
-        if let data = UserDefaults.standard.data(forKey: "nova_favorites"),
+        if let data = defaults.data(forKey: "nova_favorites"),
            let decoded = try? JSONDecoder().decode([Favorite].self, from: data) {
             favorites = decoded
         }
@@ -128,12 +156,12 @@ class NovaViewModel: ObservableObject {
     
     private func saveFavorites() {
         if let encoded = try? JSONEncoder().encode(favorites) {
-            UserDefaults.standard.set(encoded, forKey: "nova_favorites")
+            defaults.set(encoded, forKey: "nova_favorites")
         }
     }
     
     private func loadCollections() {
-        if let data = UserDefaults.standard.data(forKey: "nova_collections"),
+        if let data = defaults.data(forKey: "nova_collections"),
            let decoded = try? JSONDecoder().decode([Collection].self, from: data) {
             collections = decoded
         }
@@ -141,12 +169,12 @@ class NovaViewModel: ObservableObject {
     
     private func saveCollections() {
         if let encoded = try? JSONEncoder().encode(collections) {
-            UserDefaults.standard.set(encoded, forKey: "nova_collections")
+            defaults.set(encoded, forKey: "nova_collections")
         }
     }
     
     private func loadSearchHistory() {
-        if let data = UserDefaults.standard.data(forKey: "nova_search_history"),
+        if let data = defaults.data(forKey: "nova_search_history"),
            let decoded = try? JSONDecoder().decode([SearchResult].self, from: data) {
             searchHistory = decoded
         }
@@ -158,12 +186,12 @@ class NovaViewModel: ObservableObject {
             searchHistory = Array(searchHistory.prefix(50))
         }
         if let encoded = try? JSONEncoder().encode(searchHistory) {
-            UserDefaults.standard.set(encoded, forKey: "nova_search_history")
+            defaults.set(encoded, forKey: "nova_search_history")
         }
     }
     
     func clearHistory() {
         searchHistory.removeAll()
-        UserDefaults.standard.removeObject(forKey: "nova_search_history")
+        defaults.removeObject(forKey: "nova_search_history")
     }
 }
