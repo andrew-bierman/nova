@@ -1,0 +1,32 @@
+# Fastlane Deliverfile for NovaWave Search (ASC App ID: 6751020702)
+# Default mode synchronizes metadata safely without uploading binaries or
+# submitting for App Review. Release builds are archived via Xcode / TestFlight
+# per docs/RELEASING.md.
+
+app_identifier("andrewbierman.nova")
+platform(ENV.fetch("DELIVER_PLATFORM", "osx"))
+
+metadata_path("./fastlane/metadata")
+screenshots_path("./docs/app-store/screenshots")
+
+# Safe defaults: metadata-only sync unless explicitly overridden by the release owner.
+skip_binary_upload(true)
+skip_screenshots(ENV.fetch("DELIVER_UPLOAD_SCREENSHOTS", "false") != "true")
+skip_metadata(false)
+submit_for_review(false)
+automatic_release(false)
+phased_release(false)
+force(false)
+
+# App Store Connect submission compliance defaults (standard TLS/Keychain only).
+submission_information({
+  add_id_info_uses_idfa: false,
+  export_compliance_uses_encryption: false,
+  export_compliance_encryption_updated: false
+})
+
+# Prefer App Store Connect API Key authentication via environment variables:
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_FILEPATH (or ASC_KEY_CONTENT)
+if ENV["ASC_KEY_FILEPATH"] && !ENV["ASC_KEY_FILEPATH"].empty?
+  api_key_path(ENV["ASC_KEY_FILEPATH"])
+end

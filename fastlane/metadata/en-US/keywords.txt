@@ -1,0 +1,1 @@
+safari,extension,ai,search,summary,newtab,collections,bookmarks,privacy,research,browser,assistant

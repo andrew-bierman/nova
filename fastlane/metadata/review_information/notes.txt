@@ -1,0 +1,26 @@
+App Store Review Notes — NovaWave Search (ASC App ID: 6751020702, Bundle ID: andrewbierman.nova)
+
+1. App Architecture & Activation
+- NovaWave Search is a macOS companion host app bundling a Safari Web Extension (`andrewbierman.nova.Extension`).
+- On launch, the host app checks Safari's live extension status via `SFSafariExtensionManager.getStateOfSafariExtension` and provides step-by-step instructions plus a button to open Safari Extensions settings.
+- To test the extension in Safari:
+  a. Open Safari -> Settings -> Extensions.
+  b. Enable "NovaWave Search" and allow it to replace the New Tab page (Safari -> Settings -> General -> New tabs open with: NovaWave Search / Extensions).
+  c. Open a new tab to inspect the search bar, Smart/AI/Web mode toggle, Favorites, and Collections.
+  d. Visit any public webpage and click the Nova toolbar button to open the popup.
+
+2. No Account or Login Required (BYOK Model)
+- NovaWave Search has no proprietary backend, user accounts, subscriptions, or paywalls.
+- Web mode search, Smart mode URL navigation, Favorites management, and Collections work immediately without an API key.
+- AI answers and page summarization use a Bring-Your-Own-Key (BYOK) model supporting Perplexity, OpenAI, Anthropic, Google Gemini, OpenRouter, or a custom OpenAI-compatible URL.
+- In the Safari extension, any API key entered by the user is stored in `browser.storage.session` (cleared when Safari quits) and transmitted exclusively over HTTPS directly to the user's selected provider.
+- The popup explicitly displays a sharing disclosure note before sending any request, allows turning off "Include this page" for general questions, and strips URL credentials, query parameters, and fragments before sending page metadata.
+
+3. Privacy & Export Compliance
+- App Privacy: Data Not Collected. Nova operates zero developer-owned servers and collects zero analytics, crash telemetry, or identifiers.
+- Encryption: `ITSAppUsesNonExemptEncryption` is set to `NO` on both host and extension bundles; only standard OS HTTPS/TLS and Apple Keychain APIs are used.
+- Canonical Privacy Policy: https://biermancollective.com/privacy-policy
+- Support URL: https://github.com/andrew-bierman/nova/issues
+
+4. Host App Branding Note
+- App Store Connect app name is "NovaWave Search" (matching `docs/RELEASING.md`); `CFBundleDisplayName` in the bundle currently renders "Nova Wave Search" and in-extension UI displays "Nova".

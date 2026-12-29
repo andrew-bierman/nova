@@ -1,0 +1,5 @@
+• Multi-provider BYOK support: choose Perplexity, OpenAI, Anthropic, Google Gemini, OpenRouter, or a custom OpenAI-compatible endpoint with optional model override.
+• Trustworthy page sharing: the toolbar popup shows whether the active page will be included, lets you toggle page context before asking, and strips query strings and fragments from shared URLs.
+• Improved Collections and Favorites with Undo support, full keyboard accessibility, and native Light/Dark theme contrast.
+• Saved page summaries right inside the toolbar popup with one-click copy and reopen.
+• Live Safari extension status detection in the macOS companion app.

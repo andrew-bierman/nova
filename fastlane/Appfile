@@ -1,0 +1,11 @@
+# Fastlane Appfile for NovaWave Search (macOS & iOS Safari Web Extension)
+# App Store Connect App ID: 6751020702
+# See docs/RELEASING.md for release qualification and signing details.
+
+app_identifier("andrewbierman.nova")
+team_id("666HGMV2LU")
+
+# Supply Apple ID or App Store Connect API credentials via environment variables
+# (never commit credentials or .p8 keys into the repository).
+apple_id(ENV["APPLE_ID"]) if ENV["APPLE_ID"] && !ENV["APPLE_ID"].empty?
+itc_team_id(ENV["ASC_TEAM_ID"]) if ENV["ASC_TEAM_ID"] && !ENV["ASC_TEAM_ID"].empty?

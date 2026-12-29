@@ -1,0 +1,33 @@
+NovaWave Search brings fast, privacy-first AI search and one-click webpage summaries directly into Safari.
+
+Replace Safari's new tab page with a clean workspace that routes every query to the right destination, or open the toolbar popup on any article to summarize key points and ask follow-up questions—using your own API key and your choice of AI provider.
+
+THREE SEARCH MODES
+• Smart Mode — Opens typed website addresses and shortcuts directly, sends quick lookups to web search, and answers questions with AI.
+• AI Mode — Sends any query directly to your configured AI model and displays structured Markdown answers with clickable source citations and follow-up prompts.
+• Web Mode — Runs standard web searches without requiring an API key.
+
+BRING YOUR OWN AI PROVIDER
+Connect your own account with full control over provider, model, and endpoint:
+• Perplexity (default)
+• OpenAI
+• Anthropic
+• Google Gemini
+• OpenRouter
+• Any custom OpenAI-compatible endpoint, including local servers such as Ollama or LM Studio
+
+PAGE SUMMARIES & CONTEXTUAL QUESTIONS
+• Click the Nova toolbar button on any webpage to summarize its main points under 200 words.
+• Ask questions about the active page—or uncheck "Include this page" before sending to ask a standalone question.
+• Nova clearly states what will be shared before every request and strips credentials, query parameters, and URL fragments from shared page addresses.
+• Save important summaries locally, reopen them later, copy Markdown output, and undo accidental deletions.
+
+ORGANIZED NEW TAB WORKSPACE
+• Pin favorite sites with custom emoji or clean letter monograms (no third-party favicon requests).
+• Group related research queries into Collections and search directly into an active collection.
+• Review frequently visited sites and recent searches with full keyboard navigation and automatic Light/Dark mode.
+
+LOCAL-FIRST PRIVACY — DATA NOT COLLECTED
+• No Nova servers, no accounts, no analytics, and no tracking.
+• Your API key stays in your browser session (extension) or Apple Keychain (native app) and is sent only to the AI provider you configure.
+• Web search, direct URL navigation, favorites, and collections work without entering an API key.
