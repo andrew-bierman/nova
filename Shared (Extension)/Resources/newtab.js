@@ -31,6 +31,22 @@ export class NovaApp {
         this.activeCollectionId = null;
         /** Whether favorites show their delete buttons */
         this.editingFavorites = false;
+        /** @type {string} Active AI provider id */
+        this.activeProvider = DEFAULT_AI_PROVIDER;
+        /** @type {Record<string, {apiKey?: string, baseURL?: string, model?: string}>} Cached provider configs */
+        this.providerConfigs = {};
+        /** Whether the provider quick-switcher menu is open */
+        this.providerMenuOpen = false;
+        /** @type {string} Active search history filter */
+        this.historyFilter = '';
+        /** @type {string} Active collections filter */
+        this.collectionsFilter = '';
+        /** @type {{query: string, answer: string, sources: Array<string|{url: string, title?: string}>}|null} */
+        this.lastResult = null;
+        /** @type {HTMLElement|null} */
+        this.lastFocusBeforeShortcuts = null;
+        /** @type {boolean} */
+        this._globalListenersAttached = false;
         
         // Initialize shared utilities
         /** @type {NovaSearch} Search utility instance */
@@ -67,7 +83,10 @@ export class NovaApp {
 
             this.searchHistory = data.searchHistory || [];
             this.searchMode = data.searchMode || 'smart';
-            this.apiKey = await this.getAPIKey();
+            const providerState = await this.loadProviderState();
+            this.activeProvider = providerState.provider;
+            this.providerConfigs = providerState.configs;
+            this.apiKey = providerState.apiKey;
             
             // Load from shared storage
             this.collections = await this.storage.getCollections();
@@ -87,6 +106,19 @@ export class NovaApp {
     render() {
         const app = document.getElementById('nova-app');
         app.innerHTML = `
+            <nav class="newtab-toolbar" aria-label="Provider and keyboard shortcuts">
+                ${this.renderProviderSwitcher()}
+                <button
+                    type="button"
+                    class="toolbar-icon-button"
+                    id="shortcutsHelpBtn"
+                    aria-label="Keyboard shortcuts"
+                    aria-haspopup="dialog"
+                    aria-controls="shortcutsDialog"
+                    title="Keyboard shortcuts (?)"
+                >?</button>
+            </nav>
+
             <header class="header">
                 <div class="logo">
                     <svg aria-hidden="true" class="logo-icon" viewBox="0 0 24 24" fill="none">
@@ -99,7 +131,7 @@ export class NovaApp {
                 <p class="tagline">AI-powered search at your fingertips</p>
             </header>
 
-            <section class="search-section">
+            <section class="search-section" role="search" aria-label="Nova search">
                 <div class="search-container">
                     <div class="search-wrapper">
                         <div class="search-input-group">
@@ -115,7 +147,14 @@ export class NovaApp {
                                 autocomplete="off"
                                 autofocus
                             >
-                            <button class="search-mode-toggle ${this.searchMode === 'ai' ? 'active' : ''}" id="searchModeToggle" type="button" aria-label="Search mode: ${this.getSearchModeLabel()}">
+                            <button
+                                class="search-mode-toggle ${this.searchMode === 'ai' ? 'active' : ''}"
+                                id="searchModeToggle"
+                                type="button"
+                                aria-pressed="${this.searchMode === 'ai' ? 'true' : 'false'}"
+                                aria-label="Search mode: ${this.getSearchModeLabel()}"
+                                title="Switch search mode (Alt+1 Smart, Alt+2 AI, Alt+3 Web)"
+                            >
                                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
                                     <path d="M8 2L9 5L12 6L9 7L8 10L7 7L4 6L7 5L8 2Z"/>
                                 </svg>
@@ -126,6 +165,8 @@ export class NovaApp {
                 </div>
                 
                 <div id="activeCollection" role="status"></div>
+
+                <div id="historyFilterContainer">${this.renderHistoryFilter()}</div>
 
                 <div class="quick-actions" id="quickActions">
                     ${this.renderQuickActions()}
@@ -139,9 +180,114 @@ export class NovaApp {
                 </div>
             </div>
             
-            <div id="resultsSection" class="results-section"></div>
+            <section id="resultsSection" class="results-section" aria-label="Search results" aria-live="polite"></section>
 
             <div id="siteSections"></div>
+        `;
+    }
+
+    /**
+     * Returns the normalized active provider ID
+     * @returns {string}
+     */
+    getActiveProviderId() {
+        const candidate = typeof this.activeProvider === 'string'
+            ? this.activeProvider.trim().toLowerCase()
+            : '';
+        return Object.prototype.hasOwnProperty.call(AI_PROVIDERS, candidate)
+            ? candidate
+            : DEFAULT_AI_PROVIDER;
+    }
+
+    /**
+     * Checks whether a given provider currently has an API key configured in session state
+     * @param {string} providerId
+     * @returns {boolean}
+     */
+    isProviderConfigured(providerId) {
+        const configs = this.providerConfigs && typeof this.providerConfigs === 'object'
+            ? this.providerConfigs
+            : {};
+        const entry = configs[providerId];
+        if (entry && typeof entry.apiKey === 'string' && entry.apiKey.trim()) {
+            return true;
+        }
+        return providerId === this.getActiveProviderId()
+            && typeof this.apiKey === 'string'
+            && Boolean(this.apiKey.trim());
+    }
+
+    /**
+     * Returns the display model label for a provider
+     * @param {string} providerId
+     * @returns {string}
+     */
+    getProviderModelLabel(providerId) {
+        const meta = AI_PROVIDERS[providerId] || AI_PROVIDERS[DEFAULT_AI_PROVIDER];
+        const configuredModel = this.providerConfigs?.[providerId]?.model;
+        return (typeof configuredModel === 'string' && configuredModel.trim()) || meta.defaultModel || '';
+    }
+
+    /**
+     * Renders the active AI provider badge and quick-switcher menu
+     * @returns {string}
+     */
+    renderProviderSwitcher() {
+        const activeId = this.getActiveProviderId();
+        const activeMeta = AI_PROVIDERS[activeId] || AI_PROVIDERS[DEFAULT_AI_PROVIDER];
+        const activeConfigured = this.isProviderConfigured(activeId);
+        const menuOpen = Boolean(this.providerMenuOpen);
+
+        const optionsHtml = Object.values(AI_PROVIDERS).map(meta => {
+            const isCurrent = meta.id === activeId;
+            const hasKey = this.isProviderConfigured(meta.id);
+            const modelLabel = this.getProviderModelLabel(meta.id);
+            return `
+                <button
+                    type="button"
+                    role="menuitemradio"
+                    class="provider-option"
+                    data-provider="${this.escapeHtml(meta.id)}"
+                    aria-checked="${isCurrent ? 'true' : 'false'}"
+                >
+                    <span class="provider-option-main">
+                        <span class="provider-option-name">${this.escapeHtml(meta.name)}</span>
+                        ${modelLabel ? `<span class="provider-option-model">${this.escapeHtml(modelLabel)}</span>` : ''}
+                    </span>
+                    <span class="provider-option-state ${hasKey ? 'configured' : ''}">${hasKey ? 'Ready' : 'Needs key'}</span>
+                </button>
+            `;
+        }).join('');
+
+        return `
+            <div class="provider-switcher" id="providerSwitcher">
+                <button
+                    type="button"
+                    class="provider-badge"
+                    id="providerSwitcherBtn"
+                    aria-haspopup="menu"
+                    aria-expanded="${menuOpen ? 'true' : 'false'}"
+                    aria-controls="providerSwitcherMenu"
+                    aria-label="AI provider: ${this.escapeHtml(activeMeta.name)}${activeConfigured ? ' (ready)' : ' (needs API key)'}"
+                >
+                    <span class="provider-status-dot ${activeConfigured ? 'configured' : ''}" aria-hidden="true"></span>
+                    <span class="provider-badge-name">${this.escapeHtml(activeMeta.name)}</span>
+                    <svg aria-hidden="true" class="provider-badge-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none">
+                        <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </button>
+                <div
+                    id="providerSwitcherMenu"
+                    class="provider-menu"
+                    role="menu"
+                    aria-label="Switch AI provider"
+                    ${menuOpen ? '' : 'hidden'}
+                >
+                    ${optionsHtml}
+                    <div class="provider-menu-divider" role="separator"></div>
+                    <button type="button" role="menuitem" class="provider-menu-configure" id="configureProviderBtn">Configure API keys…</button>
+                </div>
+            </div>
         `;
     }
 
@@ -163,10 +309,10 @@ export class NovaApp {
      */
     renderFavorites() {
         return `
-            <section class="favorites-section">
+            <section class="favorites-section" aria-labelledby="favoritesHeading">
                 <div class="section-header">
-                    <h2 class="section-title">Favorites</h2>
-                    ${this.favorites.length > 0 ? `<button type="button" class="section-action" id="editFavorites">${this.editingFavorites ? 'Done' : 'Edit'}</button>` : ''}
+                    <h2 id="favoritesHeading" class="section-title">Favorites</h2>
+                    ${this.favorites.length > 0 ? `<button type="button" class="section-action" id="editFavorites" aria-pressed="${this.editingFavorites ? 'true' : 'false'}">${this.editingFavorites ? 'Done' : 'Edit'}</button>` : ''}
                 </div>
                 <div class="favorites-grid ${this.editingFavorites ? 'edit-mode' : ''}">
                     ${this.favorites.slice(0, 12).map(fav => {
@@ -211,9 +357,9 @@ export class NovaApp {
         const topSites = this.frequentlyVisited.slice(0, 6);
         
         return `
-            <section class="frequently-visited-section">
+            <section class="frequently-visited-section" aria-labelledby="frequentlyVisitedHeading">
                 <div class="section-header">
-                    <h2 class="section-title">Frequently Visited</h2>
+                    <h2 id="frequentlyVisitedHeading" class="section-title">Frequently Visited</h2>
                 </div>
                 <div class="site-preview-grid">
                     ${topSites.map(site => {
@@ -236,39 +382,105 @@ export class NovaApp {
     }
 
     /**
+     * Filters collections by name or saved query text
+     * @returns {Collection[]}
+     */
+    getFilteredCollections() {
+        const term = typeof this.collectionsFilter === 'string'
+            ? this.collectionsFilter.trim().toLowerCase()
+            : '';
+        if (!term) return this.collections;
+        return this.collections.filter(collection => {
+            const nameMatch = String(collection.name || '').toLowerCase().includes(term);
+            const queryMatch = Array.isArray(collection.queries) && collection.queries.some(
+                q => String(q?.text || '').toLowerCase().includes(term)
+            );
+            return nameMatch || queryMatch;
+        });
+    }
+
+    /**
+     * Renders the collection cards inside the collections grid
+     * @returns {string}
+     */
+    renderCollectionsGridItems() {
+        const filtered = this.getFilteredCollections();
+        const hasFilter = Boolean((this.collectionsFilter || '').trim());
+        const cardsHtml = filtered.map(collection => {
+            const active = collection.id === this.activeCollectionId;
+            return `
+                <button
+                    type="button"
+                    class="collection-card ${active ? 'active' : ''}"
+                    id="collection-${this.escapeHtml(collection.id)}"
+                    data-collection-id="${this.escapeHtml(collection.id)}"
+                    aria-haspopup="dialog"
+                    ${active ? 'aria-current="true"' : ''}
+                >
+                    <span class="collection-icon" aria-hidden="true">${this.escapeHtml(collection.icon)}</span>
+                    <span class="collection-info">
+                        <span class="collection-name" dir="auto">${this.escapeHtml(collection.name)}</span>
+                        <span class="collection-count">${this.countLabel(collection)}</span>
+                        ${active ? '<span class="collection-active">Saving searches here</span>' : ''}
+                    </span>
+                </button>
+            `;
+        }).join('');
+
+        const emptyHtml = hasFilter && filtered.length === 0
+            ? '<p class="filter-empty-state" role="status">No matching collections.</p>'
+            : '';
+
+        return `
+            ${cardsHtml}
+            ${emptyHtml}
+            <button type="button" class="collection-card add-collection" id="addCollection">
+                <span class="collection-icon" aria-hidden="true">+</span>
+                <span class="collection-info">
+                    <span class="collection-name">New Collection</span>
+                </span>
+            </button>
+        `;
+    }
+
+    /**
      * Renders the collections section
      * @returns {string} HTML string for collections
      */
     renderCollections() {
+        const filterValue = this.escapeHtml(this.collectionsFilter || '');
         return `
-            <section class="collections-section">
+            <section class="collections-section" aria-labelledby="collectionsHeading">
                 <div class="section-header">
-                    <h2 class="section-title">Collections</h2>
-                    <button type="button" class="section-action" id="manageCollections">Manage</button>
+                    <h2 id="collectionsHeading" class="section-title">Collections</h2>
+                    <div class="section-header-controls">
+                        ${this.collections.length > 0 ? `<input type="search" id="collectionsFilterInput" class="section-filter-input" aria-label="Filter collections" placeholder="Filter collections..." value="${filterValue}">` : ''}
+                        <button type="button" class="section-action" id="manageCollections">Manage</button>
+                    </div>
                 </div>
-                <div class="collections-grid">
-                    ${this.collections.map(collection => {
-                        const active = collection.id === this.activeCollectionId;
-                        return `
-                        <button type="button" class="collection-card ${active ? 'active' : ''}" id="collection-${this.escapeHtml(collection.id)}" data-collection-id="${this.escapeHtml(collection.id)}">
-                            <span class="collection-icon" aria-hidden="true">${this.escapeHtml(collection.icon)}</span>
-                            <span class="collection-info">
-                                <span class="collection-name" dir="auto">${this.escapeHtml(collection.name)}</span>
-                                <span class="collection-count">${this.countLabel(collection)}</span>
-                                ${active ? '<span class="collection-active">Saving searches here</span>' : ''}
-                            </span>
-                        </button>
-                    `;
-                    }).join('')}
-                    <button type="button" class="collection-card add-collection" id="addCollection">
-                        <span class="collection-icon" aria-hidden="true">+</span>
-                        <span class="collection-info">
-                            <span class="collection-name">New Collection</span>
-                        </span>
-                    </button>
+                <div class="collections-grid" id="collectionsGrid">
+                    ${this.renderCollectionsGridItems()}
                 </div>
             </section>
         `;
+    }
+
+    /**
+     * Updates the collections filter and refreshes the collections grid without losing input focus
+     * @param {string} value
+     * @returns {void}
+     */
+    setCollectionsFilter(value) {
+        this.collectionsFilter = typeof value === 'string' ? value : '';
+        const input = document.getElementById('collectionsFilterInput');
+        if (input && input.value !== this.collectionsFilter) {
+            input.value = this.collectionsFilter;
+        }
+        const grid = document.getElementById('collectionsGrid');
+        if (grid) {
+            grid.innerHTML = this.renderCollectionsGridItems();
+            this.attachCollectionCardListeners();
+        }
     }
 
     /**
@@ -281,24 +493,95 @@ export class NovaApp {
     }
 
     /**
-     * Renders quick action buttons
-     * @returns {string} HTML string for quick actions
+     * Renders the search history filter input when history is present
+     * @returns {string}
      */
-    renderQuickActions() {
+    renderHistoryFilter() {
+        if (this.searchHistory.length === 0) return '';
+        const filterValue = this.escapeHtml(this.historyFilter || '');
+        return `
+            <div class="history-filter-row">
+                <input
+                    type="search"
+                    id="historyFilterInput"
+                    class="section-filter-input"
+                    aria-label="Filter recent searches"
+                    placeholder="Filter recent searches..."
+                    value="${filterValue}"
+                >
+            </div>
+        `;
+    }
+
+    /**
+     * Returns filtered history entries or default suggestions
+     * @returns {{items: string[], filteredEmpty: boolean}}
+     */
+    getVisibleQuickActions() {
         const suggestions = [
             "What's the weather today?",
             "Latest tech news",
             "Stock market update",
             "Top headlines"
         ];
-        
-        const recentOrSuggestions = this.searchHistory.length > 0 
-            ? this.searchHistory.slice(0, 4)
-            : suggestions;
-        
-        return recentOrSuggestions.map(item => 
+        if (this.searchHistory.length === 0) {
+            return { items: suggestions, filteredEmpty: false };
+        }
+        const term = typeof this.historyFilter === 'string'
+            ? this.historyFilter.trim().toLowerCase()
+            : '';
+        if (!term) {
+            return { items: this.searchHistory.slice(0, 4), filteredEmpty: false };
+        }
+        const matches = this.searchHistory.filter(item => String(item).toLowerCase().includes(term));
+        return { items: matches, filteredEmpty: matches.length === 0 };
+    }
+
+    /**
+     * Renders quick action buttons
+     * @returns {string} HTML string for quick actions
+     */
+    renderQuickActions() {
+        const { items, filteredEmpty } = this.getVisibleQuickActions();
+        if (filteredEmpty) {
+            return '<p class="filter-empty-state" role="status">No matching recent searches.</p>';
+        }
+        return items.map(item =>
             `<button type="button" class="quick-action" dir="auto" data-query="${this.escapeHtml(item)}">${this.escapeHtml(this.truncate(item, 25))}</button>`
         ).join('');
+    }
+
+    /**
+     * Updates the recent search filter and redraws quick actions in place
+     * @param {string} value
+     * @returns {void}
+     */
+    setHistoryFilter(value) {
+        this.historyFilter = typeof value === 'string' ? value : '';
+        const input = document.getElementById('historyFilterInput');
+        if (input && input.value !== this.historyFilter) {
+            input.value = this.historyFilter;
+        }
+        const container = document.getElementById('quickActions');
+        if (container) {
+            container.innerHTML = this.renderQuickActions();
+            this.attachQuickActionListeners();
+        }
+    }
+
+    /**
+     * Attaches click handlers to quick-action chips
+     * @returns {void}
+     */
+    attachQuickActionListeners() {
+        document.querySelectorAll('#quickActions .quick-action').forEach(button => {
+            button.addEventListener('click', (e) => {
+                const query = e.currentTarget.dataset.query;
+                const searchInput = document.getElementById('searchInput');
+                if (searchInput) searchInput.value = query;
+                this.performSearch(query);
+            });
+        });
     }
 
     /**
@@ -323,19 +606,83 @@ export class NovaApp {
             this.toggleSearchMode();
         });
 
-        // Quick actions
-        document.querySelectorAll('.quick-action').forEach(button => {
-            button.addEventListener('click', (e) => {
-                const query = e.currentTarget.dataset.query;
-                document.getElementById('searchInput').value = query;
-                this.performSearch(query);
+        document.getElementById('historyFilterInput')?.addEventListener('input', (e) => {
+            this.setHistoryFilter(e.target.value);
+        });
+
+        this.attachQuickActionListeners();
+        this.attachToolbarListeners();
+
+        document.getElementById('closeCollectionBtn')?.addEventListener('click', () => {
+            document.getElementById('collectionModal')?.close();
+        });
+        document.getElementById('closeShortcutsBtn')?.addEventListener('click', () => {
+            this.closeShortcutsDialog();
+        });
+        document.getElementById('shortcutsDialog')?.addEventListener('close', () => {
+            this.restoreFocusAfterShortcuts();
+        });
+
+        if (!this._globalListenersAttached) {
+            this._globalListenersAttached = true;
+            this._boundKeydown = (e) => this.handleGlobalKeydown(e);
+            this._boundOutsideClick = (e) => this.handleOutsideClick(e);
+            document.addEventListener('keydown', this._boundKeydown);
+            document.addEventListener('click', this._boundOutsideClick);
+        }
+
+        this.attachAPIKeyListeners();
+    }
+
+    /**
+     * Attaches event listeners for the provider quick-switcher and shortcuts button
+     * @returns {void}
+     */
+    attachToolbarListeners() {
+        const switcherBtn = document.getElementById('providerSwitcherBtn');
+        const switcherMenu = document.getElementById('providerSwitcherMenu');
+
+        switcherBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.toggleProviderSwitcher();
+        });
+
+        switcherBtn?.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                this.openProviderSwitcher({ focusIndex: e.key === 'ArrowUp' ? -1 : 0 });
+            }
+        });
+
+        switcherMenu?.addEventListener('keydown', (e) => {
+            this.handleProviderMenuKeydown(e);
+        });
+
+        document.querySelectorAll('.provider-option[data-provider]').forEach(option => {
+            option.addEventListener('click', () => {
+                this.selectProvider(option.dataset.provider);
             });
         });
 
-        document.getElementById('closeCollectionBtn')?.addEventListener('click', () => {
-            document.getElementById('collectionModal').close();
+        document.getElementById('configureProviderBtn')?.addEventListener('click', () => {
+            this.closeProviderSwitcher({ restoreFocus: false });
+            this.showAPIKeyPrompt();
         });
-        this.attachAPIKeyListeners();
+
+        document.getElementById('shortcutsHelpBtn')?.addEventListener('click', () => {
+            this.openShortcutsDialog();
+        });
+    }
+
+    /**
+     * Attaches collection card click listeners inside #collectionsGrid
+     * @returns {void}
+     */
+    attachCollectionCardListeners() {
+        document.querySelectorAll('.collection-card[data-collection-id]').forEach(card => {
+            card.addEventListener('click', () => this.openCollection(Number(card.dataset.collectionId)));
+        });
+        document.getElementById('addCollection')?.addEventListener('click', () => this.createNewCollection());
     }
 
     /**
@@ -343,11 +690,11 @@ export class NovaApp {
      * @returns {void}
      */
     attachSiteListeners() {
-        document.querySelectorAll('.collection-card[data-collection-id]').forEach(card => {
-            card.addEventListener('click', () => this.openCollection(Number(card.dataset.collectionId)));
-        });
-        document.getElementById('addCollection')?.addEventListener('click', () => this.createNewCollection());
+        this.attachCollectionCardListeners();
         document.getElementById('manageCollections')?.addEventListener('click', () => this.manageCollections());
+        document.getElementById('collectionsFilterInput')?.addEventListener('input', (e) => {
+            this.setCollectionsFilter(e.target.value);
+        });
 
         document.getElementById('editFavorites')?.addEventListener('click', () => this.toggleEditFavorites());
         document.getElementById('addFavorite')?.addEventListener('click', () => this.addNewFavorite());
@@ -369,23 +716,370 @@ export class NovaApp {
     }
 
     /**
+     * Returns true when the event target is a text-entry control
+     * @param {EventTarget|null} target
+     * @returns {boolean}
+     */
+    isEditableTarget(target) {
+        if (!target || typeof target !== 'object') return false;
+        const tag = String(target.tagName || '').toUpperCase();
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+    }
+
+    /**
+     * Returns true if any modal dialog is currently open
+     * @returns {boolean}
+     */
+    hasOpenModalDialog() {
+        const openDialogs = document.querySelectorAll?.('dialog[open]') || [];
+        if (openDialogs.length > 0) return true;
+        return Boolean(
+            document.getElementById('collectionModal')?.open ||
+            document.getElementById('apiKeyDialog')?.open ||
+            document.getElementById('shortcutsDialog')?.open
+        );
+    }
+
+    /**
+     * Moves focus to the search input, optionally selecting its text
+     * @param {{select?: boolean}} [options]
+     * @returns {void}
+     */
+    focusSearchInput({ select = false } = {}) {
+        const input = document.getElementById('searchInput');
+        if (!input) return;
+        input.focus?.();
+        if (select && typeof input.select === 'function') {
+            input.select();
+        }
+    }
+
+    /**
+     * Handles global keyboard shortcuts for search, mode switching, help, and Escape dismissal
+     * @param {KeyboardEvent} event
+     * @returns {void}
+     */
+    handleGlobalKeydown(event) {
+        const key = String(event?.key || '');
+        const code = String(event?.code || '');
+
+        if (key === 'Escape') {
+            if (this.providerMenuOpen) {
+                event.preventDefault?.();
+                this.closeProviderSwitcher({ restoreFocus: true });
+                return;
+            }
+            const shortcutsDialog = document.getElementById('shortcutsDialog');
+            if (shortcutsDialog?.open) {
+                event.preventDefault?.();
+                this.closeShortcutsDialog();
+                return;
+            }
+            if (this.hasOpenModalDialog()) {
+                return;
+            }
+            if (this.editingFavorites) {
+                event.preventDefault?.();
+                this.editingFavorites = false;
+                this.refreshSites();
+                document.getElementById('editFavorites')?.focus?.();
+                return;
+            }
+            if (event.target?.id === 'historyFilterInput' && this.historyFilter) {
+                event.preventDefault?.();
+                this.setHistoryFilter('');
+                return;
+            }
+            if (event.target?.id === 'collectionsFilterInput' && this.collectionsFilter) {
+                event.preventDefault?.();
+                this.setCollectionsFilter('');
+                return;
+            }
+            if (event.target?.id === 'searchInput' && event.target.value) {
+                event.preventDefault?.();
+                event.target.value = '';
+                return;
+            }
+            return;
+        }
+
+        if (this.hasOpenModalDialog()) {
+            return;
+        }
+
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && key.toLowerCase() === 'k') {
+            event.preventDefault?.();
+            if (this.providerMenuOpen) this.closeProviderSwitcher({ restoreFocus: false });
+            this.focusSearchInput({ select: true });
+            return;
+        }
+
+        if (event.altKey && !event.ctrlKey && !event.metaKey) {
+            let nextMode = null;
+            if (key === '1' || code === 'Digit1') nextMode = 'smart';
+            else if (key === '2' || code === 'Digit2') nextMode = 'ai';
+            else if (key === '3' || code === 'Digit3') nextMode = 'web';
+
+            if (nextMode) {
+                event.preventDefault?.();
+                this.setSearchMode(nextMode);
+                return;
+            }
+        }
+
+        if (this.isEditableTarget(event.target) || event.ctrlKey || event.metaKey || event.altKey) {
+            return;
+        }
+
+        if (key === '/') {
+            event.preventDefault?.();
+            if (this.providerMenuOpen) this.closeProviderSwitcher({ restoreFocus: false });
+            this.focusSearchInput();
+            return;
+        }
+
+        if (key === '?') {
+            event.preventDefault?.();
+            if (this.providerMenuOpen) this.closeProviderSwitcher({ restoreFocus: false });
+            this.openShortcutsDialog();
+        }
+    }
+
+    /**
+     * Closes the provider switcher when clicking outside it
+     * @param {MouseEvent} event
+     * @returns {void}
+     */
+    handleOutsideClick(event) {
+        if (!this.providerMenuOpen) return;
+        const container = document.getElementById('providerSwitcher');
+        if (container && typeof container.contains === 'function' && container.contains(event.target)) {
+            return;
+        }
+        this.closeProviderSwitcher({ restoreFocus: false });
+    }
+
+    /**
+     * Toggles the AI provider quick-switcher menu
+     * @returns {void}
+     */
+    toggleProviderSwitcher() {
+        if (this.providerMenuOpen) {
+            this.closeProviderSwitcher({ restoreFocus: true });
+        } else {
+            this.openProviderSwitcher();
+        }
+    }
+
+    /**
+     * Opens the AI provider quick-switcher menu
+     * @param {{focusIndex?: number}} [options]
+     * @returns {void}
+     */
+    openProviderSwitcher({ focusIndex } = {}) {
+        const btn = document.getElementById('providerSwitcherBtn');
+        const menu = document.getElementById('providerSwitcherMenu');
+        if (!btn || !menu) return;
+        this.providerMenuOpen = true;
+        menu.hidden = false;
+        btn.setAttribute('aria-expanded', 'true');
+
+        const items = [...(menu.querySelectorAll?.('[role^="menuitem"]') || [])];
+        if (items.length > 0) {
+            let target = null;
+            if (typeof focusIndex === 'number') {
+                target = focusIndex < 0 ? items[items.length - 1] : items[focusIndex];
+            } else {
+                target = items.find(el => el.getAttribute?.('aria-checked') === 'true') || items[0];
+            }
+            target?.focus?.();
+        }
+    }
+
+    /**
+     * Closes the AI provider quick-switcher menu
+     * @param {{restoreFocus?: boolean}} [options]
+     * @returns {void}
+     */
+    closeProviderSwitcher({ restoreFocus = false } = {}) {
+        const btn = document.getElementById('providerSwitcherBtn');
+        const menu = document.getElementById('providerSwitcherMenu');
+        this.providerMenuOpen = false;
+        if (menu) menu.hidden = true;
+        if (btn) {
+            btn.setAttribute('aria-expanded', 'false');
+            if (restoreFocus) btn.focus?.();
+        }
+    }
+
+    /**
+     * Supports ArrowUp/ArrowDown/Home/End navigation inside the provider switcher menu
+     * @param {KeyboardEvent} event
+     * @returns {void}
+     */
+    handleProviderMenuKeydown(event) {
+        const menu = document.getElementById('providerSwitcherMenu');
+        if (!menu) return;
+        const items = [...(menu.querySelectorAll?.('[role^="menuitem"]') || [])];
+        if (items.length === 0) return;
+
+        const currentIndex = items.indexOf(document.activeElement);
+        let nextIndex = null;
+        if (event.key === 'ArrowDown') nextIndex = (currentIndex + 1 + items.length) % items.length;
+        else if (event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + items.length) % items.length;
+        else if (event.key === 'Home') nextIndex = 0;
+        else if (event.key === 'End') nextIndex = items.length - 1;
+
+        if (nextIndex !== null) {
+            event.preventDefault?.();
+            items[nextIndex]?.focus?.();
+        }
+    }
+
+    /**
+     * Switches the active AI provider without reloading or losing the in-progress search query
+     * @param {string} providerId
+     * @returns {Promise<boolean>}
+     */
+    async selectProvider(providerId) {
+        const normalized = typeof providerId === 'string' ? providerId.trim().toLowerCase() : '';
+        if (!Object.prototype.hasOwnProperty.call(AI_PROVIDERS, normalized)) {
+            return false;
+        }
+
+        const searchInput = document.getElementById('searchInput');
+        const preservedQuery = searchInput ? searchInput.value : '';
+
+        this.activeProvider = normalized;
+        await browser.storage.session.set({ aiProvider: normalized });
+        const state = await this.loadProviderState();
+        this.providerConfigs = state.configs;
+        this.apiKey = state.apiKey;
+
+        this.updateProviderSwitcherUI();
+        this.closeProviderSwitcher({ restoreFocus: false });
+
+        if (searchInput) {
+            searchInput.value = preservedQuery;
+            searchInput.focus?.();
+        }
+
+        const meta = AI_PROVIDERS[normalized];
+        showToast(this.isProviderConfigured(normalized)
+            ? `Switched AI provider to ${meta.name}`
+            : `Switched to ${meta.name} — add an API key to use AI search`);
+        return true;
+    }
+
+    /**
+     * Updates the provider switcher badge and menu checked states in place
+     * @returns {void}
+     */
+    updateProviderSwitcherUI() {
+        const container = document.getElementById('providerSwitcher');
+        if (!container) return;
+        const activeId = this.getActiveProviderId();
+        const activeMeta = AI_PROVIDERS[activeId] || AI_PROVIDERS[DEFAULT_AI_PROVIDER];
+        const configured = this.isProviderConfigured(activeId);
+
+        const btn = document.getElementById('providerSwitcherBtn');
+        if (btn) {
+            btn.setAttribute('aria-label', `AI provider: ${activeMeta.name}${configured ? ' (ready)' : ' (needs API key)'}`);
+            const nameEl = btn.querySelector?.('.provider-badge-name');
+            if (nameEl) nameEl.textContent = activeMeta.name;
+            const dotEl = btn.querySelector?.('.provider-status-dot');
+            if (dotEl) dotEl.classList.toggle('configured', configured);
+        }
+
+        const menu = document.getElementById('providerSwitcherMenu');
+        const options = menu?.querySelectorAll?.('.provider-option[data-provider]') || [];
+        options.forEach(option => {
+            const id = option.dataset.provider;
+            const hasKey = this.isProviderConfigured(id);
+            option.setAttribute('aria-checked', id === activeId ? 'true' : 'false');
+            const stateEl = option.querySelector?.('.provider-option-state');
+            if (stateEl) {
+                stateEl.textContent = hasKey ? 'Ready' : 'Needs key';
+                stateEl.classList.toggle('configured', hasKey);
+            }
+        });
+    }
+
+    /**
+     * Opens the keyboard shortcuts help dialog and remembers focus for restoration
+     * @returns {void}
+     */
+    openShortcutsDialog() {
+        const dialog = document.getElementById('shortcutsDialog');
+        if (!dialog || dialog.open) return;
+        this.lastFocusBeforeShortcuts = document.activeElement || null;
+        openDialog(dialog);
+    }
+
+    /**
+     * Closes the keyboard shortcuts help dialog and restores focus
+     * @returns {void}
+     */
+    closeShortcutsDialog() {
+        const dialog = document.getElementById('shortcutsDialog');
+        if (dialog?.open) {
+            dialog.close();
+        }
+        this.restoreFocusAfterShortcuts();
+    }
+
+    /**
+     * Restores focus to the element active before the shortcuts dialog opened
+     * @returns {void}
+     */
+    restoreFocusAfterShortcuts() {
+        const previous = this.lastFocusBeforeShortcuts;
+        this.lastFocusBeforeShortcuts = null;
+        if (previous && previous !== document.body && previous.isConnected !== false) {
+            previous.focus?.();
+        } else if (previous?.id) {
+            document.getElementById(previous.id)?.focus?.();
+        } else {
+            document.getElementById('searchInput')?.focus?.();
+        }
+    }
+
+    /**
+     * Sets the search mode directly while preserving any in-progress query
+     * @param {'smart'|'ai'|'web'} mode
+     * @returns {boolean}
+     */
+    setSearchMode(mode) {
+        if (mode !== 'smart' && mode !== 'ai' && mode !== 'web') {
+            return false;
+        }
+        this.searchMode = mode;
+        browser.storage.local.set({ searchMode: this.searchMode });
+
+        const toggle = document.getElementById('searchModeToggle');
+        if (toggle) {
+            toggle.classList.toggle('active', this.searchMode === 'ai');
+            toggle.setAttribute('aria-pressed', this.searchMode === 'ai' ? 'true' : 'false');
+            toggle.setAttribute('aria-label', `Search mode: ${this.getSearchModeLabel()}`);
+            const span = toggle.querySelector?.('span');
+            if (span) span.textContent = this.getSearchModeLabel();
+        }
+
+        const input = document.getElementById('searchInput');
+        if (input) {
+            input.placeholder = this.getSearchPlaceholder();
+        }
+        return true;
+    }
+
+    /**
      * Toggles between search modes (smart/ai/web)
      * @returns {void}
      */
     toggleSearchMode() {
         const modes = ['smart', 'ai', 'web'];
         const currentIndex = modes.indexOf(this.searchMode);
-        this.searchMode = modes[(currentIndex + 1) % modes.length];
-        
-        browser.storage.local.set({ searchMode: this.searchMode });
-        
-        const toggle = document.getElementById('searchModeToggle');
-        toggle.classList.toggle('active', this.searchMode === 'ai');
-        toggle.querySelector('span').textContent = this.getSearchModeLabel();
-        toggle.setAttribute('aria-label', `Search mode: ${this.getSearchModeLabel()}`);
-        
-        const input = document.getElementById('searchInput');
-        input.placeholder = this.getSearchPlaceholder();
+        this.setSearchMode(modes[(currentIndex + 1) % modes.length]);
     }
 
     /**
@@ -529,13 +1223,84 @@ export class NovaApp {
     }
 
     /**
+     * Formats an AI search answer and its safe citations as Markdown
+     * @param {string} query
+     * @param {string} answer
+     * @param {Array<string|{url: string, title?: string}>} [sources]
+     * @returns {string}
+     */
+    formatAnswerAsMarkdown(query, answer, sources = []) {
+        const sections = [];
+        const cleanQuery = String(query ?? '').trim();
+        const cleanAnswer = String(answer ?? '').trim();
+        if (cleanQuery) sections.push(`## ${cleanQuery}`);
+        if (cleanAnswer) sections.push(cleanAnswer);
+
+        const safeSources = (Array.isArray(sources) ? sources : [])
+            .map(source => {
+                if (typeof source === 'string') {
+                    const url = this.safeUrl(source);
+                    return url === '#' ? null : { title: this.extractDomain(url), url };
+                }
+                const url = this.safeUrl(source?.url);
+                if (url === '#') return null;
+                const title = String(source?.title || this.extractDomain(url)).trim() || this.extractDomain(url);
+                return { title, url };
+            })
+            .filter(Boolean);
+
+        if (safeSources.length > 0) {
+            const list = safeSources.map((source, index) => `${index + 1}. [${source.title}](${source.url})`).join('\n');
+            sections.push(`### Sources\n${list}`);
+        }
+        return sections.join('\n\n');
+    }
+
+    /**
+     * Copies the current AI answer as Markdown to the clipboard
+     * @param {string} query
+     * @param {string} answer
+     * @param {Array<string|{url: string, title?: string}>} sources
+     * @param {HTMLButtonElement} [button]
+     * @returns {Promise<boolean>}
+     */
+    async copyAnswerAsMarkdown(query, answer, sources, button) {
+        const markdown = this.formatAnswerAsMarkdown(query, answer, sources);
+        try {
+            if (!navigator?.clipboard?.writeText) {
+                throw new Error('Clipboard unavailable');
+            }
+            await navigator.clipboard.writeText(markdown);
+            if (button) {
+                button.textContent = 'Copied';
+                button.setAttribute('aria-label', 'Copied answer as Markdown');
+                clearTimeout(this._copyResetTimer);
+                this._copyResetTimer = setTimeout(() => {
+                    if (button.isConnected !== false) {
+                        button.textContent = 'Copy Markdown';
+                        button.setAttribute('aria-label', 'Copy answer as Markdown');
+                    }
+                }, 2000);
+                this._copyResetTimer?.unref?.();
+            }
+            showToast('Copied answer as Markdown');
+            return true;
+        } catch (error) {
+            console.error('Could not copy answer:', error);
+            showToast('Could not copy answer');
+            return false;
+        }
+    }
+
+    /**
      * Displays search results in the UI
      * @param {string} query - The original query
      * @param {string} answer - The AI-generated answer
      * @param {Array<string|{url: string, title: string}>} sources - Source citations
      * @returns {void}
      */
-    displayResults(query, answer, sources) {
+    displayResults(query, answer, sources = []) {
+        this.lastResult = { query, answer, sources };
         const resultsSection = document.getElementById('resultsSection');
         const resultCard = document.createElement('div');
         resultCard.className = 'result-card';
@@ -547,6 +1312,20 @@ export class NovaApp {
         title.dir = 'auto';
         title.textContent = query;
         header.appendChild(title);
+
+        const actions = document.createElement('div');
+        actions.className = 'result-actions';
+
+        const copyButton = document.createElement('button');
+        copyButton.id = 'copyAnswerBtn';
+        copyButton.className = 'result-action-btn copy-markdown-btn';
+        copyButton.type = 'button';
+        copyButton.textContent = 'Copy Markdown';
+        copyButton.setAttribute('aria-label', 'Copy answer as Markdown');
+        copyButton.addEventListener('click', () => {
+            this.copyAnswerAsMarkdown(query, answer, sources, copyButton);
+        });
+        actions.appendChild(copyButton);
 
         const addButton = document.createElement('button');
         addButton.className = 'add-to-collection';
@@ -560,7 +1339,9 @@ export class NovaApp {
         addButton.addEventListener('click', () => {
             this.showCollectionPicker(query);
         });
-        header.appendChild(addButton);
+        actions.appendChild(addButton);
+
+        header.appendChild(actions);
         resultCard.appendChild(header);
 
         const content = document.createElement('div');
@@ -753,29 +1534,56 @@ export class NovaApp {
         if (!collection) return;
 
         const active = collectionId === this.activeCollectionId;
-        let saved;
+        const content = [];
         if (collection.queries?.length > 0) {
-            saved = this.createElement('ul', 'collection-queries');
-            collection.queries.forEach(query => {
-                const button = this.createButton('query-item', '', () => this.rerunSearch(query.text));
-                const text = this.createElement('span', 'query-text', query.text);
-                text.dir = 'auto';
-                button.appendChild(text);
-                button.appendChild(this.createElement('span', 'query-date', new Date(query.timestamp).toLocaleDateString()));
-                const item = this.createElement('li', '');
-                item.appendChild(button);
-                saved.appendChild(item);
-            });
+            const saved = this.createElement('ul', 'collection-queries');
+            const emptyFilter = this.createElement('p', 'filter-empty-state', 'No matching saved searches.');
+            emptyFilter.setAttribute('role', 'status');
+            emptyFilter.style.display = 'none';
+
+            const renderQueries = (filterTerm = '') => {
+                const term = String(filterTerm || '').trim().toLowerCase();
+                saved.innerHTML = '';
+                const matches = term
+                    ? collection.queries.filter(query => String(query?.text || '').toLowerCase().includes(term))
+                    : collection.queries;
+                matches.forEach(query => {
+                    const button = this.createButton('query-item', '', () => this.rerunSearch(query.text));
+                    const text = this.createElement('span', 'query-text', query.text);
+                    text.dir = 'auto';
+                    button.appendChild(text);
+                    button.appendChild(this.createElement('span', 'query-date', new Date(query.timestamp).toLocaleDateString()));
+                    const item = this.createElement('li', '');
+                    item.appendChild(button);
+                    saved.appendChild(item);
+                });
+                emptyFilter.style.display = matches.length === 0 ? 'block' : 'none';
+            };
+
+            if (collection.queries.length > 1) {
+                const filterInput = document.createElement('input');
+                filterInput.type = 'search';
+                filterInput.id = 'collectionQueryFilter';
+                filterInput.className = 'text-field';
+                filterInput.placeholder = 'Filter saved searches...';
+                filterInput.setAttribute('aria-label', 'Filter saved searches');
+                filterInput.addEventListener('input', (e) => renderQueries(e.target.value));
+                content.push(filterInput);
+            }
+
+            renderQueries('');
+            content.push(saved, emptyFilter);
         } else {
-            saved = this.createElement('p', 'empty-collection', active
+            content.push(this.createElement('p', 'empty-collection', active
                 ? 'No saved searches yet. Your next search is saved here.'
-                : 'No saved searches yet. Search into this collection to save what you look for.');
+                : 'No saved searches yet. Search into this collection to save what you look for.'));
         }
 
         const toggle = active
             ? this.createButton('secondary-button', 'Stop searching into this collection', () => this.setActiveCollection(null))
             : this.createButton('primary-button', 'Search into this collection', () => this.setActiveCollection(collectionId));
-        this.showCollectionDialog(`${collection.icon} ${collection.name}`, [saved, toggle], 'collection');
+        content.push(toggle);
+        this.showCollectionDialog(`${collection.icon} ${collection.name}`, content, 'collection');
     }
 
     /**
@@ -1012,25 +1820,45 @@ export class NovaApp {
     }
 
     /**
-     * Gets the stored provider configuration from session storage
-     * @returns {Promise<{provider: string, apiKey: string|undefined, baseURL: string, model: string}>}
+     * Loads the active provider and all stored per-provider configs from session storage
+     * @returns {Promise<{provider: string, apiKey: string|undefined, baseURL: string, model: string, configs: Record<string, {apiKey?: string, baseURL?: string, model?: string}>}>}
      */
-    async getProviderConfig() {
+    async loadProviderState() {
         const result = await browser.storage.session.get(['aiProvider', 'providerConfigs', 'perplexityAPIKey']);
-        const provider = typeof result?.aiProvider === 'string' && result.aiProvider.trim()
+        const rawProvider = typeof result?.aiProvider === 'string' && result.aiProvider.trim()
             ? result.aiProvider.trim().toLowerCase()
             : DEFAULT_AI_PROVIDER;
-        const configs = result?.providerConfigs && typeof result.providerConfigs === 'object'
+        const provider = Object.prototype.hasOwnProperty.call(AI_PROVIDERS, rawProvider)
+            ? rawProvider
+            : DEFAULT_AI_PROVIDER;
+        const rawConfigs = result?.providerConfigs && typeof result.providerConfigs === 'object'
             ? result.providerConfigs
             : {};
+        const configs = { ...rawConfigs };
+        if (result?.perplexityAPIKey && !configs[DEFAULT_AI_PROVIDER]?.apiKey) {
+            configs[DEFAULT_AI_PROVIDER] = {
+                ...(configs[DEFAULT_AI_PROVIDER] || {}),
+                apiKey: result.perplexityAPIKey
+            };
+        }
         const entry = configs[provider] && typeof configs[provider] === 'object' ? configs[provider] : {};
         const apiKey = entry.apiKey || (provider === DEFAULT_AI_PROVIDER ? result?.perplexityAPIKey : undefined);
         return {
             provider,
             apiKey,
             baseURL: typeof entry.baseURL === 'string' ? entry.baseURL : '',
-            model: typeof entry.model === 'string' ? entry.model : ''
+            model: typeof entry.model === 'string' ? entry.model : '',
+            configs
         };
+    }
+
+    /**
+     * Gets the stored provider configuration from session storage
+     * @returns {Promise<{provider: string, apiKey: string|undefined, baseURL: string, model: string}>}
+     */
+    async getProviderConfig() {
+        const { provider, apiKey, baseURL, model } = await this.loadProviderState();
+        return { provider, apiKey, baseURL, model };
     }
 
     /**
@@ -1047,10 +1875,65 @@ export class NovaApp {
      * @returns {Promise<void>}
      */
     async checkAPIKey() {
-        const { perplexityAPIKey, apiKeyPromptDismissed } =
-            await browser.storage.session.get(['perplexityAPIKey', 'apiKeyPromptDismissed']);
-        if (!perplexityAPIKey && !apiKeyPromptDismissed) {
+        const [config, { apiKeyPromptDismissed }] = await Promise.all([
+            this.getProviderConfig(),
+            browser.storage.session.get(['apiKeyPromptDismissed'])
+        ]);
+        if (!config.apiKey && !apiKeyPromptDismissed) {
             this.showAPIKeyPrompt();
+        }
+    }
+
+    /**
+     * Syncs API key setup dialog labels and fields for a given provider
+     * @param {string} providerId
+     * @returns {void}
+     */
+    syncProviderDialogFields(providerId) {
+        const meta = AI_PROVIDERS[providerId] || AI_PROVIDERS.perplexity;
+        const providerSelect = document.getElementById('providerSelect');
+        const baseUrlLabel = document.getElementById('providerBaseUrlLabel');
+        const baseUrlInput = document.getElementById('providerBaseUrlInput');
+        const modelInput = document.getElementById('providerModelInput');
+        const apiKeyFieldLabel = document.getElementById('apiKeyFieldLabel');
+        const apiKeyInput = document.getElementById('apiKeyInput');
+        const signupLink = document.getElementById('providerSignupLink');
+        const problem = document.getElementById('apiKeyProblem');
+        const saved = this.providerConfigs?.[meta.id] || {};
+
+        if (providerSelect && providerSelect.value !== meta.id) {
+            providerSelect.value = meta.id;
+        }
+        if (baseUrlLabel) {
+            baseUrlLabel.style.display = meta.id === 'custom' ? 'flex' : 'none';
+        }
+        if (baseUrlInput) {
+            baseUrlInput.value = typeof saved.baseURL === 'string' ? saved.baseURL : '';
+        }
+        if (modelInput) {
+            modelInput.placeholder = meta.defaultModel
+                ? `Model (optional, default: ${meta.defaultModel})`
+                : 'Model name (required)';
+            modelInput.value = typeof saved.model === 'string' ? saved.model : '';
+        }
+        if (apiKeyFieldLabel) {
+            apiKeyFieldLabel.textContent = `${meta.name} API key`;
+        }
+        if (apiKeyInput) {
+            apiKeyInput.placeholder = `Enter your ${meta.name} API key`;
+            apiKeyInput.value = typeof saved.apiKey === 'string' ? saved.apiKey : '';
+        }
+        if (signupLink) {
+            if (meta.signupURL) {
+                signupLink.href = meta.signupURL;
+                signupLink.textContent = `Get your ${meta.name} API key`;
+                signupLink.style.display = 'inline-block';
+            } else {
+                signupLink.style.display = 'none';
+            }
+        }
+        if (problem) {
+            problem.textContent = '';
         }
     }
 
@@ -1059,6 +1942,7 @@ export class NovaApp {
      * @returns {void}
      */
     showAPIKeyPrompt() {
+        this.syncProviderDialogFields(this.getActiveProviderId());
         openDialog(document.getElementById('apiKeyDialog'));
     }
 
@@ -1069,43 +1953,14 @@ export class NovaApp {
     attachAPIKeyListeners() {
         const dialog = document.getElementById('apiKeyDialog');
         const providerSelect = document.getElementById('providerSelect');
-        const baseUrlLabel = document.getElementById('providerBaseUrlLabel');
         const baseUrlInput = document.getElementById('providerBaseUrlInput');
         const modelInput = document.getElementById('providerModelInput');
-        const apiKeyFieldLabel = document.getElementById('apiKeyFieldLabel');
         const apiKeyInput = document.getElementById('apiKeyInput');
-        const signupLink = document.getElementById('providerSignupLink');
         const problem = document.getElementById('apiKeyProblem');
 
         if (providerSelect) {
             providerSelect.addEventListener('change', () => {
-                const meta = AI_PROVIDERS[providerSelect.value] || AI_PROVIDERS.perplexity;
-                if (baseUrlLabel) {
-                    baseUrlLabel.style.display = meta.id === 'custom' ? 'flex' : 'none';
-                }
-                if (modelInput) {
-                    modelInput.placeholder = meta.defaultModel
-                        ? `Model (optional, default: ${meta.defaultModel})`
-                        : 'Model name (required)';
-                }
-                if (apiKeyFieldLabel) {
-                    apiKeyFieldLabel.textContent = `${meta.name} API key`;
-                }
-                if (apiKeyInput) {
-                    apiKeyInput.placeholder = `Enter your ${meta.name} API key`;
-                }
-                if (signupLink) {
-                    if (meta.signupURL) {
-                        signupLink.href = meta.signupURL;
-                        signupLink.textContent = `Get your ${meta.name} API key`;
-                        signupLink.style.display = 'inline-block';
-                    } else {
-                        signupLink.style.display = 'none';
-                    }
-                }
-                if (problem) {
-                    problem.textContent = '';
-                }
+                this.syncProviderDialogFields(providerSelect.value);
             });
         }
 
@@ -1153,7 +2008,21 @@ export class NovaApp {
         // Read it again: the popup may have cleared it since this page opened
         const { searchHistory = [] } = await browser.storage.local.get(['searchHistory']);
         const others = searchHistory.filter(saved => saved !== query);
-        await browser.storage.local.set({ searchHistory: [query, ...others].slice(0, 10) });
+        const nextHistory = [query, ...others].slice(0, 10);
+        await browser.storage.local.set({ searchHistory: nextHistory });
+        this.searchHistory = nextHistory;
+        const filterContainer = document.getElementById('historyFilterContainer');
+        if (filterContainer && !document.getElementById('historyFilterInput')) {
+            filterContainer.innerHTML = this.renderHistoryFilter();
+            document.getElementById('historyFilterInput')?.addEventListener('input', (e) => {
+                this.setHistoryFilter(e.target.value);
+            });
+        }
+        const quickActions = document.getElementById('quickActions');
+        if (quickActions) {
+            quickActions.innerHTML = this.renderQuickActions();
+            this.attachQuickActionListeners();
+        }
     }
 
     /**
