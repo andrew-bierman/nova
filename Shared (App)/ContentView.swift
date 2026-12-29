@@ -487,32 +487,57 @@ struct NewCollectionView: View {
 // MARK: - Settings View
 struct SettingsView: View {
     @AppStorage("nova_default_mode") private var defaultMode = SearchMode.smart.rawValue
+    @State private var selectedProvider: AIProvider = .perplexity
     @State private var showAPIKey = false
     @State private var tempAPIKey = ""
+    @State private var tempBaseURL = ""
+    @State private var tempModel = ""
     @EnvironmentObject var viewModel: NovaViewModel
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
         Form {
-            Section("API Configuration") {
+            Section("AI Provider & API Configuration") {
+                Picker("Provider", selection: $selectedProvider) {
+                    ForEach(AIProvider.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+                .accessibilityIdentifier("nova-ai-provider")
+
                 HStack {
                     if showAPIKey {
-                        TextField("Enter API key", text: $tempAPIKey)
+                        TextField("Enter \(selectedProvider.displayName) API key", text: $tempAPIKey)
                             .textFieldStyle(.roundedBorder)
-                            .onAppear { tempAPIKey = KeychainHelper.load(forKey: "perplexityAPIKey") ?? "" }
+                            .accessibilityIdentifier("nova-api-key")
                     } else {
-                        SecureField("Enter API key", text: $tempAPIKey)
+                        SecureField("Enter \(selectedProvider.displayName) API key", text: $tempAPIKey)
                             .textFieldStyle(.roundedBorder)
-                            .onAppear { tempAPIKey = KeychainHelper.load(forKey: "perplexityAPIKey") ?? "" }
+                             .accessibilityIdentifier("nova-api-key")
                     }
                     Button(action: { showAPIKey.toggle() }) {
                         Image(systemName: showAPIKey ? "eye.slash" : "eye")
                     }
                     .buttonStyle(.plain)
                 }
+
+                if selectedProvider == .custom {
+                    TextField("Base URL (e.g. http://localhost:11434/v1)", text: $tempBaseURL)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                TextField(
+                    selectedProvider.defaultModel.isEmpty
+                        ? "Model name (required)"
+                        : "Model (optional, default: \(selectedProvider.defaultModel))",
+                    text: $tempModel
+                )
+                .textFieldStyle(.roundedBorder)
                 
-                Link("Get your API key →", destination: URL(string: "https://www.perplexity.ai/settings/api")!)
-                    .foregroundColor(.accentColor)
+                if let signupURL = selectedProvider.signupURL {
+                    Link("Get your \(selectedProvider.displayName) API key →", destination: signupURL)
+                        .foregroundColor(.accentColor)
+                }
             }
             
             Section("Search Preferences") {
@@ -533,15 +558,51 @@ struct SettingsView: View {
         }
         .padding()
         #if os(macOS)
-        .frame(width: 450, height: 300)
+        .frame(width: 450, height: 380)
         #endif
         .navigationTitle("Settings")
+        .onAppear {
+            loadActiveProviderConfig()
+        }
+        .onChange(of: selectedProvider) { newProvider in
+            UserDefaults.standard.set(newProvider.rawValue, forKey: AIProviderConfig.activeProviderDefaultsKey)
+            loadFields(for: newProvider)
+        }
         .onChange(of: defaultMode) { newValue in
             viewModel.applyDefaultMode(newValue)
         }
-        .onChange(of: tempAPIKey) { newValue in
-            KeychainHelper.save(newValue, forKey: "perplexityAPIKey")
+        .onChange(of: tempAPIKey) { _ in
+            saveActiveProviderConfig()
         }
+        .onChange(of: tempBaseURL) { _ in
+            saveActiveProviderConfig()
+        }
+        .onChange(of: tempModel) { _ in
+            saveActiveProviderConfig()
+        }
+    }
+
+    private func loadActiveProviderConfig() {
+        let active = AIProviderConfig.loadActive()
+        selectedProvider = active.provider
+        tempAPIKey = active.apiKey
+        tempBaseURL = active.baseURL
+        tempModel = active.model
+    }
+
+    private func loadFields(for provider: AIProvider) {
+        tempAPIKey = KeychainHelper.load(forKey: provider.keychainKey) ?? ""
+        tempBaseURL = UserDefaults.standard.string(forKey: AIProviderConfig.baseURLDefaultsKey(for: provider)) ?? ""
+        tempModel = UserDefaults.standard.string(forKey: AIProviderConfig.modelDefaultsKey(for: provider)) ?? ""
+    }
+
+    private func saveActiveProviderConfig() {
+        AIProviderConfig.saveActive(AIProviderConfig(
+            provider: selectedProvider,
+            apiKey: tempAPIKey,
+            baseURL: tempBaseURL,
+            model: tempModel
+        ))
     }
 }
 

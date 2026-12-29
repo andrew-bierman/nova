@@ -465,4 +465,130 @@ final class SearchServiceTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Multi-Provider AI Search
+
+    func testAISearchSupportsOpenAIProvider() async throws {
+        let fixture = Data("""
+        {"choices":[{"message":{"content":"OpenAI answer"}}]}
+        """.utf8)
+        let search = SearchService(loadConfig: {
+            AIProviderConfig(provider: .openai, apiKey: "sk-openai-test", model: "gpt-4o-mini")
+        }) { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://api.openai.com/v1/chat/completions")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-openai-test")
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (fixture, response)
+        }
+
+        let result = try await search.search(query: "Explain Swift actors", mode: .ai)
+        XCTAssertEqual(result.answer, "OpenAI answer")
+        XCTAssertTrue(result.sources.isEmpty)
+    }
+
+    func testAISearchSupportsAnthropicProvider() async throws {
+        let fixture = Data("""
+        {"content":[{"type":"text","text":"Claude "},{"type":"tool_use","id":"1"},{"type":"text","text":"answer"}]}
+        """.utf8)
+        let search = SearchService(loadConfig: {
+            AIProviderConfig(provider: .anthropic, apiKey: "sk-ant-test")
+        }) { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://api.anthropic.com/v1/messages")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "sk-ant-test")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "anthropic-version"), "2023-06-01")
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (fixture, response)
+        }
+
+        let result = try await search.search(query: "Explain SwiftUI", mode: .ai)
+        XCTAssertEqual(result.answer, "Claude answer")
+    }
+
+    func testAISearchSupportsGoogleGeminiAndFiltersGroundingSources() async throws {
+        let fixture = Data("""
+        {"candidates":[{"content":{"parts":[{"text":"Gemini answer"}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://swift.org"}},{"web":{"uri":"javascript:alert(1)"}}]}}]}
+        """.utf8)
+        let search = SearchService(loadConfig: {
+            AIProviderConfig(provider: .google, apiKey: "AIza-test")
+        }) { request in
+            XCTAssertEqual(
+                request.url?.absoluteString,
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+            )
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), "AIza-test")
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (fixture, response)
+        }
+
+        let result = try await search.search(query: "What is Swift 6?", mode: .ai)
+        XCTAssertEqual(result.answer, "Gemini answer")
+        XCTAssertEqual(result.sources.map(\.url.absoluteString), ["https://swift.org"])
+    }
+
+    func testAISearchSupportsOpenRouterAndCustomProviders() async throws {
+        let fixture = Data("""
+        {"choices":[{"message":{"content":"Custom answer"}}],"citations":["https://example.com/doc","file:///etc/passwd"]}
+        """.utf8)
+        let search = SearchService(loadConfig: {
+            AIProviderConfig(
+                provider: .custom,
+                apiKey: "ollama",
+                baseURL: "http://localhost:11434/v1/",
+                model: "llama3.2"
+            )
+        }) { request in
+            XCTAssertEqual(request.url?.absoluteString, "http://localhost:11434/v1/chat/completions")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer ollama")
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (fixture, response)
+        }
+
+        let result = try await search.search(query: "Hello", mode: .ai)
+        XCTAssertEqual(result.answer, "Custom answer")
+        XCTAssertEqual(result.sources.map(\.url.absoluteString), ["https://example.com/doc"])
+    }
+
+    func testAISearchRejectsInvalidCustomProviderConfiguration() async {
+        let invalidURLSearch = SearchService(loadConfig: {
+            AIProviderConfig(provider: .custom, apiKey: "k", baseURL: "javascript:alert(1)", model: "m")
+        }) { _ in
+            XCTFail("Must not send request for invalid base URL")
+            throw URLError(.badURL)
+        }
+        do {
+            _ = try await invalidURLSearch.search(query: "test", mode: .ai)
+            XCTFail("Expected invalidConfiguration error")
+        } catch let error as SearchService.SearchError {
+            if case .invalidConfiguration = error {
+                // Expected
+            } else {
+                XCTFail("Expected .invalidConfiguration, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let missingModelSearch = SearchService(loadConfig: {
+            AIProviderConfig(provider: .custom, apiKey: "k", baseURL: "http://localhost:11434/v1", model: "")
+        }) { _ in
+            XCTFail("Must not send request without custom model")
+            throw URLError(.badURL)
+        }
+        do {
+            _ = try await missingModelSearch.search(query: "test", mode: .ai)
+            XCTFail("Expected invalidConfiguration error")
+        } catch let error as SearchService.SearchError {
+            if case .invalidConfiguration = error {
+                // Expected
+            } else {
+                XCTFail("Expected .invalidConfiguration, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }

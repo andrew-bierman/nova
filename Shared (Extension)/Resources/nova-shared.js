@@ -314,23 +314,295 @@ export function buildPrompt({ question = '', page = null }) {
         : `Please provide a concise summary of this webpage:\n\n${about.join('\n')}\n\nContent:\n${page.text.slice(0, 3000)}`;
 }
 
-export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {}) {
-    if (!apiKey) {
+export const AI_PROVIDERS = Object.freeze({
+    perplexity: Object.freeze({
+        id: 'perplexity',
+        name: 'Perplexity',
+        defaultBaseURL: 'https://api.perplexity.ai',
+        defaultModel: 'sonar',
+        signupURL: 'https://www.perplexity.ai/settings/api',
+        placeholder: 'pplx-...'
+    }),
+    openai: Object.freeze({
+        id: 'openai',
+        name: 'OpenAI',
+        defaultBaseURL: 'https://api.openai.com/v1',
+        defaultModel: 'gpt-4o-mini',
+        signupURL: 'https://platform.openai.com/api-keys',
+        placeholder: 'sk-...'
+    }),
+    anthropic: Object.freeze({
+        id: 'anthropic',
+        name: 'Anthropic',
+        defaultBaseURL: 'https://api.anthropic.com/v1',
+        defaultModel: 'claude-3-5-haiku-latest',
+        signupURL: 'https://console.anthropic.com/settings/keys',
+        placeholder: 'sk-ant-...'
+    }),
+    google: Object.freeze({
+        id: 'google',
+        name: 'Google Gemini',
+        defaultBaseURL: 'https://generativelanguage.googleapis.com/v1beta',
+        defaultModel: 'gemini-2.5-flash',
+        signupURL: 'https://aistudio.google.com/apikey',
+        placeholder: 'AIza...'
+    }),
+    openrouter: Object.freeze({
+        id: 'openrouter',
+        name: 'OpenRouter',
+        defaultBaseURL: 'https://openrouter.ai/api/v1',
+        defaultModel: 'openai/gpt-4o-mini',
+        signupURL: 'https://openrouter.ai/keys',
+        placeholder: 'sk-or-...'
+    }),
+    custom: Object.freeze({
+        id: 'custom',
+        name: 'Custom (OpenAI-compatible)',
+        defaultBaseURL: '',
+        defaultModel: '',
+        signupURL: '',
+        placeholder: 'Enter API key'
+    })
+});
+
+export const DEFAULT_AI_PROVIDER = 'perplexity';
+
+/**
+ * Normalizes and validates an AI provider configuration (or legacy API key string).
+ * @param {string|{provider?: string, apiKey?: string, baseURL?: string, model?: string}} input
+ * @param {{requireApiKey?: boolean}} [options]
+ * @returns {{provider: string, apiKey: string, baseURL: string, model: string, meta: typeof AI_PROVIDERS[keyof typeof AI_PROVIDERS]}}
+ */
+export function normalizeProviderConfig(input, { requireApiKey = true } = {}) {
+    const raw = typeof input === 'string'
+        ? { provider: DEFAULT_AI_PROVIDER, apiKey: input }
+        : (input && typeof input === 'object' ? input : {});
+
+    const providerId = typeof raw.provider === 'string' && raw.provider.trim()
+        ? raw.provider.trim().toLowerCase()
+        : DEFAULT_AI_PROVIDER;
+
+    const meta = Object.prototype.hasOwnProperty.call(AI_PROVIDERS, providerId)
+        ? AI_PROVIDERS[providerId]
+        : null;
+
+    if (!meta) {
+        const supported = Object.keys(AI_PROVIDERS).join(', ');
+        throw new Error(`Unsupported AI provider "${providerId}". Supported providers: ${supported}`);
+    }
+
+    const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '';
+    if (requireApiKey && !apiKey) {
         throw new Error('API key required for AI search');
     }
+
+    const rawBaseURL = typeof raw.baseURL === 'string' ? raw.baseURL.trim() : '';
+    let baseURL = meta.defaultBaseURL;
+    if (rawBaseURL) {
+        if (!isSafeHttpUrl(rawBaseURL)) {
+            throw new Error(`Invalid base URL for ${meta.name}: must be a valid http(s) URL`);
+        }
+        baseURL = rawBaseURL.replace(/\/+$/, '');
+    } else if (providerId === 'custom') {
+        throw new Error('Base URL is required for custom provider');
+    }
+
+    const rawModel = typeof raw.model === 'string' ? raw.model.trim() : '';
+    const model = rawModel || meta.defaultModel;
+    if (providerId === 'custom' && !model) {
+        throw new Error('Model name is required for custom provider');
+    }
+
+    return { provider: providerId, apiKey, baseURL, model, meta };
+}
+
+/**
+ * Builds the HTTP request URL, headers, and JSON body for a provider.
+ * @param {ReturnType<typeof normalizeProviderConfig>} config
+ * @param {{operation: 'search'|'summarize', systemPrompt?: string, userPrompt: string, maxTokens?: number}} params
+ * @returns {{url: string, headers: Record<string, string>, body: string}}
+ */
+export function buildProviderRequest(config, { operation, systemPrompt, userPrompt, maxTokens }) {
+    const { provider, apiKey, baseURL, model } = config;
+    const defaultSystem = operation === 'summarize'
+        ? 'You are a helpful assistant that summarizes web content concisely. Keep summaries under 200 words.'
+        : 'You are Nova, a concise and accurate AI search assistant. Answer clearly using Markdown.';
+    const system = systemPrompt || defaultSystem;
+    const tokens = maxTokens || (operation === 'summarize' ? 512 : 1024);
+
+    if (provider === 'perplexity' && operation === 'search') {
+        return {
+            url: `${baseURL}/v1/agent`,
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${apiKey}`
+            },
+            body: JSON.stringify({ effort: 'fast', input: userPrompt })
+        };
+    }
+
+    if (provider === 'anthropic') {
+        return {
+            url: `${baseURL}/messages`,
+            headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': apiKey,
+                'anthropic-version': '2023-06-01'
+            },
+            body: JSON.stringify({
+                model,
+                max_tokens: tokens,
+                system,
+                messages: [{ role: 'user', content: userPrompt }]
+            })
+        };
+    }
+
+    if (provider === 'google') {
+        return {
+            url: `${baseURL}/models/${encodeURIComponent(model)}:generateContent`,
+            headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': apiKey
+            },
+            body: JSON.stringify({
+                systemInstruction: { parts: [{ text: system }] },
+                contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+                generationConfig: {
+                    temperature: 0.2,
+                    maxOutputTokens: tokens
+                }
+            })
+        };
+    }
+
+    const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`
+    };
+    if (provider === 'openrouter') {
+        headers['X-Title'] = 'Nova';
+    }
+
+    return {
+        url: `${baseURL}/chat/completions`,
+        headers,
+        body: JSON.stringify({
+            model,
+            messages: [
+                { role: 'system', content: system },
+                { role: 'user', content: userPrompt }
+            ],
+            temperature: 0.2,
+            max_tokens: tokens
+        })
+    };
+}
+
+/**
+ * Extracts answer text and safe HTTP(S) source URLs from a provider JSON payload.
+ * @param {string} provider
+ * @param {'search'|'summarize'} operation
+ * @param {any} data
+ * @returns {{answer: string, sources: string[]}}
+ */
+export function parseProviderResponse(provider, operation, data) {
+    if (provider === 'perplexity' && operation === 'search') {
+        if (!Array.isArray(data?.output)) {
+            throw new Error('Invalid API response format');
+        }
+        const text = [];
+        const sources = [];
+        for (const item of data.output) {
+            if (item?.type === 'message' && item.role === 'assistant' && Array.isArray(item.content)) {
+                for (const part of item.content) {
+                    if (part?.type === 'output_text' && typeof part.text === 'string') {
+                        text.push(part.text);
+                    }
+                }
+            }
+            if (item?.type === 'search_results' && Array.isArray(item.results)) {
+                for (const result of item.results) {
+                    if (isSafeHttpUrl(result?.url)) {
+                        sources.push(result.url);
+                    }
+                }
+            }
+        }
+        const answer = text.join('');
+        if (!answer.trim()) {
+            throw new Error('Invalid API response format');
+        }
+        return { answer, sources };
+    }
+
+    if (provider === 'anthropic') {
+        if (!Array.isArray(data?.content)) {
+            throw new Error('Invalid API response format');
+        }
+        const answer = data.content
+            .filter(part => part?.type === 'text' && typeof part.text === 'string')
+            .map(part => part.text)
+            .join('');
+        if (!answer.trim()) {
+            throw new Error('Invalid API response format');
+        }
+        return { answer, sources: [] };
+    }
+
+    if (provider === 'google') {
+        const candidate = Array.isArray(data?.candidates) ? data.candidates[0] : null;
+        const parts = candidate?.content?.parts;
+        if (!Array.isArray(parts)) {
+            throw new Error('Invalid API response format');
+        }
+        const answer = parts
+            .filter(part => typeof part?.text === 'string')
+            .map(part => part.text)
+            .join('');
+        if (!answer.trim()) {
+            throw new Error('Invalid API response format');
+        }
+        const sources = [];
+        const chunks = candidate?.groundingMetadata?.groundingChunks;
+        if (Array.isArray(chunks)) {
+            for (const chunk of chunks) {
+                const uri = chunk?.web?.uri;
+                if (isSafeHttpUrl(uri)) {
+                    sources.push(uri);
+                }
+            }
+        }
+        return { answer, sources };
+    }
+
+    // OpenAI-compatible (/chat/completions): perplexity summarize, openai, openrouter, custom
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string' || !content.trim()) {
+        throw new Error('Invalid API response format');
+    }
+    const sources = Array.isArray(data?.citations)
+        ? data.citations.filter(url => isSafeHttpUrl(url))
+        : [];
+    return { answer: content, sources };
+}
+
+export async function requestAISearch(query, apiKeyOrConfig, { timeoutMs = 30000 } = {}) {
+    const config = normalizeProviderConfig(apiKeyOrConfig, { requireApiKey: true });
+    const req = buildProviderRequest(config, {
+        operation: 'search',
+        userPrompt: query
+    });
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     let data;
     try {
-        const response = await fetch('https://api.perplexity.ai/v1/agent', {
+        const response = await fetch(req.url, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${apiKey}`
-            },
-            body: JSON.stringify({ effort: 'fast', input: query }),
+            headers: req.headers,
+            body: req.body,
             signal: controller.signal
         });
 
@@ -338,11 +610,14 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
             if (response.status === 401) {
                 throw new Error('Invalid or expired API key (401)');
             }
+            if (response.status === 403) {
+                throw new Error('Access denied (403)');
+            }
             if (response.status === 429) {
                 throw new Error('Rate limit exceeded. Please try again later (429)');
             }
             if (response.status >= 500 && response.status < 600) {
-                throw new Error(`Perplexity service unavailable (${response.status})`);
+                throw new Error(`${config.meta.name} service unavailable (${response.status})`);
             }
             throw new Error(`API request failed: ${response.status}`);
         }
@@ -361,40 +636,7 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
         clearTimeout(timeoutId);
     }
 
-    if (!Array.isArray(data?.output)) {
-        throw new Error('Invalid API response format');
-    }
-
-    const text = [];
-    const sources = [];
-    for (const item of data.output) {
-        if (item?.type === 'message' && item.role === 'assistant' && Array.isArray(item.content)) {
-            for (const part of item.content) {
-                if (part?.type === 'output_text' && typeof part.text === 'string') {
-                    text.push(part.text);
-                }
-            }
-        }
-        if (item?.type === 'search_results' && Array.isArray(item.results)) {
-            for (const result of item.results) {
-                if (typeof result?.url !== 'string') continue;
-                try {
-                    const { protocol, hostname } = new URL(result.url);
-                    if (hostname && (protocol === 'https:' || protocol === 'http:')) {
-                        sources.push(result.url);
-                    }
-                } catch {
-                    // Ignore invalid source URLs.
-                }
-            }
-        }
-    }
-
-    const answer = text.join('');
-    if (!answer.trim()) {
-        throw new Error('Invalid API response format');
-    }
-    return { answer, sources };
+    return parseProviderResponse(config.provider, 'search', data);
 }
 
 /**

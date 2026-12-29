@@ -7,7 +7,10 @@ import AppKit
 
 struct SettingsView: View {
     @StateObject private var apiService = APIService.shared
+    @State private var selectedProvider: AIProvider = .perplexity
     @State private var apiKey: String = ""
+    @State private var baseURL: String = ""
+    @State private var model: String = ""
     @State private var showAPIKey = false
     @State private var keySaved = false
     @AppStorage("appTheme") private var isDarkMode = true
@@ -33,7 +36,15 @@ struct SettingsView: View {
         #endif
         .background(settingsBackgroundColor)
         .onAppear {
+            selectedProvider = apiService.provider
             apiKey = apiService.apiKey
+            baseURL = apiService.baseURL
+            model = apiService.model
+        }
+        .onChange(of: selectedProvider) { newProvider in
+            apiKey = KeychainHelper.load(forKey: newProvider.keychainKey) ?? ""
+            baseURL = UserDefaults.standard.string(forKey: "nova_ai_base_url_\(newProvider.rawValue)") ?? ""
+            model = UserDefaults.standard.string(forKey: "nova_ai_model_\(newProvider.rawValue)") ?? ""
         }
     }
     
@@ -65,7 +76,14 @@ struct SettingsView: View {
                 .font(.system(size: 14, weight: .semibold))
             
             VStack(alignment: .leading, spacing: 8) {
-                Text("Perplexity API Key")
+                Picker("AI Provider", selection: $selectedProvider) {
+                    ForEach(AIProvider.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Text("\(selectedProvider.displayName) API Key")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
                 
@@ -92,25 +110,40 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(apiKey.isEmpty)
+                    .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+
+                if selectedProvider == .custom {
+                    TextField("Base URL (e.g. http://localhost:11434/v1)", text: $baseURL)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                TextField(
+                    selectedProvider.defaultModel.isEmpty
+                        ? "Model name (required)"
+                        : "Model (optional, default: \(selectedProvider.defaultModel))",
+                    text: $model
+                )
+                .textFieldStyle(.roundedBorder)
                 
                 if keySaved {
                     HStack {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 12))
                             .foregroundColor(.green)
-                        Text("API key saved successfully")
+                        Text("API configuration saved")
                             .font(.system(size: 11))
                             .foregroundColor(.green)
                     }
                     .transition(.opacity)
                 }
                 
-                Link("Get your API key from Perplexity", 
-                     destination: URL(string: "https://www.perplexity.ai/settings/api")!)
-                    .font(.system(size: 11))
-                    .foregroundColor(.accentColor)
+                if let signupURL = selectedProvider.signupURL {
+                    Link("Get your API key from \(selectedProvider.displayName)",
+                         destination: signupURL)
+                        .font(.system(size: 11))
+                        .foregroundColor(.accentColor)
+                }
             }
             .padding()
             .background(settingsSecondaryBackgroundColor)
@@ -201,7 +234,7 @@ struct SettingsView: View {
     }
     
     func saveAPIKey() {
-        apiService.saveAPIKey(apiKey)
+        apiService.saveConfiguration(provider: selectedProvider, apiKey: apiKey, baseURL: baseURL, model: model)
         withAnimation {
             keySaved = true
         }
