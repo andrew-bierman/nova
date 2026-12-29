@@ -26,8 +26,8 @@ Before adding WidgetKit, App Intents, Spotlight, or Share Extension targets, Nov
 
 ## 2. WidgetKit Extensions (`NovaWidgetsExtension`)
 
-**Bundle IDs:** `andrewbierman.nova.Widgets` (macOS & iOS/iPadOS)  
-**Shared dependencies:** `PageSummary`, `StorageService`, `SearchMode`, `AppIntents`
+- **Bundle IDs:** `andrewbierman.nova.Widgets` (macOS & iOS/iPadOS)
+- **Shared dependencies:** `PageSummary`, `StorageService`, `SearchMode`, `AppIntents`
 
 ### 2.1 Saved Summaries Glance Widget (`NovaSavedSummariesWidget`)
 

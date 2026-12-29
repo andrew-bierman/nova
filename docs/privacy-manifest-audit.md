@@ -1,8 +1,8 @@
 # Nova Privacy Manifest (`PrivacyInfo.xcprivacy`) & Required-Reason API Audit
 
-**Audited targets:** `Nova (macOS)` (`andrewbierman.nova`), `Nova Extension (macOS)` (`andrewbierman.nova.Extension`), `Nova (iOS)` (`andrewbierman.nova`), `Nova Extension (iOS)` (`andrewbierman.nova.Extension`)  
-**Audited baseline:** `origin/main` (`Shared (App)/`, `Shared (Extension)/`, `macOS (App)/`, `macOS (Extension)/`, `iOS (App)/`, `iOS (Extension)/`, `PRIVACY_POLICY.md`)  
-**Ready-to-wire manifest template:** [`docs/PrivacyInfo.xcprivacy.template`](PrivacyInfo.xcprivacy.template)
+- **Audited targets:** `Nova (macOS)` (`andrewbierman.nova`), `Nova Extension (macOS)` (`andrewbierman.nova.Extension`), `Nova (iOS)` (`andrewbierman.nova`), `Nova Extension (iOS)` (`andrewbierman.nova.Extension`)
+- **Audited baseline:** `origin/main` (`Shared (App)/`, `Shared (Extension)/`, `macOS (App)/`, `macOS (Extension)/`, `iOS (App)/`, `iOS (Extension)/`, `PRIVACY_POLICY.md`)
+- **Ready-to-wire manifest template:** [`docs/PrivacyInfo.xcprivacy.template`](PrivacyInfo.xcprivacy.template)
 
 ---
 
