@@ -208,6 +208,10 @@ final class NovaAppUXTests: XCTestCase {
         XCTAssertTrue(model.isLoading)
         XCTAssertTrue(model.handleEscape())
         XCTAssertFalse(model.isLoading)
+
+        // The next one clears the query, and then there is nothing left to do
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertEqual(model.searchQuery, "")
         XCTAssertFalse(model.handleEscape())
     }
 }
