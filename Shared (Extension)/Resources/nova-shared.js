@@ -191,14 +191,14 @@ export class NovaSearch {
         
         // Check for search operators (indicates web search intent)
         const searchOperators = [
-            /site:/i,
-            /filetype:/i,
-            /inurl:/i,
-            /intitle:/i,
+            /\bsite:/i,
+            /\bfiletype:/i,
+            /\binurl:/i,
+            /\bintitle:/i,
             /".*"/  // Quoted search
         ];
         
-        if (searchOperators.some(pattern => pattern.test(query))) {
+        if (searchOperators.some(pattern => pattern.test(trimmedQuery))) {
             return 'web';
         }
         
@@ -209,7 +209,7 @@ export class NovaSearch {
             /\b(explain|describe|tell me|help|guide|tutorial|definition|meaning)\b/i
         ];
         
-        if (questionPatterns.some(pattern => pattern.test(query))) {
+        if (questionPatterns.some(pattern => pattern.test(trimmedQuery))) {
             return 'ai';
         }
         
@@ -245,10 +245,10 @@ export class NovaSearch {
                 };
                 
             case 'ai':
-                return { type: 'ai', query };
+                return { type: 'ai', query: query.trim() };
                 
             default:
-                return { type: 'ai', query };
+                return { type: 'ai', query: query.trim() };
         }
     }
 
@@ -512,7 +512,7 @@ export function parseProviderResponse(provider, operation, data) {
             throw new Error('Invalid API response format');
         }
         const text = [];
-        const sources = [];
+        const sources = new Set();
         for (const item of data.output) {
             if (item?.type === 'message' && item.role === 'assistant' && Array.isArray(item.content)) {
                 for (const part of item.content) {
@@ -524,7 +524,7 @@ export function parseProviderResponse(provider, operation, data) {
             if (item?.type === 'search_results' && Array.isArray(item.results)) {
                 for (const result of item.results) {
                     if (isSafeHttpUrl(result?.url)) {
-                        sources.push(result.url);
+                        sources.add(result.url);
                     }
                 }
             }
@@ -533,7 +533,7 @@ export function parseProviderResponse(provider, operation, data) {
         if (!answer.trim()) {
             throw new Error('Invalid API response format');
         }
-        return { answer, sources };
+        return { answer, sources: [...sources] };
     }
 
     if (provider === 'anthropic') {
@@ -563,17 +563,17 @@ export function parseProviderResponse(provider, operation, data) {
         if (!answer.trim()) {
             throw new Error('Invalid API response format');
         }
-        const sources = [];
+        const sources = new Set();
         const chunks = candidate?.groundingMetadata?.groundingChunks;
         if (Array.isArray(chunks)) {
             for (const chunk of chunks) {
                 const uri = chunk?.web?.uri;
                 if (isSafeHttpUrl(uri)) {
-                    sources.push(uri);
+                    sources.add(uri);
                 }
             }
         }
-        return { answer, sources };
+        return { answer, sources: [...sources] };
     }
 
     // OpenAI-compatible (/chat/completions): perplexity summarize, openai, openrouter, custom
@@ -582,16 +582,20 @@ export function parseProviderResponse(provider, operation, data) {
         throw new Error('Invalid API response format');
     }
     const sources = Array.isArray(data?.citations)
-        ? data.citations.filter(url => isSafeHttpUrl(url))
+        ? [...new Set(data.citations.filter(url => isSafeHttpUrl(url)))]
         : [];
     return { answer: content, sources };
 }
 
 export async function requestAISearch(query, apiKeyOrConfig, { timeoutMs = 30000 } = {}) {
     const config = normalizeProviderConfig(apiKeyOrConfig, { requireApiKey: true });
+    const trimmedQuery = typeof query === 'string' ? query.trim() : '';
+    if (!trimmedQuery) {
+        throw new Error('Search query is required');
+    }
     const req = buildProviderRequest(config, {
         operation: 'search',
-        userPrompt: query
+        userPrompt: trimmedQuery
     });
 
     const controller = new AbortController();
@@ -904,7 +908,6 @@ export class NovaStorage {
         return serialized(async () => {
             const visited = await this.getFrequentlyVisited();
             const existing = visited.find(v => v.url === url);
-        
             if (existing) {
                 existing.visits = (existing.visits || 0) + 1;
                 existing.lastVisit = new Date().toISOString();
@@ -917,12 +920,12 @@ export class NovaStorage {
                     lastVisit: new Date().toISOString()
                 });
             }
-        
+
             // Keep only top 20 most visited
             visited.sort((a, b) =>
                 (b.visits - a.visits) || String(b.lastVisit).localeCompare(String(a.lastVisit)));
             const topVisited = visited.slice(0, 20);
-        
+
             await browser.storage.local.set({ frequentlyVisited: topVisited });
             return topVisited;
         });

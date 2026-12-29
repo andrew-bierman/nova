@@ -191,6 +191,58 @@ describe('NovaSearch', () => {
         assert.equal(search.determineSearchType('open example', 'smart'), 'web');
     });
 
+    it('ignores surrounding whitespace when routing smart queries', async () => {
+        for (const [padded, expected] of [
+            [' weather', 'web'],
+            ['weather ', 'web'],
+            ['weather\u00a0', 'web'],
+            ['  rain tomorrow?  ', 'ai'],
+            ['  how does this work  ', 'ai']
+        ]) {
+            assert.equal(search.determineSearchType(padded, 'smart'), expected, `expected ${expected} for ${JSON.stringify(padded)}`);
+        }
+        assert.deepEqual(await search.performSearch('  weather ', 'smart'), {
+            type: 'search',
+            url: 'https://www.google.com/search?q=weather'
+        });
+        assert.deepEqual(await search.performSearch('  what is swift?  ', 'smart'), {
+            type: 'ai',
+            query: 'what is swift?'
+        });
+    });
+
+    it('only treats search operators as operators at a word boundary', () => {
+        for (const q of ['best website: examples', 'my hairsite: yes', 'a prefilterfiletype:pdf b']) {
+            assert.equal(search.determineSearchType(q, 'smart'), 'ai', `expected ai for ${q}`);
+        }
+        for (const q of ['swiftui site:apple.com', 'manual filetype:pdf', 'docs inurl:nova', 'guide intitle:safari']) {
+            assert.equal(search.determineSearchType(q, 'smart'), 'web', `expected web for ${q}`);
+        }
+    });
+
+    it('sends a trimmed query, rejects blank queries, and de-duplicates sources in requestAISearch', async t => {
+        const bodies = [];
+        t.mock.method(globalThis, 'fetch', async (_url, init) => {
+            bodies.push(JSON.parse(init.body));
+            return Response.json({
+                output: [
+                    { type: 'search_results', results: [{ url: 'https://a.example/x' }, { url: 'https://a.example/x' }] },
+                    { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] },
+                    { type: 'search_results', results: [{ url: 'https://a.example/x' }, { url: 'https://b.example/' }] }
+                ]
+            });
+        });
+
+        const result = await requestAISearch('  padded query \n', 'synthetic-key');
+        assert.equal(bodies[0].input, 'padded query');
+        assert.deepEqual(result.sources, ['https://a.example/x', 'https://b.example/']);
+
+        for (const blank of ['', '   ', undefined, null, 42]) {
+            await assert.rejects(requestAISearch(blank, 'synthetic-key'), /Search query is required/);
+        }
+        assert.equal(bodies.length, 1, 'blank queries must not reach the provider');
+    });
+
     it('filters non-http(s) and malformed source URLs from requestAISearch responses', async t => {
         t.mock.method(globalThis, 'fetch', async () => Response.json({
             output: [

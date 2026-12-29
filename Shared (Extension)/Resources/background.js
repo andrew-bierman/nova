@@ -465,7 +465,7 @@ async function handleSearch(question, page) {
 
         return await requestAISearch(buildPrompt({ question, page }), stored);
     } catch (error) {
-        return { error: error.message };
+        return { error: formatErrorMessage(error, 'Search failed') };
     }
 }
 

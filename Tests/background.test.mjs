@@ -220,6 +220,38 @@ describe('background.js message handlers', () => {
         assert.deepEqual(result, { error: 'Summarization request timed out' });
     });
 
+    it('handleSummarization reports malformed provider payloads instead of leaking TypeErrors or blank summaries', async t => {
+        sessionStore.perplexityAPIKey = 'synthetic-key';
+        for (const payload of [
+            null,
+            {},
+            { choices: [] },
+            { choices: [{}] },
+            { choices: [{ message: {} }] },
+            { choices: [{ message: { content: '   ' } }] },
+            { choices: [{ message: { content: 42 } }] }
+        ]) {
+            t.mock.method(globalThis, 'fetch', async () => ({ ok: true, status: 200, json: async () => payload }));
+            assert.deepEqual(
+                await handleSummarization({ title: 'Doc', content: 'Body' }),
+                { error: 'Invalid API response format' },
+                `payload ${JSON.stringify(payload)}`
+            );
+            globalThis.fetch.mock.restore();
+        }
+    });
+
+    it('search and askAI report non-Error failures with a message', async t => {
+        sessionStore.perplexityAPIKey = 'synthetic-key';
+        t.mock.method(globalThis, 'fetch', async () => { throw 'socket closed'; });
+        for (const action of ['search', 'askAI']) {
+            assert.deepEqual(await dispatch({ action, query: 'hello there' }), { error: 'socket closed' });
+        }
+        globalThis.fetch.mock.restore();
+        t.mock.method(globalThis, 'fetch', async () => { throw undefined; });
+        assert.deepEqual(await dispatch({ action: 'search', query: 'hello there' }), { error: 'Search failed' });
+    });
+
     it('rejects empty or non-string search queries without calling the provider', async t => {
         sessionStore.perplexityAPIKey = 'synthetic-key';
         const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ output: [] }));

@@ -426,8 +426,9 @@ export class NovaApp {
      * @param {string} query - The search query
      * @returns {Promise<void>}
      */
-    async performSearch(query) {
-        if (!query.trim() || this.isLoading) return;
+    async performSearch(rawQuery) {
+        const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
+        if (!query || this.isLoading) return;
         
         this.isLoading = true;
         this.showLoading();
