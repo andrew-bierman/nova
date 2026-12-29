@@ -30,7 +30,8 @@ function installBrowserApi({ manifest, baseUrl }) {
     const storageArea = (area) => ({
         get: (keys) => call('storage.get', area, keys ?? null),
         set: (items) => call('storage.set', area, items),
-        remove: (keys) => call('storage.remove', area, keys)
+        remove: (keys) => call('storage.remove', area, keys),
+        clear: () => call('storage.clear', area)
     });
 
     window.__novaTestEvents = { tabsCreated: [], tabMessages: [], runtimeMessages: [] };
@@ -62,7 +63,11 @@ function installBrowserApi({ manifest, baseUrl }) {
     };
 
     window.browser = {
-        storage: { local: storageArea('local'), session: storageArea('session') },
+        storage: {
+            local: storageArea('local'),
+            session: storageArea('session'),
+            onChanged: { addListener() {} }
+        },
         tabs: {
             query: () => call('tabs.query'),
             sendMessage(tabId, message) {
@@ -114,6 +119,9 @@ function createStorage(initial) {
         },
         remove(area, keys) {
             for (const name of [keys].flat()) delete areas[area][name];
+        },
+        clear(area) {
+            areas[area] = {};
         }
     };
 }
@@ -158,6 +166,7 @@ export async function loadExtension(context, options) {
         'storage.get': storage.get,
         'storage.set': storage.set,
         'storage.remove': storage.remove,
+        'storage.clear': storage.clear,
         'tabs.query': () => (activeTab ? [activeTab] : []),
         'tabs.sendMessage': (tabId, message) =>
             deliver(tabId === activeTab?.id ? tabPage : null, message, { id: 'nova' }),

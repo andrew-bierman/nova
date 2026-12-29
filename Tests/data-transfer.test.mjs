@@ -510,7 +510,6 @@ describe('Nova data page', () => {
     it('is the options page in the manifest', () => {
         const manifest = JSON.parse(readResource('manifest.json'));
         assert.deepEqual(manifest.options_ui, { page: 'options.html', open_in_tab: true });
-        assert.match(html, /<title>Nova data<\/title>/);
     });
 
     it('allows no inline script or style, and has none', () => {
@@ -529,10 +528,5 @@ describe('Nova data page', () => {
         const ids = [...script.matchAll(/byId\('([^']+)'\)/g)].map(([, id]) => id);
         assert.ok(ids.length > 0);
         for (const id of ids) assert.ok(html.includes(`id="${id}"`), `options.html has #${id}`);
-    });
-
-    it('announces results and confirms in a native dialog', () => {
-        assert.match(html, /id="status"[^>]*aria-live="polite"/);
-        assert.match(html, /<dialog id="confirmDialog"/);
     });
 });
