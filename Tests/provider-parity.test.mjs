@@ -17,6 +17,7 @@ const APP_SWIFT = 'Shared (App)/SearchService.swift';
 const EXTENSION_SWIFT = 'Shared (Extension)/Services/APIService.swift';
 const POPUP_HTML = 'Shared (Extension)/Resources/popup.html';
 const NEWTAB_HTML = 'Shared (Extension)/Resources/newtab.html';
+const MANIFEST = 'Shared (Extension)/Resources/manifest.json';
 
 const SWIFT_FILES = [APP_SWIFT, EXTENSION_SWIFT];
 const PROVIDER_IDS = Object.keys(AI_PROVIDERS);
@@ -270,5 +271,93 @@ describe('AI provider tables', () => {
             );
         }
         assertNoProblems(problems);
+    });
+});
+
+// --- Origins ---------------------------------------------------------------
+
+/** Providers with a fixed address. A custom provider's address is typed by the person. */
+const FIXED_PROVIDERS = Object.values(AI_PROVIDERS).filter(({ id }) => id !== 'custom');
+
+/**
+ * Whether a host pattern names this host, exactly or as `*.example.com`. A bare `*` does not
+ * count: `connect-src` ends in `https://*` for custom providers, so accepting it would let any
+ * provider through and this check would stop comparing anything.
+ */
+function namesHost(pattern, host) {
+    return pattern === host || (pattern.startsWith('*.') && host.endsWith(pattern.slice(1)));
+}
+
+/** Whether a manifest match pattern such as `https://api.example.com/*` covers the URL's origin. */
+function matchPatternCovers(pattern, url) {
+    const [, scheme, host] = pattern.match(/^(\*|https?):\/\/([^/]+)\/\*$/) ?? [];
+    if (!host) return false;
+    return (scheme === '*' || `${scheme}:` === url.protocol)
+        && (namesHost(host, url.hostname) || namesHost(host, url.host));
+}
+
+/** Whether a CSP source such as `https://api.example.com` covers the URL's origin. */
+function cspSourceCovers(source, url) {
+    const [, scheme, host, port] = source.match(/^(https?):\/\/([^/:]+)(?::(\d+|\*))?\/?$/) ?? [];
+    if (!host || `${scheme}:` !== url.protocol || !namesHost(host, url.hostname)) return false;
+
+    const defaultPort = url.protocol === 'https:' ? '443' : '80';
+    return port === '*' || (port ?? defaultPort) === (url.port || defaultPort);
+}
+
+/** Read what a page may connect to: `connect-src`, or `default-src` when it has none. */
+function parseConnectSources(file) {
+    const policies = [...readHTML(file).matchAll(/<meta\b[^>]*>/g)]
+        .map(([tag]) => tag)
+        .filter((tag) => /\shttp-equiv="Content-Security-Policy"/i.test(tag))
+        .map((tag) => tag.match(/\scontent="([^"]*)"/)?.[1]);
+    if (policies.length !== 1 || !policies[0]) failMoved(file, 'exactly one Content-Security-Policy <meta>');
+
+    const directives = new Map();
+    for (const directive of policies[0].split(';')) {
+        const [name, ...sources] = directive.trim().split(/\s+/);
+        // Browsers keep the first of two directives with the same name.
+        if (name && !directives.has(name.toLowerCase())) directives.set(name.toLowerCase(), sources);
+    }
+    const sources = directives.get('connect-src') ?? directives.get('default-src');
+    if (!sources) failMoved(file, 'a connect-src or default-src directive');
+    return sources;
+}
+
+describe('AI provider origins', () => {
+    it('has a host permission for every provider', () => {
+        const patterns = JSON.parse(read(MANIFEST)).host_permissions ?? [];
+        assertNoProblems(
+            FIXED_PROVIDERS
+                .filter(({ defaultBaseURL }) =>
+                    !patterns.some((pattern) => matchPatternCovers(pattern, new URL(defaultBaseURL))))
+                .map(({ id, defaultBaseURL }) =>
+                    `${id}: defaultBaseURL "${defaultBaseURL}" in ${JS_TABLE} has no entry ` +
+                    `for ${new URL(defaultBaseURL).origin} in host_permissions in ${MANIFEST}`)
+        );
+    });
+
+    it('lets the new tab page connect to every provider', () => {
+        const sources = parseConnectSources(NEWTAB_HTML);
+        assertNoProblems(
+            FIXED_PROVIDERS
+                .filter(({ defaultBaseURL }) =>
+                    !sources.some((source) => cspSourceCovers(source, new URL(defaultBaseURL))))
+                .map(({ id, defaultBaseURL }) =>
+                    `${id}: defaultBaseURL "${defaultBaseURL}" in ${JS_TABLE} has no entry ` +
+                    `for ${new URL(defaultBaseURL).origin} in connect-src in ${NEWTAB_HTML}`)
+        );
+    });
+
+    it('keeps the popup from connecting to anything but the extension', () => {
+        // The popup asks the background script, which holds the key and makes the request.
+        const wider = parseConnectSources(POPUP_HTML).filter(
+            (source) => !["'self'", "'none'"].includes(source.toLowerCase())
+        );
+        assert.deepEqual(
+            wider,
+            [],
+            `${POPUP_HTML} may connect to ${wider.join(' ')}; provider requests belong in background.js`
+        );
     });
 });
