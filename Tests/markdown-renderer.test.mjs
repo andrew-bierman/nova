@@ -42,6 +42,12 @@ describe('isSafeURL', () => {
         }
     });
 
+    it('returns false for non-string values', () => {
+        for (const value of [1, 0, true, false, {}, { toString: () => 'https://example.com' }, []]) {
+            assert.equal(isSafeURL(value), false, `expected unsafe: ${String(value)}`);
+        }
+    });
+
     it('blocks javascript, data, vbscript, file, and obfuscated schemes', () => {
         for (const url of [
             'javascript:alert(1)',
@@ -140,6 +146,56 @@ describe('renderMarkdown', () => {
         assert.equal(
             renderMarkdown('```\nconst a = 1 < 2;\n```'),
             '<pre><code><br>const a = 1 &lt; 2;<br></code></pre>'
+        );
+    });
+
+    it('keeps code content literal while escaping HTML in inline code and fenced blocks', () => {
+        assert.equal(
+            renderMarkdown('Inline `**bold** *em* [x](https://example.com) <b>` done'),
+            '<p>Inline <code>**bold** *em* [x](https://example.com) &lt;b&gt;</code> done</p>'
+        );
+        assert.equal(
+            renderMarkdown('```\n**bold** *em* [x](https://example.com) <b>\n```'),
+            '<pre><code><br>**bold** *em* [x](https://example.com) &lt;b&gt;<br></code></pre>'
+        );
+    });
+
+    it('does not let an unmatched backtick swallow a following fenced block', () => {
+        assert.equal(
+            renderMarkdown('`unmatched\n```\nconst x = "<b>";\n```'),
+            '<p>`unmatched<br><pre><code><br>const x = &quot;&lt;b&gt;&quot;;<br></code></pre>'
+        );
+    });
+
+    it('preserves literal placeholder prefixes without corrupting stashed code and links', () => {
+        assert.equal(
+            renderMarkdown('Before \u0000MDPH and \u0000MDPH0\n```\n**code**\n```\n[link](https://example.com)'),
+            '<p>Before \u0000MDPH and \u0000MDPH0<br><pre><code><br>**code**<br></code></pre><br><a href="https://example.com" target="_blank" rel="noopener">link</a></p>'
+        );
+    });
+
+    it('renders multiple fenced blocks independently', () => {
+        const html = renderMarkdown('```\na < 1\n```\nbetween\n```\nb **2**\n```');
+        assert.equal(
+            html,
+            '<pre><code><br>a &lt; 1<br></code></pre><br>between<br><pre><code><br>b **2**<br></code></pre>'
+        );
+        assert.equal((html.match(/<pre>/g) || []).length, 2);
+        assert.equal((html.match(/<\/pre>/g) || []).length, 2);
+    });
+
+    it('escapes quotes in safe link URLs and keeps unsafe links as plain text', () => {
+        assert.equal(
+            renderMarkdown('[quote](https://example.com/?q="x")'),
+            '<a href="https://example.com/?q=&quot;x&quot;" target="_blank" rel="noopener">quote</a>'
+        );
+        assert.equal(
+            renderMarkdown('[click](javascript:alert(1))'),
+            '<p>click)</p>'
+        );
+        assert.equal(
+            renderMarkdown('[local](file:///etc/passwd)'),
+            '<p>local</p>'
         );
     });
 
