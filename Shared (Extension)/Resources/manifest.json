@@ -33,6 +33,11 @@
         "default_icon": "images/toolbar-icon.svg"
     },
 
+    "options_ui": {
+        "page": "options.html",
+        "open_in_tab": true
+    },
+
     "permissions": [
         "storage",
         "activeTab",
