@@ -183,6 +183,11 @@ describe('macOS release preflight', () => {
         assert.equal(extensionInfo.get('NSExtensionPointIdentifier'), 'com.apple.Safari.web-extension');
     });
 
+    it('declares export compliance on both macOS bundles', () => {
+        assert.equal(settingsFor(macOSApp, 'INFOPLIST_KEY_ITSAppUsesNonExemptEncryption'), 'NO');
+        assert.equal(extensionInfo.get('ITSAppUsesNonExemptEncryption'), 'false');
+    });
+
     it('keeps the sandbox and network entitlements both targets need', () => {
         for (const path of ['macOS (App)/NovaExtension.entitlements', 'macOS (Extension)/NovaExtension.entitlements']) {
             const entitlements = parsePlist(read(path));
