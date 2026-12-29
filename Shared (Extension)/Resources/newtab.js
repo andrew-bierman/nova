@@ -436,7 +436,6 @@ export class NovaApp {
         const collectionId = this.activeCollectionId;
         
         try {
-            let completed = true;
             const result = await this.search.performSearch(query, this.searchMode);
             
             if (result.type === 'ai') {
