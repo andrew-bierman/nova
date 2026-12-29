@@ -236,4 +236,78 @@ final class APIServiceTests: XCTestCase {
         APIService.storeKey("synthetic-new", legacyDefaults: defaults) { $0 == "synthetic-new" }
         XCTAssertNil(defaults.string(forKey: "perplexityAPIKey"))
     }
+
+    // MARK: - Multi-Provider Tests
+
+    func testMultiProviderSearchAndSummarize() async throws {
+        let openAIFixture = Data("""
+        {"choices":[{"message":{"content":"OpenAI summary"}}]}
+        """.utf8)
+        let openAIService = APIService(
+            config: AIProviderConfig(provider: .openai, apiKey: "sk-openai", model: "gpt-4o-mini")
+        ) { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://api.openai.com/v1/chat/completions")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer sk-openai")
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (openAIFixture, response)
+        }
+        let summary = try await openAIService.summarize("Body", title: "Example", url: "https://example.com")
+        XCTAssertEqual(summary.summary, "OpenAI summary")
+
+        let anthropicFixture = Data("""
+        {"content":[{"type":"text","text":"Anthropic search"}]}
+        """.utf8)
+        let anthropicService = APIService(
+            config: AIProviderConfig(provider: .anthropic, apiKey: "sk-ant")
+        ) { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://api.anthropic.com/v1/messages")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "sk-ant")
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (anthropicFixture, response)
+        }
+        let searchResult = try await anthropicService.search("What is Swift?")
+        XCTAssertEqual(searchResult.answer, "Anthropic search")
+    }
+
+    func testCustomProviderRejectsInvalidBaseURLAndMissingModel() async {
+        let badURLService = APIService(
+            config: AIProviderConfig(provider: .custom, apiKey: "k", baseURL: "ftp://bad.example", model: "m")
+        ) { _ in
+            XCTFail("Must not send request for invalid base URL")
+            throw URLError(.badURL)
+        }
+        do {
+            _ = try await badURLService.search("Hello")
+            XCTFail("Expected invalidConfiguration")
+        } catch let error as APIError {
+            if case .invalidConfiguration = error {
+                // Expected
+            } else {
+                XCTFail("Expected .invalidConfiguration, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let missingModelService = APIService(
+            config: AIProviderConfig(provider: .custom, apiKey: "k", baseURL: "http://localhost:11434/v1", model: "")
+        ) { _ in
+            XCTFail("Must not send request without model")
+            throw URLError(.badURL)
+        }
+        do {
+            _ = try await missingModelService.summarize("Body", title: "T", url: "https://example.com")
+            XCTFail("Expected invalidConfiguration")
+        } catch let error as APIError {
+            if case .invalidConfiguration = error {
+                // Expected
+            } else {
+                XCTFail("Expected .invalidConfiguration, got \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }

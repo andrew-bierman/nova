@@ -2,7 +2,7 @@
     "manifest_version": 3,
 
     "name": "Nova",
-    "description": "Your AI-powered browsing companion. Smart search on new tabs and instant page summaries with Perplexity AI.",
+    "description": "Your AI-powered browsing companion. Smart search on new tabs and instant page summaries with your choice of AI provider.",
     "version": "0.0.0",
 
     "icons": {
@@ -41,6 +41,12 @@
     ],
 
     "host_permissions": [
-        "https://api.perplexity.ai/*"
+        "https://api.perplexity.ai/*",
+        "https://api.openai.com/*",
+        "https://api.anthropic.com/*",
+        "https://generativelanguage.googleapis.com/*",
+        "https://openrouter.ai/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
     ]
 }

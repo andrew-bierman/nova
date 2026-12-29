@@ -102,7 +102,7 @@ import XCTest
 
         let settings = app.buttons["nova-settings"]
         settings.tap()
-        let key = app.secureTextFields["Enter API key"]
+        let key = app.secureTextFields["nova-api-key"]
         XCTAssertTrue(key.waitForExistence(timeout: 5))
         let mode = app.buttons["nova-default-mode"]
         mode.tap()
@@ -218,7 +218,7 @@ import XCTest
         // Save a key the way a user does, then come back to search.
         let app = launch(["NOVA_AI_TEST_PORT": port])
         app.buttons["nova-settings"].tap()
-        let field = app.secureTextFields["Enter API key"]
+        let field = app.secureTextFields["nova-api-key"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         enter(key, into: field)
