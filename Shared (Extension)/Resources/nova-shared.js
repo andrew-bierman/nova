@@ -429,22 +429,6 @@ export async function requestAISearch(query, apiKey, { timeoutMs = 30000 } = {})
  * @property {string} lastVisit - ISO timestamp of last visit
  */
 
-// Every NovaStorage mutation is a read-modify-write of one storage key, so overlapping
-// calls would each start from the same snapshot and the last writer would win.
-let storageWriteQueue = Promise.resolve();
-
-function enqueueStorageWrite(operation) {
-    const run = storageWriteQueue.then(operation, operation);
-    storageWriteQueue = run.catch(() => {});
-    return run;
-}
-
-/** Returns an id that is unique within `items` even when created in the same millisecond. */
-function nextUniqueId(items) {
-    const highest = items.reduce((max, item) => (Number.isFinite(item?.id) && item.id > max ? item.id : max), 0);
-    return Math.max(Date.now(), highest + 1);
-}
-
 /**
  * Puts a deleted record back where it was, unless it is already there.
  * @template {{id: number|string}} T
@@ -455,6 +439,22 @@ function nextUniqueId(items) {
  */
 export function restoreRecord(list, record, index) {
     return list.some(item => item?.id === record.id) ? list : [...list.slice(0, index), record, ...list.slice(index)];
+}
+
+/**
+ * Runs read-modify-write storage changes one at a time. Two changes that overlap would each
+ * read the same list, and the second write would drop the first.
+ */
+let storageWrites = Promise.resolve();
+function serialized(change) {
+    const run = storageWrites.then(change, change);
+    storageWrites = run.catch(() => {});
+    return run;
+}
+
+/** An id above every id in the list, so records made in the same millisecond stay distinct. */
+function newId(list) {
+    return list.reduce((highest, item) => Math.max(highest, Number(item?.id) || 0), Date.now() - 1) + 1;
 }
 
 /** @class NovaStorage - Handles data persistence */
@@ -482,12 +482,12 @@ export class NovaStorage {
      * @param {{url: string, title: string, icon?: string}} site - Site to add
      * @returns {Promise<Favorite[]>} Updated favorites array
      */
-    addFavorite(site) {
-        return enqueueStorageWrite(async () => {
+    async addFavorite(site) {
+        return serialized(async () => {
             const favorites = await this.getFavorites();
             if (!favorites.find(f => f.url === site.url)) {
                 favorites.push({
-                    id: nextUniqueId(favorites),
+                    id: newId(favorites),
                     ...site,
                     addedAt: new Date().toISOString()
                 });
@@ -502,8 +502,8 @@ export class NovaStorage {
      * @param {number} id - Favorite ID to remove
      * @returns {Promise<Favorite[]>} Updated favorites array
      */
-    removeFavorite(id) {
-        return enqueueStorageWrite(async () => {
+    async removeFavorite(id) {
+        return serialized(async () => {
             const favorites = await this.getFavorites();
             const filtered = favorites.filter(f => f.id !== id);
             await this.saveFavorites(filtered);
@@ -518,9 +518,11 @@ export class NovaStorage {
      * @returns {Promise<Favorite[]>} Updated favorites array
      */
     async restoreFavorite(favorite, index) {
-        const favorites = restoreRecord(await this.getFavorites(), favorite, index);
-        await this.saveFavorites(favorites);
-        return favorites;
+        return serialized(async () => {
+            const favorites = restoreRecord(await this.getFavorites(), favorite, index);
+            await this.saveFavorites(favorites);
+            return favorites;
+        });
     }
 
     /**
@@ -562,8 +564,8 @@ export class NovaStorage {
      * @param {string} query - Query to add
      * @returns {Promise<Collection[]>} Updated collections array
      */
-    addToCollection(collectionId, query) {
-        return enqueueStorageWrite(async () => {
+    async addToCollection(collectionId, query) {
+        return serialized(async () => {
             const collections = await this.getCollections();
             const collection = collections.find(c => c.id === collectionId);
             if (collection) {
@@ -587,11 +589,11 @@ export class NovaStorage {
      * @param {string} [icon='📁'] - Emoji icon
      * @returns {Promise<Collection[]>} Updated collections array
      */
-    createCollection(name, icon) {
-        return enqueueStorageWrite(async () => {
+    async createCollection(name, icon) {
+        return serialized(async () => {
             const collections = await this.getCollections();
             const newCollection = {
-                id: nextUniqueId(collections),
+                id: newId(collections),
                 name,
                 icon: icon || '📁',
                 count: 0,
@@ -609,8 +611,8 @@ export class NovaStorage {
      * @param {number} id - Collection ID to delete
      * @returns {Promise<Collection[]>} Updated collections array
      */
-    deleteCollection(id) {
-        return enqueueStorageWrite(async () => {
+    async deleteCollection(id) {
+        return serialized(async () => {
             const collections = await this.getCollections();
             const filtered = collections.filter(c => c.id !== id);
             await this.saveCollections(filtered);
@@ -625,9 +627,11 @@ export class NovaStorage {
      * @returns {Promise<Collection[]>} Updated collections array
      */
     async restoreCollection(collection, index) {
-        const collections = restoreRecord(await this.getCollections(), collection, index);
-        await this.saveCollections(collections);
-        return collections;
+        return serialized(async () => {
+            const collections = restoreRecord(await this.getCollections(), collection, index);
+            await this.saveCollections(collections);
+            return collections;
+        });
     }
 
     /**
@@ -658,11 +662,10 @@ export class NovaStorage {
      * @param {string} [title] - Website title
      * @returns {Promise<VisitedSite[]>} Updated visited sites array
      */
-    trackVisit(url, title) {
-        return enqueueStorageWrite(async () => {
+    async trackVisit(url, title) {
+        return serialized(async () => {
             const visited = await this.getFrequentlyVisited();
             const existing = visited.find(v => v.url === url);
-
             if (existing) {
                 existing.visits = (existing.visits || 0) + 1;
                 existing.lastVisit = new Date().toISOString();

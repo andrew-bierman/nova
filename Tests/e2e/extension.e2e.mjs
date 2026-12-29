@@ -325,6 +325,32 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: history cleared from Settings stays cleared after a search in an older tab', async () => {
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: { searchMode: 'web', searchHistory: ['old search'] },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' }
+        });
+        await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
+        const olderTab = await context.newPage();
+        await olderTab.goto(`${baseUrl}/newtab.html`);
+        await olderTab.waitForSelector('#quickActions .quick-action[data-query="old search"]');
+
+        const popup = await context.newPage();
+        await popup.goto(`${baseUrl}/popup.html`);
+        await popup.click('#settingsBtn');
+        await popup.click('#clearHistory');
+        await submitForm(popup, {}, 'Clear History');
+        await eventually(async () => assert.equal(await popup.locator('#clearHistory').textContent(), 'Cleared!'));
+
+        await olderTab.fill('#searchInput', 'chart datum');
+        await olderTab.press('#searchInput', 'Enter');
+        await olderTab.waitForURL('https://www.google.com/search?q=chart%20datum');
+        await eventually(async () => assert.deepEqual(
+            await popup.evaluate(() => browser.storage.local.get(['searchHistory'])),
+            { searchHistory: ['chart datum'] }));
+        await context.close();
+    });
+
     it('popup: Summarize Page and Ask Question render sanitized Markdown with XSS escaped', async () => {
         const context = await createExtensionContext(browserInstance, {
             initialSessionStorage: { perplexityAPIKey: 'pplx-seeded' },
@@ -1100,6 +1126,96 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: a message shown inside a form outlives the form', async () => {
+        const context = await collectionContext();
+        let release;
+        const held = new Promise(resolve => { release = resolve; });
+        await context.route('https://api.perplexity.ai/**', async route => {
+            await held;
+            await route.fallback();
+        });
+        const [first, second] = [await context.newPage(), await context.newPage()];
+        for (const page of [first, second]) {
+            await page.goto(`${baseUrl}/newtab.html`);
+            await page.waitForSelector('#collection-801');
+        }
+        await first.click('#collection-801');
+        await first.getByRole('button', { name: 'Search into this collection' }).click();
+        await first.fill('#searchInput', 'spring tides');
+        await first.press('#searchInput', 'Enter');
+        await second.click('#manageCollections');
+        await second.click('#delete-collection-801');
+        await eventually(async () => assert.equal(await second.evaluate(async () =>
+            (await browser.storage.local.get(['collections'])).collections.length), 1));
+
+        // The answer arrives while a form is open over another dialog
+        await first.click('#manageCollections');
+        await first.click('#newCollection');
+        const notice = first.getByText('That collection was deleted, so this search was not saved to it.');
+        release();
+        await notice.waitFor();
+        await first.keyboard.press('Escape');
+        await first.locator('#newCollection').waitFor();
+        await first.locator('#collectionModal[open] #toast').waitFor();
+        await first.keyboard.press('Escape');
+        await first.locator('body > #toast').waitFor();
+        assert.equal(await notice.isVisible(), true);
+        await context.close();
+    });
+
+    it('newtab: a waiting message appears once an Undo offer expires unused', async () => {
+        const context = await collectionContext();
+        let release;
+        const held = new Promise(resolve => { release = resolve; });
+        await context.route('https://api.perplexity.ai/**', async route => {
+            await held;
+            await route.fallback();
+        });
+        const page = await context.newPage();
+        await page.clock.install();
+        await page.goto(`${baseUrl}/newtab.html`);
+        const notice = page.getByText('That collection was deleted, so this search was not saved to it.');
+        const undo = page.getByRole('button', { name: 'Undo' });
+
+        await page.click('#collection-802');
+        await page.getByRole('button', { name: 'Search into this collection' }).click();
+        await page.fill('#searchInput', 'spring tides');
+        await page.press('#searchInput', 'Enter');
+        await page.click('#manageCollections');
+        await page.click('#delete-collection-802');
+        await undo.waitFor();
+        release();
+        await page.waitForSelector('.result-card');
+        assert.equal(await notice.count(), 0);
+
+        // A hovered or keyboard-focused Undo stays, so leave it alone
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => document.activeElement.blur());
+        await page.clock.fastForward(9000);
+        await notice.waitFor();
+        assert.equal(await undo.count(), 0);
+        assert.equal(await page.locator('#collection-802').count(), 0);
+        await context.close();
+    });
+
+    it('newtab: Undo still works after Escape closes the dialog it appeared in', async () => {
+        const context = await collectionContext();
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        const stored = () => page.evaluate(async () => (await browser.storage.local.get(['collections'])).collections);
+
+        await page.click('#manageCollections');
+        await page.click('#delete-collection-801');
+        const undo = page.getByRole('button', { name: 'Undo' });
+        await undo.waitFor();
+        await page.keyboard.press('Escape');
+        await page.locator('#collectionModal').waitFor({ state: 'hidden' });
+        await undo.click();
+        await eventually(async () => assert.deepEqual(await stored(), [RESEARCH, READING]));
+        await page.locator('#collection-801').waitFor();
+        await context.close();
+    });
+
     it('newtab: changes made in another tab are never lost or brought back', async () => {
         const context = await collectionContext();
         const [first, second] = [await context.newPage(), await context.newPage()];
@@ -1139,6 +1255,74 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    it('newtab: picking a collection that another tab deleted says it was not saved', async () => {
+        const context = await collectionContext();
+        const [first, second] = [await context.newPage(), await context.newPage()];
+        for (const page of [first, second]) {
+            await page.goto(`${baseUrl}/newtab.html`);
+            await page.waitForSelector('#collection-801');
+        }
+        await first.click('#collection-801');
+        await first.getByRole('button', { name: 'Search into this collection' }).click();
+        await first.fill('#searchInput', 'spring tides');
+        await first.press('#searchInput', 'Enter');
+        await first.click('#resultsSection .add-to-collection');
+        const picked = first.getByRole('dialog').getByRole('button', { name: 'Research' });
+        await picked.waitFor();
+
+        await second.click('#manageCollections');
+        await second.click('#delete-collection-801');
+        const stored = () => second.evaluate(async () => (await browser.storage.local.get(['collections'])).collections);
+        await eventually(async () => assert.deepEqual(await stored(), [READING]));
+        await picked.click();
+
+        await first.getByText('That collection was deleted, so this search was not saved to it.').waitFor();
+        assert.equal(await first.getByText('Added to Research').count(), 0);
+        assert.equal(await first.locator('#collection-801').count(), 0);
+        assert.equal(await first.locator('.active-collection').count(), 0);
+        assert.equal(await first.locator('dialog[open]').count(), 0);
+        assert.deepEqual(await stored(), [READING]);
+        await context.close();
+    });
+
+    it('newtab: a collection found deleted when an answer arrives leaves the open Manage list', async () => {
+        const context = await collectionContext();
+        let answer;
+        const answered = new Promise((resolveAnswer) => { answer = resolveAnswer; });
+        let reportAsked;
+        const asked = new Promise((resolveAsked) => { reportAsked = resolveAsked; });
+        await context.route('https://api.perplexity.ai/**', async (route) => {
+            reportAsked();
+            await answered;
+            await route.fallback();
+        });
+        const [first, second] = [await context.newPage(), await context.newPage()];
+        for (const page of [first, second]) {
+            await page.goto(`${baseUrl}/newtab.html`);
+            await page.waitForSelector('#collection-801');
+        }
+
+        await first.click('#collection-801');
+        await first.getByRole('button', { name: 'Search into this collection' }).click();
+        await first.fill('#searchInput', 'slack water');
+        await first.press('#searchInput', 'Enter');
+        await asked;
+        await first.click('#manageCollections');
+        await first.locator('#delete-collection-801').waitFor();
+
+        await second.click('#manageCollections');
+        await second.click('#delete-collection-801');
+        await eventually(async () => assert.deepEqual(await second.evaluate(async () =>
+            (await browser.storage.local.get(['collections'])).collections), [READING]));
+        answer();
+
+        await first.getByText('That collection was deleted, so this search was not saved to it.').waitFor();
+        await eventually(async () => assert.equal(await first.locator('#delete-collection-801').count(), 0));
+        assert.equal(await first.locator('#delete-collection-802').count(), 1);
+        assert.equal(await first.locator('#collection-801').count(), 0);
+        await context.close();
+    });
+
     it('newtab: dragging a selection out of a field keeps its dialog open', async () => {
         const context = await collectionContext();
         const page = await context.newPage();
@@ -1162,16 +1346,84 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
         const page = await context.newPage();
         await page.goto(`${baseUrl}/newtab.html`);
+        let reportLeaving;
+        const leaving = new Promise((resolveLeaving) => { reportLeaving = resolveLeaving; });
+        await page.exposeFunction('reportLeaving', (saved) => reportLeaving(saved));
+        await page.evaluate(() => {
+            let saved = false;
+            const set = browser.storage.local.set;
+            browser.storage.local.set = async (items) => {
+                await set(items);
+                if ('collections' in items) saved = true;
+            };
+            // Fires as the page sets out, so it sees whether the write had finished by then
+            navigation.addEventListener('navigate', () => window.reportLeaving(saved));
+        });
         await page.click('#searchModeToggle');
         await page.click('#collection-801');
         await page.getByRole('button', { name: 'Search into this collection' }).click();
         await page.keyboard.type('chart datum');
         await page.keyboard.press('Enter');
+        assert.equal(await leaving, true, 'the page started leaving before the collection was saved');
         await page.waitForURL('https://www.google.com/search?q=chart%20datum');
 
         await page.goto(`${baseUrl}/newtab.html`);
         await page.click('#collection-801');
         assert.deepEqual(await page.locator('#collectionContent .query-text').allTextContents(), ['chart datum']);
+        await context.close();
+    });
+
+    it('newtab: a web search still opens when the collection cannot be saved', async () => {
+        const context = await collectionContext();
+        await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.evaluate(() => {
+            const set = browser.storage.local.set;
+            browser.storage.local.set = async (items) => {
+                if ('collections' in items) throw new Error('Storage is full');
+                return set(items);
+            };
+        });
+        await page.click('#searchModeToggle');
+        await page.click('#collection-801');
+        await page.getByRole('button', { name: 'Search into this collection' }).click();
+        await page.keyboard.type('spring tides');
+        await page.keyboard.press('Enter');
+        await page.waitForURL('https://www.google.com/search?q=spring%20tides');
+        await context.close();
+    });
+
+    it('newtab: a web search into a deleted collection says so once, on the next new tab', async () => {
+        const context = await collectionContext();
+        await context.route('https://www.google.com/search**', (route) => route.fulfill({ contentType: 'text/html', body: 'Results' }));
+        const [searching, other] = [await context.newPage(), await context.newPage()];
+        for (const page of [searching, other]) {
+            await page.goto(`${baseUrl}/newtab.html`);
+            await page.waitForSelector('#collection-801');
+        }
+        await searching.click('#searchModeToggle');
+        await searching.click('#collection-801');
+        await searching.getByRole('button', { name: 'Search into this collection' }).click();
+        await other.click('#manageCollections');
+        await other.click('#delete-collection-801');
+        await eventually(async () => assert.equal(await other.evaluate(async () =>
+            (await browser.storage.local.get(['collections'])).collections.length), 1));
+
+        await searching.fill('#searchInput', 'spring tides');
+        await searching.press('#searchInput', 'Enter');
+        await searching.waitForURL('https://www.google.com/search?q=spring%20tides');
+
+        const next = await context.newPage();
+        await next.goto(`${baseUrl}/newtab.html`);
+        await next.getByText('That collection was deleted, so this search was not saved to it.').waitFor();
+
+        const later = await context.newPage();
+        await later.goto(`${baseUrl}/newtab.html`);
+        await later.waitForSelector('#searchInput');
+        // Answers after the page's own look for a message, which it has asked for by now
+        assert.deepEqual(await later.evaluate(() => browser.storage.session.get(['collectionNotSaved'])), {});
+        assert.equal(await later.locator('#toast').count(), 0);
         await context.close();
     });
 

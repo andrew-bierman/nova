@@ -450,33 +450,37 @@ describe('NovaStorage', () => {
         assert.ok(urls.includes('https://www.fresh.example.com/'), 'new site must not be evicted immediately');
     });
 
-    it('serializes concurrent read-modify-write calls without lost updates or duplicate ids', async () => {
-        await Promise.all([1, 2, 3, 4, 5].map(i => storage.trackVisit(`https://site${i}.example.com/`)));
-        assert.equal((await storage.getFrequentlyVisited()).length, 5);
+    it('keeps every change when several overlap', async () => {
+        const [{ id }] = await storage.getCollections();
+        await Promise.all([
+            storage.addFavorite({ title: 'A', url: 'https://a.example' }),
+            storage.addFavorite({ title: 'B', url: 'https://b.example' }),
+            storage.addToCollection(id, 'tides'),
+            storage.addToCollection(id, 'knots'),
+            storage.createCollection('One'),
+            storage.createCollection('Two'),
+            storage.trackVisit('https://x.example/'),
+            storage.trackVisit('https://x.example/')
+        ]);
 
-        await Promise.all([1, 2, 3].map(i => storage.addFavorite({ url: `https://fav${i}.example.com`, title: `Fav ${i}` })));
         const favorites = await storage.getFavorites();
-        assert.equal(favorites.length, 6 + 3, 'every concurrent favorite must be kept');
-        assert.equal(new Set(favorites.map(f => f.id)).size, favorites.length, 'favorite ids must be unique');
+        assert.deepEqual(favorites.slice(6).map(f => f.title), ['A', 'B']);
+        assert.equal(new Set(favorites.map(f => f.id)).size, favorites.length);
 
-        await Promise.all([1, 2, 3].map(i => storage.createCollection(`Concurrent ${i}`)));
         const collections = await storage.getCollections();
-        assert.equal(collections.length, 4 + 3);
-        assert.equal(new Set(collections.map(c => c.id)).size, collections.length, 'collection ids must be unique');
+        assert.deepEqual(collections.find(c => c.id === id).queries.map(q => q.text), ['knots', 'tides']);
+        assert.deepEqual(collections.slice(4).map(c => c.name), ['One', 'Two']);
+        assert.equal(new Set(collections.map(c => c.id)).size, collections.length);
 
-        await Promise.all(['a', 'b', 'c'].map(q => storage.addToCollection(1, q)));
-        const research = (await storage.getCollections()).find(c => c.id === 1);
-        assert.equal(research.queries.length, 3);
-        assert.equal(research.count, 3);
+        assert.equal((await storage.getFrequentlyVisited())[0].visits, 2);
     });
 
-    it('keeps the write queue usable after a storage failure', async () => {
-        const originalSet = browser.storage.local.set;
-        browser.storage.local.set = async () => { throw new Error('quota exceeded'); };
-        await assert.rejects(storage.trackVisit('https://fail.example.com/'), /quota exceeded/);
-        browser.storage.local.set = originalSet;
-        await storage.trackVisit('https://ok.example.com/');
-        assert.deepEqual((await storage.getFrequentlyVisited()).map(v => v.url), ['https://ok.example.com/']);
+    it('keeps changing storage after one change fails', async () => {
+        const set = browser.storage.local.set;
+        browser.storage.local.set = async () => { throw new Error('quota'); };
+        await assert.rejects(storage.addFavorite({ title: 'A', url: 'https://a.example' }), /quota/);
+        browser.storage.local.set = set;
+        assert.equal((await storage.addFavorite({ title: 'B', url: 'https://b.example' })).at(-1).title, 'B');
     });
 
     it('extractDomain strips www. and falls back on invalid URLs', () => {

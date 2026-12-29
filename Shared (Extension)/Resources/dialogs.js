@@ -141,12 +141,18 @@ function showToast(message, { undo } = {}) {
         toast.append(undoButton);
     }
 
-    // Content outside an open modal dialog can't be seen or used, so the message goes inside
-    const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
-    (dialog ?? document.body).append(toast);
-    dialog?.addEventListener('close', () => {
-        if (toast.isConnected) document.body.append(toast);
-    }, { once: true });
+    // Content outside an open modal dialog can't be seen or used, so the message goes inside,
+    // and moves out when that dialog closes
+    const place = () => {
+        const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+        (dialog ?? document.body).append(toast);
+        dialog?.addEventListener('close', () => {
+            // The dialog may be gone from the page by now, with the message still in it. A
+            // message that expired or was replaced is no longer in it.
+            if (dialog.contains(toast)) place();
+        }, { once: true });
+    };
+    place();
 
     // Screen readers announce text that arrives in a region already on the page
     requestAnimationFrame(() => { status.textContent = message; });
