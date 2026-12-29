@@ -1115,14 +1115,6 @@ export async function fetchWithRetry(url, init = {}, options = {}) {
             return { response, attempts: attempt + 1, cleanup };
         }
 
-        try {
-            if (response.body && typeof response.body.cancel === 'function') {
-                Promise.resolve(response.body.cancel()).catch(() => {});
-            }
-        } catch {
-            // Ignore stream cancel errors on mock responses
-        }
-
         const retryAfterHeader = response.headers && typeof response.headers.get === 'function'
             ? response.headers.get('Retry-After')
             : null;
@@ -1139,6 +1131,19 @@ export async function fetchWithRetry(url, init = {}, options = {}) {
         if (remainingMs <= 0 || controller.signal.aborted) {
             cleanup();
             throw createAbortError();
+        }
+
+        // Retrying before the server's Retry-After only spends another request, so report this response.
+        if (retryAfterMs !== null && (retryAfterMs > delayMs || retryAfterMs >= remainingMs)) {
+            return { response, attempts: attempt + 1, cleanup };
+        }
+
+        try {
+            if (response.body && typeof response.body.cancel === 'function') {
+                Promise.resolve(response.body.cancel()).catch(() => {});
+            }
+        } catch {
+            // Ignore stream cancel errors on mock responses
         }
 
         try {

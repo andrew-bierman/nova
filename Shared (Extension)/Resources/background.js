@@ -353,6 +353,11 @@ export async function handleTestProviderConnection(request = {}) {
         if (!apiKey) {
             return { ok: false, success: false, provider, error: 'API key not configured' };
         }
+        // A saved key only goes to the address it was saved for.
+        const requestedURL = typeof request.baseURL === 'string' ? request.baseURL.trim() : '';
+        if (requestedURL && requestedURL !== (storedEntry.baseURL || '').trim()) {
+            return { ok: false, success: false, provider, error: 'Enter the API key to test a different base URL' };
+        }
     }
 
     const baseURL = request.baseURL !== undefined

@@ -307,6 +307,27 @@ describe('retry backoff, Retry-After, and secret redaction', () => {
         assert.equal(calls, 2);
     });
 
+    it('does not retry before a Retry-After it cannot wait out', async () => {
+        let calls = 0;
+        await assert.rejects(
+            executeProviderRequest(
+                { provider: 'openai', apiKey: 'sk-long-retry-after' },
+                {
+                    operation: 'search',
+                    userPrompt: 'test',
+                    fetchImpl: async () => {
+                        calls += 1;
+                        return new Response('busy', { status: 429, headers: { 'Retry-After': '60' } });
+                    },
+                    sleep: async () => assert.fail('must not sleep'),
+                    retry: { maxRetries: 2 }
+                }
+            ),
+            /Rate limit/
+        );
+        assert.equal(calls, 1);
+    });
+
     it('redacts raw secrets, URL-encoded secrets, and auth headers without corrupting normal text', () => {
         const secret = 'sk-ant-super+secret/value=123';
         const msg = `Failed for ${secret} encoded=${encodeURIComponent(secret)} header=Bearer mytoken123 x-api-key: anotherkey999 normal=disk-1234567890123`;
@@ -531,6 +552,12 @@ describe('background.js cache, dedup, invalidation, secret redaction, and testPr
         assert.equal(storedCheck.ok, true);
         assert.equal(storedCheck.provider, 'perplexity');
         assert.equal(storedCheck.model, 'sonar');
+
+        const before = calls;
+        const elsewhere = await dispatch({ action: 'testProviderConnection', baseURL: 'https://elsewhere.example/v1' });
+        assert.equal(elsewhere.ok, false);
+        assert.match(elsewhere.error, /API key/);
+        assert.equal(calls, before);
     });
 });
 
