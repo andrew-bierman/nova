@@ -1,4 +1,4 @@
-import { NovaSearch, NovaStorage, isSafeHttpUrl } from './nova-shared.js';
+import { AI_PROVIDERS, DEFAULT_AI_PROVIDER, NovaSearch, NovaStorage, isSafeHttpUrl } from './nova-shared.js';
 
 const NOT_SAVED_NOTICE = 'That collection was deleted, so this search was not saved to it.';
 
@@ -503,19 +503,22 @@ export class NovaApp {
     }
 
     /**
-     * Performs an AI search using Perplexity API
+     * Performs an AI search using the configured AI provider
      * @param {string} query - The search query
      * @returns {Promise<boolean>} False when there is no API key, so nothing was searched
      */
     async performAISearch(query) {
-        const apiKey = await this.getAPIKey();
-        if (!apiKey) {
+        const config = await this.getProviderConfig();
+        if (!config.apiKey) {
             this.showAPIKeyPrompt();
             return false;
         }
         
         try {
-            const result = await this.search.performAISearch(query, apiKey);
+            const payload = config.provider === DEFAULT_AI_PROVIDER && !config.baseURL && !config.model
+                ? config.apiKey
+                : config;
+            const result = await this.search.performAISearch(query, payload);
             this.displayResults(query, result.answer, result.sources);
             this.generateCopilotSuggestions(query, result.answer);
             return true;
@@ -1009,12 +1012,34 @@ export class NovaApp {
     }
 
     /**
+     * Gets the stored provider configuration from session storage
+     * @returns {Promise<{provider: string, apiKey: string|undefined, baseURL: string, model: string}>}
+     */
+    async getProviderConfig() {
+        const result = await browser.storage.session.get(['aiProvider', 'providerConfigs', 'perplexityAPIKey']);
+        const provider = typeof result?.aiProvider === 'string' && result.aiProvider.trim()
+            ? result.aiProvider.trim().toLowerCase()
+            : DEFAULT_AI_PROVIDER;
+        const configs = result?.providerConfigs && typeof result.providerConfigs === 'object'
+            ? result.providerConfigs
+            : {};
+        const entry = configs[provider] && typeof configs[provider] === 'object' ? configs[provider] : {};
+        const apiKey = entry.apiKey || (provider === DEFAULT_AI_PROVIDER ? result?.perplexityAPIKey : undefined);
+        return {
+            provider,
+            apiKey,
+            baseURL: typeof entry.baseURL === 'string' ? entry.baseURL : '',
+            model: typeof entry.model === 'string' ? entry.model : ''
+        };
+    }
+
+    /**
      * Gets the stored API key
      * @returns {Promise<string|undefined>} The API key if exists
      */
     async getAPIKey() {
-        const result = await browser.storage.session.get(['perplexityAPIKey']);
-        return result.perplexityAPIKey;
+        const config = await this.getProviderConfig();
+        return config.apiKey;
     }
 
     /**
@@ -1043,16 +1068,74 @@ export class NovaApp {
      */
     attachAPIKeyListeners() {
         const dialog = document.getElementById('apiKeyDialog');
+        const providerSelect = document.getElementById('providerSelect');
+        const baseUrlLabel = document.getElementById('providerBaseUrlLabel');
+        const baseUrlInput = document.getElementById('providerBaseUrlInput');
+        const modelInput = document.getElementById('providerModelInput');
+        const apiKeyFieldLabel = document.getElementById('apiKeyFieldLabel');
+        const apiKeyInput = document.getElementById('apiKeyInput');
+        const signupLink = document.getElementById('providerSignupLink');
+        const problem = document.getElementById('apiKeyProblem');
+
+        if (providerSelect) {
+            providerSelect.addEventListener('change', () => {
+                const meta = AI_PROVIDERS[providerSelect.value] || AI_PROVIDERS.perplexity;
+                if (baseUrlLabel) {
+                    baseUrlLabel.style.display = meta.id === 'custom' ? 'flex' : 'none';
+                }
+                if (modelInput) {
+                    modelInput.placeholder = meta.defaultModel
+                        ? `Model (optional, default: ${meta.defaultModel})`
+                        : 'Model name (required)';
+                }
+                if (apiKeyFieldLabel) {
+                    apiKeyFieldLabel.textContent = `${meta.name} API key`;
+                }
+                if (apiKeyInput) {
+                    apiKeyInput.placeholder = `Enter your ${meta.name} API key`;
+                }
+                if (signupLink) {
+                    if (meta.signupURL) {
+                        signupLink.href = meta.signupURL;
+                        signupLink.textContent = `Get your ${meta.name} API key`;
+                        signupLink.style.display = 'inline-block';
+                    } else {
+                        signupLink.style.display = 'none';
+                    }
+                }
+                if (problem) {
+                    problem.textContent = '';
+                }
+            });
+        }
+
         document.getElementById('apiKeyForm').addEventListener('submit', async event => {
             event.preventDefault();
-            const input = document.getElementById('apiKeyInput');
-            const apiKey = input.value.trim();
+            const apiKey = apiKeyInput.value.trim();
             if (!apiKey) {
-                document.getElementById('apiKeyProblem').textContent = 'Enter an API key, or choose Not Now.';
-                input.focus();
+                if (problem) problem.textContent = 'Enter an API key, or choose Not Now.';
+                apiKeyInput.focus();
                 return;
             }
-            await browser.storage.session.set({ perplexityAPIKey: apiKey });
+
+            const provider = providerSelect?.value || DEFAULT_AI_PROVIDER;
+            const baseURL = baseUrlInput?.value.trim().replace(/\/+$/, '') || '';
+            const model = modelInput?.value.trim() || '';
+
+            if (provider === DEFAULT_AI_PROVIDER && !baseURL && !model) {
+                await browser.storage.session.set({ perplexityAPIKey: apiKey });
+            } else {
+                const existing = await browser.storage.session.get(['providerConfigs']);
+                const nextConfigs = {
+                    ...(existing?.providerConfigs && typeof existing.providerConfigs === 'object' ? existing.providerConfigs : {}),
+                    [provider]: { apiKey, baseURL, model }
+                };
+                const payload = { aiProvider: provider, providerConfigs: nextConfigs };
+                if (provider === DEFAULT_AI_PROVIDER) {
+                    payload.perplexityAPIKey = apiKey;
+                }
+                await browser.storage.session.set(payload);
+            }
             location.reload();
         });
         document.getElementById('skipApiKeyBtn').addEventListener('click', () => dialog.close());

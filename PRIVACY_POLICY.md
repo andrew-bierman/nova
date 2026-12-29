@@ -8,12 +8,12 @@ Nova ("we", "our", or "the app") is committed to protecting your privacy. This p
 ## What Leaves Your Device
 Nova has no servers and no analytics. It sends data only when you search, ask a question or summarize a page, and only to the services below.
 
-### Perplexity AI (AI answers and summaries)
-- **Searches**: when AI answers your search, Nova sends the text you typed. This happens in AI mode. In Smart mode, the Safari extension uses AI for questions and for most searches of more than one word. The Nova app uses it only when the search contains `?` or starts with the word what, how or why.
+### AI Providers (AI answers and summaries)
+- **Searches**: when AI answers your search, Nova sends the text you typed to your configured AI provider (Perplexity, OpenAI, Anthropic, Google Gemini, OpenRouter, or a custom OpenAI-compatible endpoint). This happens in AI mode. In Smart mode, the Safari extension uses AI for questions and for most searches of more than one word. The Nova app uses it only when the search contains `?` or starts with the word what, how or why.
 - **Page summaries**: when you choose Summarize Page in the toolbar popup, Nova sends the page's title, its address, and up to 3,000 characters of its text.
 - **Questions in the popup**: Nova sends your question. If "Include this page" is on, it also sends the page's title, its address, and up to 2,000 characters of its text. Nova turns this on for questions that sound like they are about the page. The popup shows what will be sent, and you can change it before asking.
 - **Page addresses** are sent without sign-in details, or anything after a `?` or `#`.
-- **Your API key** is sent to Perplexity with each request, to identify your account. Perplexity's privacy policy covers how it uses what it receives.
+- **Your API key** is sent to your configured AI provider with each request, to identify your account. That provider's privacy policy covers how it uses what it receives. Nova never sends your key to any Nova-operated server.
 
 ### Web search
 - **Safari extension**: a web search opens Google's results page for the text you typed.
@@ -37,7 +37,7 @@ Nova reads a page's text only when you summarize it or include it in a question.
 We receive none of your data: no searches, browsing history, personal details, location, device identifiers or usage analytics.
 
 ## Data Security
-Requests to Perplexity, Google and DuckDuckGo use HTTPS.
+Requests to your configured AI provider, Google and DuckDuckGo use HTTPS (unless you explicitly configure a local custom endpoint).
 
 ## Children's Privacy
 Nova is not directed to children under 13. We don't knowingly collect information from children under 13.

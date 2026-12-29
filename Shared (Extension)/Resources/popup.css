@@ -342,6 +342,30 @@ body {
     min-width: 0;
 }
 
+.provider-select,
+.provider-field input {
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font-size: 13px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    margin-bottom: 10px;
+}
+
+.provider-select:focus,
+.provider-field input:focus {
+    outline: none;
+    border-color: var(--accent-color);
+}
+
+.optional-hint {
+    font-weight: 400;
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
 .help-link {
     display: inline-block;
     margin-inline-start: 8px;

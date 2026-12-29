@@ -36,6 +36,8 @@ node --test Tests/agent-search.test.mjs
 git diff --check origin/main...HEAD
 ```
 
+The portable suite also carries the release preflight, `Tests/release-preflight.test.mjs`. It reads the shipped files rather than a live build: the macOS bundle IDs and signing team in the project, the extension manifest version against the app version, the App Store Connect export options, the sandbox and network entitlements, and the canonical privacy policy and support URLs in the app config and these docs. A failure means the source no longer matches the configuration the archive needs, so run it before an archive and keep the credential-gated steps for the qualified SHA.
+
 On an authorized Mac, record `xcodebuild -version` and confirm the shared scheme appears in the project listing. Run the focused test on PR #41's reviewed head and confirm its test source is in `NovaTests`. The baseline excludes `PageSummaryTests.swift` from target membership. Require the Xcode log or `.xcresult` to show the eight actual cases, including `testPageSummaryCodableRoundTrip` and `testPageSummaryDecodingFromJSON`. The reported Linux Swift results are model evidence. The historical Actions job failed before Xcode ran. [PR #41 disposition](https://github.com/andrew-bierman/nova/pull/41#issuecomment-7464802228) · [Failed Actions job](https://github.com/andrew-bierman/nova/actions/runs/45557021671/job/139011419491)
 
 ```bash

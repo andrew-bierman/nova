@@ -27,6 +27,16 @@ let saveKeyResetTimer = null;
 let saveKeyOriginalLabel = null;
 let clearHistoryResetTimer = null;
 let clearHistoryOriginalLabel = null;
+let cachedProviderConfigs = {};
+
+const POPUP_PROVIDERS = {
+    perplexity: { name: 'Perplexity', defaultModel: 'sonar', signupURL: 'https://www.perplexity.ai/settings/api', placeholder: 'pplx-...' },
+    openai: { name: 'OpenAI', defaultModel: 'gpt-4o-mini', signupURL: 'https://platform.openai.com/api-keys', placeholder: 'sk-...' },
+    anthropic: { name: 'Anthropic', defaultModel: 'claude-3-5-haiku-latest', signupURL: 'https://console.anthropic.com/settings/keys', placeholder: 'sk-ant-...' },
+    google: { name: 'Google Gemini', defaultModel: 'gemini-2.5-flash', signupURL: 'https://aistudio.google.com/apikey', placeholder: 'AIza...' },
+    openrouter: { name: 'OpenRouter', defaultModel: 'openai/gpt-4o-mini', signupURL: 'https://openrouter.ai/keys', placeholder: 'sk-or-...' },
+    custom: { name: 'Custom (OpenAI-compatible)', defaultModel: 'gpt-4o-mini', signupURL: '', placeholder: 'Enter API key' }
+};
 
 const PAGE_RELATED_QUERY_PATTERN = /\b(this|page|article|site|webpage|here|above|below|summary|summarize|key points?|main topic|main idea|takeaways?|tldr|tl;dr|author)\b/i;
 
@@ -72,6 +82,10 @@ function setupEventListeners() {
     document.getElementById('closeSettings').addEventListener('click', hideSettings);
     document.getElementById('saveApiKey').addEventListener('click', saveAPIKey);
     document.getElementById('toggleApiKey').addEventListener('click', toggleAPIKeyVisibility);
+    const providerSelect = document.getElementById('aiProvider');
+    if (providerSelect) {
+        providerSelect.addEventListener('change', () => updateProviderUI(providerSelect.value, true));
+    }
     document.getElementById('clearHistory').addEventListener('click', clearSearchHistory);
     document.getElementById('copyBtn').addEventListener('click', copySummary);
     const saveSummaryBtn = document.getElementById('saveSummaryBtn');
@@ -652,12 +666,86 @@ function showSettingsProblem(message) {
     document.getElementById('settingsMessage').textContent = message;
 }
 
+function updateProviderUI(providerId, hydrateFromCache = false) {
+    const provider = POPUP_PROVIDERS[providerId] ? providerId : 'perplexity';
+    const meta = POPUP_PROVIDERS[provider];
+
+    const labelEl = document.getElementById('apiKeyLabel');
+    if (labelEl) {
+        labelEl.textContent = `${meta.name} API Key`;
+    }
+
+    const apiKeyInput = document.getElementById('apiKey');
+    if (apiKeyInput && meta.placeholder) {
+        apiKeyInput.placeholder = meta.placeholder;
+    }
+
+    const baseUrlGroup = document.getElementById('customBaseUrlGroup');
+    if (baseUrlGroup) {
+        baseUrlGroup.style.display = provider === 'custom' ? 'block' : 'none';
+    }
+
+    const modelInput = document.getElementById('providerModel');
+    if (modelInput) {
+        modelInput.placeholder = meta.defaultModel || 'Enter model name';
+    }
+
+    const helpLink = document.getElementById('providerHelpLink');
+    if (helpLink) {
+        if (meta.signupURL) {
+            helpLink.href = meta.signupURL;
+            helpLink.textContent = `Get your ${meta.name} API key →`;
+            helpLink.style.display = 'inline-block';
+        } else {
+            helpLink.style.display = 'none';
+        }
+    }
+
+    if (hydrateFromCache) {
+        const cached = cachedProviderConfigs[provider] || {};
+        if (apiKeyInput) {
+            apiKeyInput.value = typeof cached.apiKey === 'string' ? cached.apiKey : '';
+        }
+        const baseUrlInput = document.getElementById('providerBaseURL');
+        if (baseUrlInput) {
+            baseUrlInput.value = typeof cached.baseURL === 'string' ? cached.baseURL : '';
+        }
+        if (modelInput) {
+            modelInput.value = typeof cached.model === 'string' ? cached.model : '';
+        }
+    }
+}
+
 /**
- * Loads the API key from storage
+ * Loads the API key (and provider configuration when available) from storage
  * @returns {Promise<void>}
  */
 async function loadAPIKey() {
     try {
+        const providerSelect = document.getElementById('aiProvider');
+        if (providerSelect) {
+            const configResp = await browser.runtime.sendMessage({ action: 'getProviderConfig' });
+            if (configResp && typeof configResp.provider === 'string') {
+                cachedProviderConfigs = configResp.providerConfigs && typeof configResp.providerConfigs === 'object'
+                    ? configResp.providerConfigs
+                    : {};
+                providerSelect.value = POPUP_PROVIDERS[configResp.provider] ? configResp.provider : 'perplexity';
+                updateProviderUI(providerSelect.value, false);
+                if (typeof configResp.apiKey === 'string' && configResp.apiKey.trim()) {
+                    document.getElementById('apiKey').value = configResp.apiKey.trim();
+                }
+                const baseUrlInput = document.getElementById('providerBaseURL');
+                if (baseUrlInput && typeof configResp.baseURL === 'string') {
+                    baseUrlInput.value = configResp.baseURL;
+                }
+                const modelInput = document.getElementById('providerModel');
+                if (modelInput && typeof configResp.model === 'string') {
+                    modelInput.value = configResp.model;
+                }
+                return;
+            }
+        }
+
         const response = await browser.runtime.sendMessage({ action: 'getAPIKey' });
         if (response && typeof response.apiKey === 'string' && response.apiKey.trim()) {
             document.getElementById('apiKey').value = response.apiKey.trim();
@@ -680,17 +768,28 @@ async function saveAPIKey() {
         return;
     }
 
+    const providerSelect = document.getElementById('aiProvider');
+    const provider = typeof providerSelect?.value === 'string' && providerSelect.value
+        ? providerSelect.value
+        : 'perplexity';
+    const baseUrlInput = document.getElementById('providerBaseURL');
+    const baseURL = typeof baseUrlInput?.value === 'string' ? baseUrlInput.value.trim() : '';
+    const modelInput = document.getElementById('providerModel');
+    const model = typeof modelInput?.value === 'string' ? modelInput.value.trim() : '';
+
+    const message = (provider === 'perplexity' && !baseURL && !model)
+        ? { action: 'saveAPIKey', apiKey }
+        : { action: 'saveAPIKey', apiKey, provider, baseURL, model };
+
     try {
-        const response = await browser.runtime.sendMessage({
-            action: 'saveAPIKey',
-            apiKey: apiKey
-        });
+        const response = await browser.runtime.sendMessage(message);
 
         if (!response || response.error || response.success === false) {
             throw new Error(response?.error || 'Could not save API key');
         }
 
         apiKeyInput.value = apiKey;
+        cachedProviderConfigs[provider] = { apiKey, baseURL, model };
         showSettingsProblem('');
 
         const saveBtn = document.getElementById('saveApiKey');

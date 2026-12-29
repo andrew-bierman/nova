@@ -358,7 +358,7 @@ describe('NovaApp (newtab.js)', () => {
     it('performSearch does not record history when no AI request was sent', async () => {
         const app = createBareApp();
         app.search = { performSearch: async query => ({ type: 'ai', query }) };
-        app.getAPIKey = async () => undefined;
+        app.getProviderConfig = async () => ({ provider: 'perplexity', apiKey: undefined, baseURL: '', model: '' });
         let prompted = 0;
         app.showAPIKeyPrompt = () => { prompted += 1; };
         const saved = [];
