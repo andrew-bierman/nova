@@ -1070,6 +1070,15 @@ struct SettingsView: View {
                 }
             }
 
+            Section("Search Preferences") {
+                Picker("Default Search Mode", selection: $defaultMode) {
+                    ForEach(SearchMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode.rawValue)
+                    }
+                }
+                .accessibilityIdentifier("nova-default-mode")
+            }
+
             Section("Configured Providers") {
                 ForEach(AIProvider.allCases) { provider in
                     let isConfigured = viewModel.configuredProviders[provider] ?? false
@@ -1098,15 +1107,6 @@ struct SettingsView: View {
                     .accessibilityLabel("\(provider.displayName), \(isConfigured ? "configured" : "not configured")\(provider == selectedProvider ? ", active" : "")")
                     .accessibilityHint("Switches active provider to \(provider.displayName)")
                 }
-            }
-
-            Section("Search Preferences") {
-                Picker("Default Search Mode", selection: $defaultMode) {
-                    ForEach(SearchMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode.rawValue)
-                    }
-                }
-                .accessibilityIdentifier("nova-default-mode")
             }
 
             Section {
