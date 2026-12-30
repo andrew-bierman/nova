@@ -50,6 +50,18 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// Suggested model presets surfaced in the extension settings UI.
+    var presetModels: [String] {
+        switch self {
+        case .perplexity: return ["sonar", "sonar-pro", "sonar-reasoning-pro"]
+        case .openai: return ["gpt-4o-mini", "gpt-4o", "o4-mini"]
+        case .anthropic: return ["claude-3-5-haiku-latest", "claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"]
+        case .google: return ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+        case .openrouter: return ["openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet", "google/gemini-2.5-flash"]
+        case .custom: return []
+        }
+    }
+
     var signupURL: URL? {
         switch self {
         case .perplexity: return URL(string: "https://www.perplexity.ai/settings/api")
@@ -66,6 +78,20 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         case .perplexity: return "perplexityAPIKey"
         default: return "nova_api_key_\(rawValue)"
         }
+    }
+
+    static func hasConfiguredKey(
+        for provider: AIProvider,
+        loadKey: (String) -> String? = { KeychainHelper.load(forKey: $0) }
+    ) -> Bool {
+        guard let value = loadKey(provider.keychainKey) else { return false }
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func configuredProviders(
+        loadKey: (String) -> String? = { KeychainHelper.load(forKey: $0) }
+    ) -> Set<AIProvider> {
+        Set(allCases.filter { hasConfiguredKey(for: $0, loadKey: loadKey) })
     }
 }
 
@@ -86,6 +112,58 @@ struct AIProviderConfig: Equatable {
         self.baseURL = baseURL
         self.model = model
     }
+
+    static func trimTrailingSlashes(_ value: String) -> String {
+        var slice = value.trimmingCharacters(in: .whitespacesAndNewlines)[...]
+        while slice.last == "/" {
+            slice = slice.dropLast()
+        }
+        return String(slice)
+    }
+
+    static func isSafeHTTPURLString(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    /// Returns a human-readable validation error for `rawValue`, or `nil` when valid.
+    static func validateBaseURL(_ rawValue: String, for provider: AIProvider) -> String? {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return provider == .custom ? "Base URL is required for custom provider" : nil
+        }
+        guard isSafeHTTPURLString(trimmed) else {
+            return "Invalid base URL for \(provider.displayName): must be a valid http(s) URL"
+        }
+        return nil
+    }
+
+    /// Validates provider settings prior to saving or sending requests.
+    static func validateConfiguration(
+        provider: AIProvider,
+        apiKey: String,
+        baseURL: String,
+        model: String
+    ) -> String? {
+        if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "API key is required"
+        }
+        if let baseURLError = validateBaseURL(baseURL, for: provider) {
+            return baseURLError
+        }
+        if provider == .custom && model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Model name is required for custom provider"
+        }
+        return nil
+    }
 }
 
 class APIService: ObservableObject {
@@ -94,11 +172,19 @@ class APIService: ObservableObject {
 
     private static let keychainKey = "perplexityAPIKey"
     private static let activeProviderDefaultsKey = "nova_ai_provider"
+    private static let jsonEncoder = JSONEncoder()
+    private static let jsonDecoder = JSONDecoder()
     private let sendSearch: (URLRequest) async throws -> (Data, URLResponse)
     @Published var provider: AIProvider
     @Published var apiKey: String
     @Published var baseURL: String
     @Published var model: String
+
+    /// Active model name shown in extension UI badges (falls back to provider default).
+    var effectiveModelDisplay: String {
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? provider.defaultModel : trimmed
+    }
 
     init(apiKey: String, sendSearch: @escaping (URLRequest) async throws -> (Data, URLResponse)) {
         self.provider = .perplexity
@@ -204,18 +290,11 @@ class APIService: ObservableObject {
     }
 
     private func resolveConfiguration() throws -> (baseURL: String, model: String) {
-        let rawBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveBaseURL: String
-        if !rawBaseURL.isEmpty {
-            guard Self.isSafeHTTPURLString(rawBaseURL) else {
-                throw APIError.invalidConfiguration("Invalid base URL for \(provider.displayName): must be a valid http(s) URL")
-            }
-            effectiveBaseURL = rawBaseURL.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
-        } else if provider == .custom {
-            throw APIError.invalidConfiguration("Base URL is required for custom provider")
-        } else {
-            effectiveBaseURL = provider.defaultBaseURL
+        if let baseURLError = AIProviderConfig.validateBaseURL(baseURL, for: provider) {
+            throw APIError.invalidConfiguration(baseURLError)
         }
+        let rawBaseURL = AIProviderConfig.trimTrailingSlashes(baseURL)
+        let effectiveBaseURL = rawBaseURL.isEmpty ? provider.defaultBaseURL : rawBaseURL
 
         let rawModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveModel = rawModel.isEmpty ? provider.defaultModel : rawModel
@@ -227,14 +306,7 @@ class APIService: ObservableObject {
     }
 
     private static func isSafeHTTPURLString(_ value: String) -> Bool {
-        guard let url = URL(string: value),
-              let scheme = url.scheme?.lowercased(),
-              ["http", "https"].contains(scheme),
-              let host = url.host,
-              !host.isEmpty else {
-            return false
-        }
-        return true
+        AIProviderConfig.isSafeHTTPURLString(value)
     }
 
     private func buildRequest(
@@ -269,7 +341,7 @@ class APIService: ObservableObject {
 
         if provider == .perplexity && isSearch {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-            request.httpBody = try JSONEncoder().encode(["effort": "fast", "input": userPrompt])
+            request.httpBody = try Self.jsonEncoder.encode(["effort": "fast", "input": userPrompt])
         } else if provider == .anthropic {
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
@@ -310,7 +382,7 @@ class APIService: ObservableObject {
 
     private func parseResponse(provider: AIProvider, isSearch: Bool, data: Data) throws -> (answer: String, sources: [SearchSource]) {
         if provider == .perplexity && isSearch {
-            guard let result = try? JSONDecoder().decode(AgentResponse.self, from: data),
+            guard let result = try? Self.jsonDecoder.decode(AgentResponse.self, from: data),
                   !result.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw APIError.invalidResponse
             }
@@ -345,13 +417,15 @@ class APIService: ObservableObject {
                 throw APIError.invalidResponse
             }
             var sources: [SearchSource] = []
+            var seenURLs = Set<URL>()
             if let grounding = first["groundingMetadata"] as? [String: Any],
                let chunks = grounding["groundingChunks"] as? [[String: Any]] {
                 for chunk in chunks {
                     if let web = chunk["web"] as? [String: Any],
                        let uri = web["uri"] as? String,
                        Self.isSafeHTTPURLString(uri),
-                       let url = URL(string: uri) {
+                       let url = URL(string: uri),
+                       seenURLs.insert(url).inserted {
                         sources.append(SearchSource(title: url.host ?? "Source", url: url))
                     }
                 }
@@ -367,9 +441,12 @@ class APIService: ObservableObject {
             throw APIError.invalidResponse
         }
         var sources: [SearchSource] = []
+        var seenURLs = Set<URL>()
         if let citations = json["citations"] as? [String] {
             for citation in citations {
-                if Self.isSafeHTTPURLString(citation), let url = URL(string: citation) {
+                if Self.isSafeHTTPURLString(citation),
+                   let url = URL(string: citation),
+                   seenURLs.insert(url).inserted {
                     sources.append(SearchSource(title: url.host ?? "Source", url: url))
                 }
             }
@@ -407,7 +484,7 @@ class APIService: ObservableObject {
 
     func saveConfiguration(provider: AIProvider, apiKey: String, baseURL: String, model: String) {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        let trimmedBaseURL = AIProviderConfig.trimTrailingSlashes(baseURL)
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
 
         self.provider = provider
@@ -515,10 +592,12 @@ private struct AgentResponse: Decodable {
     }
 
     var sources: [SearchSource] {
-        output.flatMap { $0.results ?? [] }.compactMap { source in
+        var seen = Set<URL>()
+        return output.flatMap { $0.results ?? [] }.compactMap { source in
             guard let value = source.url, let url = URL(string: value),
                   let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-                  let host = url.host, !host.isEmpty else { return nil }
+                  let host = url.host, !host.isEmpty,
+                  seen.insert(url).inserted else { return nil }
             return SearchSource(title: host, url: url)
         }
     }

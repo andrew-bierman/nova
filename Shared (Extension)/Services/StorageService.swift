@@ -5,6 +5,9 @@ class StorageService {
     static let shared = StorageService()
     static let defaultMaxSummaries = 50
 
+    private static let jsonEncoder = JSONEncoder()
+    private static let jsonDecoder = JSONDecoder()
+
     private let logger = Logger(subsystem: "andrewbierman.nova", category: "StorageService")
     private let searchHistoryKey = "searchHistory"
     private let summariesKey = "savedSummaries"
@@ -68,9 +71,17 @@ class StorageService {
         persistSummaries(summaries)
     }
 
+    func clearSummaries() {
+        defaults.removeObject(forKey: summariesKey)
+    }
+
+    func exportSummariesMarkdown() -> String {
+        PageSummary.exportMarkdown(getSummaries())
+    }
+
     private func persistSummaries(_ summaries: [PageSummary]) {
         do {
-            let encoded = try JSONEncoder().encode(summaries)
+            let encoded = try Self.jsonEncoder.encode(summaries)
             defaults.set(encoded, forKey: summariesKey)
         } catch {
             logger.error("Failed to encode saved summaries: \(error.localizedDescription, privacy: .public)")
@@ -83,7 +94,7 @@ class StorageService {
         }
 
         do {
-            return try JSONDecoder().decode([PageSummary].self, from: data)
+            return try Self.jsonDecoder.decode([PageSummary].self, from: data)
         } catch {
             logger.error("Failed to decode saved summaries, clearing corrupted data: \(error.localizedDescription, privacy: .public)")
             defaults.removeObject(forKey: summariesKey)
