@@ -1,5 +1,6 @@
 import { AI_PROVIDERS, DEFAULT_AI_PROVIDER, NovaSearch, NovaStorage, isSafeHttpUrl } from './nova-shared.js';
 import { AnswerInterruptedError, streamAISearch } from './provider-stream.js';
+import { SuggestionList, buildSuggestionIndex, rankSuggestions } from './search-suggestions.js';
 
 const nextFrame = draw => (globalThis.requestAnimationFrame ?? setTimeout)(draw);
 
@@ -52,6 +53,10 @@ export class NovaApp {
         this.lastFocusBeforeShortcuts = null;
         /** @type {boolean} */
         this._globalListenersAttached = false;
+        /** Stored searches and sites, prepared for ranking */
+        this.suggestionIndex = [];
+        /** @type {SuggestionList|null} The list under the search box */
+        this.suggestionList = null;
         
         // Initialize shared utilities
         /** @type {NovaSearch} Search utility instance */
@@ -147,6 +152,10 @@ export class NovaApp {
                                 type="text" 
                                 class="search-input" 
                                 id="searchInput" 
+                                role="combobox"
+                                aria-autocomplete="list"
+                                aria-expanded="false"
+                                aria-controls="searchSuggestions"
                                 aria-label="Search or ask a question"
                                 placeholder="${this.escapeHtml(this.getSearchPlaceholder())}"
                                 autocomplete="off"
@@ -167,6 +176,7 @@ export class NovaApp {
                             </button>
                         </div>
                     </div>
+                    <ul id="searchSuggestions" class="search-suggestions" role="listbox" aria-label="Suggestions" hidden></ul>
                 </div>
                 
                 <div id="activeCollection" role="status"></div>
@@ -610,6 +620,14 @@ export class NovaApp {
         searchInput?.addEventListener('input', (e) => {
             this.handleSearchInput(e.target.value);
         });
+
+        const suggestions = document.getElementById('searchSuggestions');
+        if (searchInput && suggestions) {
+            this.suggestionList = new SuggestionList(searchInput, suggestions, chosen => this.openSuggestion(chosen));
+            // The popup may have cleared the history or saved a summary since the last look
+            searchInput.addEventListener('focus', () => this.loadSuggestions());
+            this.loadSuggestions();
+        }
 
         searchModeToggle?.addEventListener('click', () => {
             this.toggleSearchMode();
@@ -1123,12 +1141,48 @@ export class NovaApp {
     }
 
     /**
-     * Handles search input changes (for live suggestions)
+     * Suggests past searches and known sites that match what is typed
      * @param {string} query - The current search query
      * @returns {void}
      */
     handleSearchInput(query) {
-        // Could implement live suggestions here
+        this.suggestionList?.show(rankSuggestions(this.suggestionIndex, query));
+    }
+
+    /**
+     * Reads what suggestions are made from. A failure leaves the search box working without them.
+     * @returns {Promise<void>}
+     */
+    async loadSuggestions() {
+        try {
+            const stored = await browser.storage.local.get([
+                'searchHistory', 'collections', 'favorites', 'frequentlyVisited', 'savedSummaries'
+            ]);
+            // Until they are first changed, the default favorites are not in storage
+            this.suggestionIndex = buildSuggestionIndex({ ...stored, favorites: stored.favorites ?? this.favorites });
+        } catch (error) {
+            console.error('Could not load suggestions:', error);
+        }
+    }
+
+    /**
+     * Opens a suggested site, or runs a suggested search in the current mode
+     * @param {import('./search-suggestions.js').Suggestion} suggestion
+     * @returns {Promise<void>}
+     */
+    async openSuggestion(suggestion) {
+        if (suggestion.type === 'search') {
+            document.getElementById('searchInput').value = suggestion.title;
+            return this.performSearch(suggestion.title);
+        }
+        if (!isSafeHttpUrl(suggestion.url)) return;
+        try {
+            // Leaving the page stops its work, so save first
+            await this.storage.trackVisit(suggestion.url, suggestion.title);
+        } catch (error) {
+            console.error('Could not track the visit:', error);
+        }
+        window.location.href = suggestion.url;
     }
 
     /**
@@ -1140,6 +1194,7 @@ export class NovaApp {
         const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
         if (!query || this.isLoading) return;
         
+        this.suggestionList?.close();
         this.isLoading = true;
         this.showLoading();
         // The person may pick another collection before a slow answer arrives
@@ -1194,6 +1249,7 @@ export class NovaApp {
         } catch (error) {
             console.error('Could not save the search:', error);
         }
+        if (!leaving) await this.loadSuggestions();
     }
 
     /**

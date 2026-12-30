@@ -13,7 +13,7 @@ Not on the App Store yet — build from source for now.
 - **Smart, AI, and Web search modes** — automatic intent routing or explicit mode selection.
 - **Bring your own AI provider** — supports **Perplexity**, **OpenAI**, **Anthropic**, **Google Gemini**, **OpenRouter**, and **custom OpenAI-compatible** endpoints (e.g. Ollama, LM Studio, Groq).
 - **Page summarization & saved summaries** — summarize the active tab or ask page-contextual questions from the toolbar popup (which shows when a page is included).
-- **New tab workspace** — favorites, collections, frequently visited sites, and search history.
+- **New tab workspace** — favorites, collections, frequently visited sites, and search history, with ranked suggestions from all of them (and your saved summaries) as you type. Ranking happens on your device.
 - **Local-first privacy** — your API keys and data stay on your device (Keychain / `browser.storage.session`). No analytics or tracking.
 
 ## Requirements
