@@ -31,17 +31,9 @@
     --focus-ring-width: 2px;
     --focus-ring-offset: 2px;
 
-    --bg-badge: #eef2f6;
-    --text-badge: #1d1d1f;
-    --border-badge: #c7cdd4;
-    --bg-badge-success: #e8f5ec;
-    --text-badge-success: #1b6e2f;
-    --border-badge-success: #8cc99b;
-
     --bg-code: #f0f1f4;
     --border-code: #d2d2d7;
     --bg-quote: #f5f7fa;
-    --border-quote: #0066cc;
     --bg-table-header: #f0f1f4;
     --bg-table-stripe: #fafafa;
 
@@ -77,17 +69,9 @@
 
         --focus-ring: var(--accent-color);
 
-        --bg-badge: #2c2c2e;
-        --text-badge: #ffffff;
-        --border-badge: #545458;
-        --bg-badge-success: #163320;
-        --text-badge-success: #6ee787;
-        --border-badge-success: #2ea043;
-
         --bg-code: #2c2c2e;
         --border-code: #48484a;
         --bg-quote: #242426;
-        --border-quote: #5eaeff;
         --bg-table-header: #2c2c2e;
         --bg-table-stripe: #222224;
 
@@ -108,7 +92,6 @@
         --border-light: #6e6e73;
         --border-field: #1d1d1f;
         --focus-ring-width: 3px;
-        --border-badge: #525257;
         --border-code: #525257;
     }
 }
@@ -127,7 +110,6 @@
         --border-light: #8e8e93;
         --border-field: #ffffff;
         --focus-ring-width: 3px;
-        --border-badge: #a1a1a6;
         --border-code: #a1a1a6;
     }
 }
@@ -393,26 +375,6 @@ textarea {
     text-align: right;
 }
 
-/* Semantic badge primitive */
-.nova-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--bg-badge);
-    color: var(--text-badge);
-    border: 1px solid var(--border-badge);
-    font-size: 11px;
-    font-weight: 600;
-}
-
-.nova-badge-success {
-    background: var(--bg-badge-success);
-    color: var(--text-badge-success);
-    border-color: var(--border-badge-success);
-}
-
 @media (forced-colors: active) {
     :root {
         --bg-primary: Canvas;
@@ -435,7 +397,6 @@ textarea {
     .toast,
     .primary-button,
     .secondary-button,
-    .nova-badge,
     .md-table,
     blockquote {
         forced-color-adjust: auto;

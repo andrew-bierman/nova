@@ -385,6 +385,22 @@ describe('markdown-renderer.js rich safe Markdown features', () => {
     });
 });
 
+describe('markdown-renderer.js list nesting', () => {
+    it('opens one list per deeper indent, however wide the indent', () => {
+        assert.equal(
+            renderMarkdown('- a\n    - b\n- c'),
+            '<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>'
+        );
+    });
+
+    it('renders a list inside a blockquote without turning bullets into italics', () => {
+        assert.equal(
+            renderMarkdown('> * one\n> * two'),
+            '<blockquote><ul><li>one</li><li>two</li></ul></blockquote>'
+        );
+    });
+});
+
 describe('theme.css high-contrast, forced-colors, reduced-motion, and semantic tokens', () => {
     it('defines prefers-contrast: more, forced-colors: active, and reduced-motion rules', () => {
         assert.match(themeCssSource, /@media\s*\(\s*prefers-contrast:\s*more\s*\)/);
@@ -392,18 +408,14 @@ describe('theme.css high-contrast, forced-colors, reduced-motion, and semantic t
         assert.match(themeCssSource, /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/);
     });
 
-    it('defines semantic focus, badge, code, quote, and table CSS tokens and rules', () => {
+    it('defines semantic focus, code, quote, and table CSS tokens and rules', () => {
         for (const token of [
             '--focus-ring',
-            '--bg-badge',
-            '--text-badge',
-            '--border-badge',
             '--bg-code',
-            '--border-quote',
+            '--bg-quote',
             '--bg-table-header',
             '.md-table-wrap',
-            '.md-align-center',
-            '.nova-badge'
+            '.md-align-center'
         ]) {
             assert.ok(themeCssSource.includes(token), `expected theme.css to include ${token}`);
         }

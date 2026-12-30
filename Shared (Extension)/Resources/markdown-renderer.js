@@ -117,7 +117,8 @@ function renderBlockquotes(input) {
             i += 1;
         }
         i -= 1;
-        const inner = renderBlockquotes(quoteLines.join('\n')).replace(/\n/g, '<br>');
+        // Lists too, or their "* " bullets would pair up as italics once the lines are joined
+        const inner = renderLists(renderBlockquotes(quoteLines.join('\n'))).replace(/\n/g, '<br>');
         out.push(`<blockquote>${inner}</blockquote>`);
     }
 
@@ -133,40 +134,25 @@ function computeIndentLevel(whitespace) {
 }
 
 function renderNestedListBlock(items) {
-    const baseLevel = items[0].level;
-    let out = '<ul>';
-    let depth = 0;
+    // The indent of each open list. A deeper item opens one list, however far it is indented.
+    const open = [items[0].level];
+    let out = `<ul><li>${items[0].text}`;
 
-    for (let i = 0; i < items.length; i += 1) {
-        const relative = Math.max(0, items[i].level - baseLevel);
-        if (i === 0) {
-            out += `<li>${items[i].text}`;
-            continue;
-        }
-
-        if (relative > depth) {
-            while (depth < relative) {
-                out += '<ul>';
-                depth += 1;
-            }
-            out += `<li>${items[i].text}`;
+    for (const { level, text } of items.slice(1)) {
+        if (level > open.at(-1)) {
+            open.push(level);
+            out += '<ul>';
         } else {
             out += '</li>';
-            while (depth > relative) {
+            while (open.length > 1 && level < open.at(-1)) {
+                open.pop();
                 out += '</ul></li>';
-                depth -= 1;
             }
-            out += `<li>${items[i].text}`;
         }
+        out += `<li>${text}`;
     }
 
-    out += '</li>';
-    while (depth > 0) {
-        out += '</ul></li>';
-        depth -= 1;
-    }
-    out += '</ul>';
-    return out;
+    return out + '</li>' + '</ul></li>'.repeat(open.length - 1) + '</ul>';
 }
 
 function renderLists(input) {
