@@ -119,6 +119,7 @@ struct LibraryList: View {
     let onSelectSearch: () -> Void
 
     var body: some View {
+        let filteredHistory = viewModel.filteredSearchHistory
         List {
             Section("Search Modes") {
                 ForEach(SearchMode.allCases) { mode in
@@ -257,12 +258,12 @@ struct LibraryList: View {
                     Text("No recent searches")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                } else if viewModel.filteredSearchHistory.isEmpty {
+                } else if filteredHistory.isEmpty {
                     Text("No matching history")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 } else {
-                    ForEach(viewModel.filteredSearchHistory) { result in
+                    ForEach(filteredHistory) { result in
                         HStack(spacing: 8) {
                             Button {
                                 viewModel.selectHistoryResult(result)
@@ -929,6 +930,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        let diagnostic = currentDiagnostic
         Form {
             Section("AI Provider & API Configuration") {
                 Picker("Provider", selection: $selectedProvider) {
@@ -941,16 +943,16 @@ struct SettingsView: View {
 
                 HStack {
                     Label(
-                        currentDiagnostic.hasAPIKey ? "Key configured" : "No key configured",
-                        systemImage: currentDiagnostic.hasAPIKey ? "checkmark.circle.fill" : "key"
+                        diagnostic.hasAPIKey ? "Key configured" : "No key configured",
+                        systemImage: diagnostic.hasAPIKey ? "checkmark.circle.fill" : "key"
                     )
                     .font(.caption)
-                    .foregroundColor(currentDiagnostic.hasAPIKey ? .green : .secondary)
+                    .foregroundColor(diagnostic.hasAPIKey ? .green : .secondary)
                     .accessibilityIdentifier("nova-key-status")
 
                     Spacer()
 
-                    if currentDiagnostic.hasAPIKey {
+                    if diagnostic.hasAPIKey {
                         Button("Clear Key", role: .destructive) {
                             clearSelectedProviderKey()
                         }
@@ -1053,10 +1055,10 @@ struct SettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Label(currentDiagnostic.headline, systemImage: currentDiagnostic.symbolName)
+                    Label(diagnostic.headline, systemImage: diagnostic.symbolName)
                         .font(.subheadline)
-                        .foregroundColor(diagnosticColor(currentDiagnostic.readiness))
-                    Text(currentDiagnostic.detail)
+                        .foregroundColor(diagnosticColor(diagnostic.readiness))
+                    Text(diagnostic.detail)
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -1172,15 +1174,23 @@ struct SettingsView: View {
         tempAPIKey = loaded.apiKey
         tempBaseURL = loaded.baseURL
         tempModel = loaded.model
-        viewModel.refreshProviderStatus()
+        viewModel.applyProviderConfig(loaded)
     }
 
     private func saveActiveProviderConfig() {
         let config = draftConfig
         guard config != lastPersistedConfig else { return }
+        let previousTrimmedKey = lastPersistedConfig?.provider == config.provider
+            ? lastPersistedConfig?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
+        let newTrimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let keyChanged = previousTrimmedKey != newTrimmedKey
         lastPersistedConfig = config
-        AIProviderConfig.saveActive(config)
-        viewModel.refreshProviderStatus()
+        AIProviderConfig.saveActive(config) { key, keychainKey in
+            guard keyChanged else { return }
+            KeychainHelper.save(key, forKey: keychainKey)
+        }
+        viewModel.applyProviderConfig(config)
     }
 
     private func clearSelectedProviderKey() {
@@ -1193,8 +1203,9 @@ struct SettingsView: View {
         )
         lastPersistedConfig = cleared
         tempAPIKey = ""
-        AIProviderConfig.saveActive(cleared)
-        viewModel.refreshProviderStatus()
+        // Keep the deleted Keychain item removed while still persisting non-key fields.
+        AIProviderConfig.saveActive(cleared) { _, _ in }
+        viewModel.applyProviderConfig(cleared)
     }
 }
 
