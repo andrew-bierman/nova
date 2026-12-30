@@ -20,6 +20,13 @@ class FakeEventTarget {
         this._listeners.set(type, list);
     }
 
+    removeEventListener(type, listener) {
+        const list = this._listeners.get(type);
+        if (!list) return;
+        const index = list.findIndex(entry => entry.listener === listener);
+        if (index !== -1) list.splice(index, 1);
+    }
+
     dispatchEvent(event) {
         if (typeof event === 'string') event = { type: event };
         if (!event.target) event.target = this;
@@ -375,6 +382,65 @@ describe('openDialog', () => {
         dialog.close();
 
         assert.equal(document.activeElement, replacement);
+    });
+
+    it('marks the dialog modal and moves focus to its first focusable control', () => {
+        const { context, document } = createDialogsHarness();
+        const opener = document.createElement('button');
+        document.body.append(opener);
+        opener.focus();
+
+        const dialog = document.createElement('dialog');
+        const cancel = document.createElement('button');
+        const submit = document.createElement('button');
+        dialog.append(cancel, submit);
+        document.body.append(dialog);
+
+        context.openDialog(dialog);
+
+        assert.equal(dialog.getAttribute('aria-modal'), 'true');
+        assert.equal(document.activeElement, cancel);
+    });
+
+    it('traps Tab and Shift+Tab inside the dialog', () => {
+        const { context, document } = createDialogsHarness();
+        const opener = document.createElement('button');
+        document.body.append(opener);
+        opener.focus();
+
+        const dialog = document.createElement('dialog');
+        const first = document.createElement('button');
+        const input = document.createElement('input');
+        const last = document.createElement('button');
+        dialog.append(first, input, last);
+        document.body.append(dialog);
+
+        context.openDialog(dialog);
+        assert.equal(document.activeElement, first);
+
+        // Tab on the last control wraps back to the first.
+        last.focus();
+        dialog.dispatchEvent({ type: 'keydown', key: 'Tab' });
+        assert.equal(document.activeElement, first);
+
+        // Shift+Tab on the first control wraps back to the last.
+        dialog.dispatchEvent({ type: 'keydown', key: 'Tab', shiftKey: true });
+        assert.equal(document.activeElement, last);
+    });
+
+    it('restores focus to the opener when it stays connected', () => {
+        const { context, document } = createDialogsHarness();
+        const opener = document.createElement('button');
+        opener.id = 'keep-me';
+        document.body.append(opener);
+        opener.focus();
+
+        const dialog = document.createElement('dialog');
+        document.body.append(dialog);
+        context.openDialog(dialog);
+        dialog.close();
+
+        assert.equal(document.activeElement, opener);
     });
 });
 
