@@ -67,6 +67,8 @@ xcodebuild -scheme "Nova (macOS)" -destination "platform=macOS" test
 
 Smart mode opens a typed address and sends everything else to AI or web search. The extension (`addressURL` in `nova-shared.js`) and the app (`SearchService.addressURL`) each decide this, and both are tested against `Tests/fixtures/address-cases.json`. To support a new site ending, add it to `hostEndings` in that file and to the list in both sources. An address with `http://` or `https://` always opens, in every mode.
 
+The new tab shows AI answers as the provider writes them. `provider-stream.js` turns on streaming and reads each provider's events; requests and whole replies stay in `nova-shared.js`. A new provider needs an entry in both. The popup and the app still wait for the whole reply.
+
 ## Saved summaries (Safari extension)
 
 The Safari extension popup persists saved summaries in `browser.storage.local` under `savedSummaries` (`{ id, url, title, summary, createdAt }`) via `background.js` actions (`saveSummary`, `getSummaries`, `deleteSummary`):
