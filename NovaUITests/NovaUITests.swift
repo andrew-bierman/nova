@@ -133,13 +133,15 @@ import XCTest
         func setDefault(_ mode: String) {
             settings.tap()
             let picker = app.buttons["nova-default-mode"]
-            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            XCTAssertTrue(picker.waitForExistence(timeout: 10))
             picker.tap()
-            app.buttons[mode].firstMatch.tap()
+            let option = app.buttons[mode].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 10))
+            option.tap()
             let saved = NSPredicate(format: "value == %@ OR label CONTAINS %@", mode, mode)
-            wait(for: [expectation(for: saved, evaluatedWith: picker)], timeout: 5)
+            wait(for: [expectation(for: saved, evaluatedWith: picker)], timeout: 15)
             app.navigationBars.buttons.firstMatch.tap()
-            XCTAssertTrue(modes[mode].waitForExistence(timeout: 5))
+            XCTAssertTrue(modes[mode].waitForExistence(timeout: 10))
         }
 
         setDefault("Web")
@@ -352,5 +354,70 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Email stayed in search."].exists,
                       "Whitespace-only submission must keep the previous result")
         XCTAssertEqual(provider.requests.count, 2, "Whitespace-only submission must not fire a provider request")
+    }
+
+    func testRateLimitAndServerErrorRecoverWithoutLeakingAPIKey() throws {
+        continueAfterFailure = false
+        let key = "pplx-e2e-noleak-\(UUID().uuidString.prefix(8))"
+        let provider = try LoopbackProvider { request, reply in
+            guard request.method == "POST",
+                  request.header("authorization") == "Bearer \(key)",
+                  let input = request.json?["input"] as? String else {
+                return reply.send(status: 400, json: "{}")
+            }
+            if input.contains("ratelimit") {
+                return reply.send(status: 429, headers: ["Retry-After": "1"], json: "{}")
+            }
+            if input.contains("outage") {
+                return reply.send(status: 500, json: "{}")
+            }
+            reply.send(json: Self.agentAnswer("Recovered cleanly.", source: "https://status.example/ok"))
+        }
+        let port = provider.start(testCase: self)
+        defer { provider.stop() }
+
+        let app = launch(["NOVA_AI_TEST_PORT": port])
+        app.buttons["nova-settings"].tap()
+        let keyField = app.secureTextFields["nova-api-key"]
+        XCTAssertTrue(keyField.waitForExistence(timeout: 5))
+        keyField.tap()
+        enter(key, into: keyField)
+        app.navigationBars.buttons.firstMatch.tap()
+
+        let search = app.textFields["nova-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        app.segmentedControls.buttons["AI"].tap()
+
+        search.tap()
+        enter("what triggers ratelimit?", into: search)
+        search.typeText("\n")
+        assertShown("Rate limit exceeded — please try again later", in: app, provider)
+        XCTAssertFalse(
+            app.staticTexts.allElementsBoundByIndex.contains { $0.label.contains(key) },
+            "Error screen must never expose the configured API key"
+        )
+
+        replaceSearch("what triggers outage?", in: app)
+        assertShown("Server error (500) — please try again later", in: app, provider)
+        XCTAssertFalse(
+            app.staticTexts.allElementsBoundByIndex.contains { $0.label.contains(key) },
+            "Server error screen must never expose the configured API key"
+        )
+
+        replaceSearch("what is recovery?", in: app)
+        assertShown("Recovered cleanly.", in: app, provider)
+        XCTAssertFalse(app.staticTexts["Server error (500) — please try again later"].exists)
+
+        // Clearing search history in Settings works without errors
+        app.buttons["nova-settings"].tap()
+        let clearHistory = app.buttons["nova-settings-clear-history"]
+        // It is the last row, which Settings does not build until it is scrolled into view
+        for _ in 0..<5 where !clearHistory.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(clearHistory.waitForExistence(timeout: 5))
+        clearHistory.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
     }
 }

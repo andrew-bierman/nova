@@ -13,6 +13,7 @@ final class LoopbackProvider {
         let headers: [String: String]
         let body: Data
 
+        var method: String { line.split(separator: " ").first.map(String.init) ?? "" }
         var path: String { line.split(separator: " ").dropFirst().first.map(String.init) ?? "" }
         var query: String? {
             URLComponents(string: path)?.queryItems?.first { $0.name == "q" }?.value
@@ -20,19 +21,41 @@ final class LoopbackProvider {
         var json: [String: Any]? {
             (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         }
+
+        func header(_ name: String) -> String? {
+            headers[name.lowercased()]
+        }
     }
 
     final class Reply {
         private let connection: NWConnection
         init(_ connection: NWConnection) { self.connection = connection }
 
-        func send(status: Int = 200, json: String) {
-            let reason = status == 200 ? "OK" : "Error"
-            let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json\r\n" +
-                "Content-Length: \(json.utf8.count)\r\nConnection: close\r\n\r\n"
+        func send(status: Int = 200, headers extraHeaders: [String: String] = [:], json: String) {
+            let reason = Self.reasonPhrase(for: status)
+            var head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json\r\n" +
+                "Content-Length: \(json.utf8.count)\r\n"
+            for (name, value) in extraHeaders {
+                head += "\(name): \(value)\r\n"
+            }
+            head += "Connection: close\r\n\r\n"
             connection.send(content: Data((head + json).utf8), completion: .contentProcessed { [connection] _ in
                 connection.cancel()
             })
+        }
+
+        private static func reasonPhrase(for status: Int) -> String {
+            switch status {
+            case 200: return "OK"
+            case 400: return "Bad Request"
+            case 401: return "Unauthorized"
+            case 403: return "Forbidden"
+            case 404: return "Not Found"
+            case 429: return "Too Many Requests"
+            case 500: return "Internal Server Error"
+            case 503: return "Service Unavailable"
+            default: return status >= 400 ? "Error" : "OK"
+            }
         }
     }
 

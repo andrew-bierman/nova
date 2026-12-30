@@ -27,6 +27,16 @@
     --accent-hover: #0051a8;
     --text-on-accent: #ffffff;
 
+    --focus-ring: var(--accent-color);
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 2px;
+
+    --bg-code: #f0f1f4;
+    --border-code: #d2d2d7;
+    --bg-quote: #f5f7fa;
+    --bg-table-header: #f0f1f4;
+    --bg-table-stripe: #fafafa;
+
     --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
     --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.1);
@@ -57,9 +67,50 @@
         --accent-hover: #8cc5ff;
         --text-on-accent: #000000;
 
+        --focus-ring: var(--accent-color);
+
+        --bg-code: #2c2c2e;
+        --border-code: #48484a;
+        --bg-quote: #242426;
+        --bg-table-header: #2c2c2e;
+        --bg-table-stripe: #222224;
+
         --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
         --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
         --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+}
+
+@media (prefers-contrast: more) {
+    :root {
+        --text-primary: #000000;
+        --text-secondary: #3a3a3c;
+        --text-link: #004499;
+        --accent-color: #004499;
+        --accent-hover: #002d66;
+        --border-color: #525257;
+        --border-light: #6e6e73;
+        --border-field: #1d1d1f;
+        --focus-ring-width: 3px;
+        --border-code: #525257;
+    }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+    :root {
+        --bg-primary: #000000;
+        --bg-card: #0c0c0e;
+        --text-primary: #ffffff;
+        --text-secondary: #d8d8dc;
+        --text-link: #8cc5ff;
+        --accent-color: #8cc5ff;
+        --accent-hover: #b8dcff;
+        --text-on-accent: #000000;
+        --border-color: #a1a1a6;
+        --border-light: #8e8e93;
+        --border-field: #ffffff;
+        --focus-ring-width: 3px;
+        --border-code: #a1a1a6;
     }
 }
 
@@ -76,8 +127,8 @@ textarea {
 }
 
 :focus-visible {
-    outline: 2px solid var(--accent-color);
-    outline-offset: 2px;
+    outline: var(--focus-ring-width) solid var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
 }
 
 .primary-button,
@@ -225,7 +276,143 @@ textarea {
     outline-color: #5eaeff;
 }
 
+/* Shared rich Markdown rendering styles */
+.summary-text blockquote,
+.result-content blockquote {
+    margin: 8px 0;
+    padding: 8px 12px;
+    border: 1px solid var(--border-code);
+    background: var(--bg-quote);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-style: italic;
+}
+
+.summary-text hr,
+.result-content hr {
+    margin: 12px 0;
+    border: none;
+    border-top: 1px solid var(--border-color);
+}
+
+.summary-text del,
+.result-content del {
+    color: var(--text-secondary);
+}
+
+.summary-text code,
+.result-content code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.9em;
+    padding: 1px 5px;
+    background: var(--bg-code);
+    border: 1px solid var(--border-code);
+    border-radius: 4px;
+}
+
+.summary-text pre,
+.result-content pre {
+    margin: 8px 0;
+    padding: 10px 12px;
+    background: var(--bg-code);
+    border: 1px solid var(--border-code);
+    border-radius: 8px;
+    overflow-x: auto;
+    max-width: 100%;
+}
+
+.summary-text pre code,
+.result-content pre code {
+    padding: 0;
+    border: none;
+    background: transparent;
+}
+
+.summary-text a,
+.result-content a {
+    color: var(--text-link);
+}
+
+.md-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 8px 0;
+}
+
+.md-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92em;
+    border: 1px solid var(--border-color);
+}
+
+.md-table th,
+.md-table td {
+    padding: 6px 10px;
+    border: 1px solid var(--border-color);
+    text-align: start;
+    vertical-align: top;
+}
+
+.md-table th {
+    background: var(--bg-table-header);
+    font-weight: 600;
+}
+
+.md-table tbody tr:nth-child(even) {
+    background: var(--bg-table-stripe);
+}
+
+.md-align-left {
+    text-align: left;
+}
+
+.md-align-center {
+    text-align: center;
+}
+
+.md-align-right {
+    text-align: right;
+}
+
+@media (forced-colors: active) {
+    :root {
+        --bg-primary: Canvas;
+        --bg-popup: Canvas;
+        --bg-secondary: Canvas;
+        --bg-tertiary: Canvas;
+        --bg-card: Canvas;
+        --text-primary: CanvasText;
+        --text-secondary: CanvasText;
+        --text-link: LinkText;
+        --accent-color: Highlight;
+        --text-on-accent: HighlightText;
+        --border-color: CanvasText;
+        --border-light: CanvasText;
+        --border-field: CanvasText;
+        --focus-ring: Highlight;
+    }
+
+    .dialog,
+    .toast,
+    .primary-button,
+    .secondary-button,
+    .md-table,
+    blockquote {
+        forced-color-adjust: auto;
+        border: 1px solid CanvasText;
+    }
+
+    :focus-visible {
+        outline: 2px solid Highlight;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto !important;
+    }
+
     *,
     *::before,
     *::after {
