@@ -251,4 +251,16 @@ describe('renderMarkdown', () => {
             '<ul><li>Use <em>italic</em> here</li></ul>'
         );
     });
+
+    it('renders repeated plain-text and mixed block inputs identically without regex state drift', () => {
+        const plain = 'Plain streaming answer with no special syntax yet.';
+        assert.equal(escapeHtml(plain), plain);
+        assert.equal(renderMarkdown(plain), `<p>${plain}</p>`);
+        assert.equal(renderMarkdown(plain), `<p>${plain}</p>`);
+
+        const mixed = 'Intro\n\n---\n\n> Quoted\n\n1. First\n2. Second\n\nDone ~~old~~ **new**';
+        const expected = '<p>Intro</p><hr><blockquote>Quoted</blockquote><ul><li>First</li><li>Second</li></ul><p>Done <del>old</del> <strong>new</strong></p>';
+        assert.equal(renderMarkdown(mixed), expected);
+        assert.equal(renderMarkdown(mixed), expected);
+    });
 });
