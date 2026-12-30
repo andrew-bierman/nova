@@ -7,7 +7,7 @@ import Combine
 import FoundationNetworking
 #endif
 
-enum AIProvider: String, CaseIterable, Identifiable, Codable {
+enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
     case perplexity
     case openai
     case anthropic
@@ -69,7 +69,63 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-struct AIProviderConfig: Equatable {
+enum AIProviderValidationIssue: Equatable, Sendable {
+    case missingAPIKey(provider: AIProvider)
+    case missingBaseURL(provider: AIProvider)
+    case invalidBaseURL(provider: AIProvider, reason: String)
+    case missingModel(provider: AIProvider)
+
+    var message: String {
+        switch self {
+        case .missingAPIKey(let provider):
+            return "\(provider.displayName) API key is missing"
+        case .missingBaseURL(let provider):
+            return "Base URL is required for \(provider.displayName)"
+        case .invalidBaseURL(let provider, let reason):
+            return "Invalid base URL for \(provider.displayName): \(reason)"
+        case .missingModel(let provider):
+            return "Model name is required for \(provider.displayName)"
+        }
+    }
+}
+
+struct AIProviderValidationResult: Equatable, Sendable {
+    let provider: AIProvider
+    let isValid: Bool
+    let hasAPIKey: Bool
+    let resolvedBaseURL: String?
+    let sanitizedEndpointHost: String?
+    let resolvedModel: String?
+    let issues: [AIProviderValidationIssue]
+}
+
+enum AIProviderDiagnosticStatus: Equatable, Sendable {
+    case ready
+    case invalidConfiguration
+    case unauthorized
+    case rateLimited
+    case serverError(Int)
+    case httpError(Int)
+    case unreachable
+}
+
+struct AIProviderDiagnosticReport: Equatable, Sendable {
+    let provider: AIProvider
+    let displayName: String
+    let endpointHost: String?
+    let effectiveModel: String
+    let hasAPIKey: Bool
+    let status: AIProviderDiagnosticStatus
+    let validationIssues: [AIProviderValidationIssue]
+    let latencyMs: Int?
+    let summary: String
+
+    var isHealthy: Bool {
+        status == .ready
+    }
+}
+
+struct AIProviderConfig: Equatable, Sendable {
     var provider: AIProvider
     var apiKey: String
     var baseURL: String
@@ -86,38 +142,320 @@ struct AIProviderConfig: Equatable {
         self.baseURL = baseURL
         self.model = model
     }
+
+    func validate() -> AIProviderValidationResult {
+        var issues: [AIProviderValidationIssue] = []
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasKey = !trimmedKey.isEmpty
+        if !hasKey {
+            issues.append(.missingAPIKey(provider: provider))
+        }
+
+        let rawBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedBaseURL: String?
+        let endpointHost: String?
+        if !rawBaseURL.isEmpty {
+            if let components = URLComponents(string: rawBaseURL),
+               let scheme = components.scheme?.lowercased(),
+               ["http", "https"].contains(scheme),
+               let host = components.host, !host.isEmpty {
+                if components.user != nil || components.password != nil {
+                    issues.append(.invalidBaseURL(provider: provider, reason: "must not embed credentials"))
+                    resolvedBaseURL = nil
+                    endpointHost = host
+                } else {
+                    resolvedBaseURL = rawBaseURL.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+                    endpointHost = components.port.map { "\(host):\($0)" } ?? host
+                }
+            } else {
+                issues.append(.invalidBaseURL(provider: provider, reason: "must be a valid http(s) URL"))
+                resolvedBaseURL = nil
+                endpointHost = nil
+            }
+        } else if provider == .custom {
+            issues.append(.missingBaseURL(provider: provider))
+            resolvedBaseURL = nil
+            endpointHost = nil
+        } else {
+            let defaultURL = provider.defaultBaseURL
+            resolvedBaseURL = defaultURL
+            if let components = URLComponents(string: defaultURL), let host = components.host {
+                endpointHost = components.port.map { "\(host):\($0)" } ?? host
+            } else {
+                endpointHost = nil
+            }
+        }
+
+        let rawModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveModel = rawModel.isEmpty ? provider.defaultModel : rawModel
+        let resolvedModel: String?
+        if provider == .custom && effectiveModel.isEmpty {
+            issues.append(.missingModel(provider: provider))
+            resolvedModel = nil
+        } else {
+            resolvedModel = effectiveModel.isEmpty ? nil : effectiveModel
+        }
+
+        return AIProviderValidationResult(
+            provider: provider,
+            isValid: issues.isEmpty,
+            hasAPIKey: hasKey,
+            resolvedBaseURL: resolvedBaseURL,
+            sanitizedEndpointHost: endpointHost,
+            resolvedModel: resolvedModel,
+            issues: issues
+        )
+    }
+}
+
+struct APIRetryPolicy: Equatable, Sendable {
+    static let defaultRetriableStatusCodes: Set<Int> = [429, 502, 503, 504]
+    static let `default` = APIRetryPolicy()
+
+    let maxRetries: Int
+    let baseDelay: TimeInterval
+    let maxDelay: TimeInterval
+    let retriableStatusCodes: Set<Int>
+
+    init(
+        maxRetries: Int = 2,
+        baseDelay: TimeInterval = 0.25,
+        maxDelay: TimeInterval = 5.0,
+        retriableStatusCodes: Set<Int> = APIRetryPolicy.defaultRetriableStatusCodes
+    ) {
+        self.maxRetries = max(0, maxRetries)
+        self.baseDelay = max(0, baseDelay)
+        self.maxDelay = max(0, maxDelay)
+        self.retriableStatusCodes = retriableStatusCodes
+    }
+
+    func shouldRetry(statusCode: Int, attempt: Int) -> Bool {
+        attempt < maxRetries && retriableStatusCodes.contains(statusCode)
+    }
+
+    func retryDelay(for response: HTTPURLResponse, attempt: Int, now: Date = Date()) -> TimeInterval {
+        if let retryAfter = Self.parseRetryAfter(response.value(forHTTPHeaderField: "Retry-After"), now: now) {
+            return min(maxDelay, max(0, retryAfter))
+        }
+        let exponential = baseDelay * pow(2.0, Double(max(0, attempt)))
+        return min(maxDelay, max(0, exponential))
+    }
+
+    static func parseRetryAfter(_ headerValue: String?, now: Date = Date()) -> TimeInterval? {
+        guard let raw = headerValue?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        if let seconds = Double(raw), seconds.isFinite {
+            return max(0, seconds)
+        }
+        let formats = [
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEEE, dd-MMM-yy HH:mm:ss zzz",
+            "EEE MMM d HH:mm:ss yyyy"
+        ]
+        for format in formats {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = format
+            if let date = formatter.date(from: raw) {
+                return max(0, date.timeIntervalSince(now))
+            }
+        }
+        return nil
+    }
+}
+
+final class ExtensionResponseCache<Key: Hashable, Value>: @unchecked Sendable {
+    private struct Entry {
+        let value: Value
+        let expiresAt: Date
+    }
+
+    let maxEntries: Int
+    let ttl: TimeInterval
+
+    private let lock = NSLock()
+    private let now: () -> Date
+    private var entries: [Key: Entry] = [:]
+    private var accessOrder: [Key] = []
+    private var activeNamespace: String?
+
+    init(
+        maxEntries: Int = 64,
+        ttl: TimeInterval = 300,
+        now: @escaping () -> Date = Date.init
+    ) {
+        self.maxEntries = max(1, maxEntries)
+        self.ttl = max(0, ttl)
+        self.now = now
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        purgeExpiredLocked(currentDate: now())
+        return entries.count
+    }
+
+    func invalidateIfNamespaceChanged(_ namespace: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if activeNamespace != namespace {
+            entries.removeAll()
+            accessOrder.removeAll()
+            activeNamespace = namespace
+        }
+    }
+
+    func value(forKey key: Key) -> Value? {
+        lock.lock()
+        defer { lock.unlock() }
+        let currentDate = now()
+        guard let entry = entries[key] else {
+            return nil
+        }
+        if entry.expiresAt <= currentDate {
+            entries.removeValue(forKey: key)
+            accessOrder.removeAll { $0 == key }
+            return nil
+        }
+        promoteLocked(key)
+        return entry.value
+    }
+
+    func setValue(_ value: Value, forKey key: Key) {
+        guard ttl > 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        let currentDate = now()
+        purgeExpiredLocked(currentDate: currentDate)
+
+        entries[key] = Entry(value: value, expiresAt: currentDate.addingTimeInterval(ttl))
+        promoteLocked(key)
+
+        while entries.count > maxEntries, let oldest = accessOrder.first {
+            accessOrder.removeFirst()
+            entries.removeValue(forKey: oldest)
+        }
+    }
+
+    func removeAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeAll()
+        accessOrder.removeAll()
+        activeNamespace = nil
+    }
+
+    private func promoteLocked(_ key: Key) {
+        if let existingIndex = accessOrder.firstIndex(of: key) {
+            accessOrder.remove(at: existingIndex)
+        }
+        accessOrder.append(key)
+    }
+
+    private func purgeExpiredLocked(currentDate: Date) {
+        let expiredKeys = entries.compactMap { key, entry in
+            entry.expiresAt <= currentDate ? key : nil
+        }
+        guard !expiredKeys.isEmpty else { return }
+        let expiredSet = Set(expiredKeys)
+        for key in expiredKeys {
+            entries.removeValue(forKey: key)
+        }
+        accessOrder.removeAll { expiredSet.contains($0) }
+    }
 }
 
 class APIService: ObservableObject {
     static let requestTimeoutInterval: TimeInterval = 30
+    static let defaultCacheMaxEntries = 64
+    static let defaultCacheTTL: TimeInterval = 300
     static let shared = APIService()
 
     private static let keychainKey = "perplexityAPIKey"
     private static let activeProviderDefaultsKey = "nova_ai_provider"
     private let sendSearch: (URLRequest) async throws -> (Data, URLResponse)
+    private let retryPolicy: APIRetryPolicy
+    private let now: () -> Date
+    private let sleep: (TimeInterval) async throws -> Void
+    private let searchCache: ExtensionResponseCache<String, SearchResult>
+    private let summaryCache: ExtensionResponseCache<String, PageSummary>
+
     @Published var provider: AIProvider
     @Published var apiKey: String
     @Published var baseURL: String
     @Published var model: String
 
-    init(apiKey: String, sendSearch: @escaping (URLRequest) async throws -> (Data, URLResponse)) {
-        self.provider = .perplexity
-        self.apiKey = apiKey
-        self.baseURL = ""
-        self.model = ""
-        self.sendSearch = sendSearch
+    private static let defaultSleep: (TimeInterval) async throws -> Void = { delay in
+        let nanos = UInt64(max(0, delay) * 1_000_000_000)
+        try await Task.sleep(nanoseconds: nanos)
     }
 
-    init(config: AIProviderConfig, sendSearch: @escaping (URLRequest) async throws -> (Data, URLResponse)) {
+    convenience init(apiKey: String, sendSearch: @escaping (URLRequest) async throws -> (Data, URLResponse)) {
+        self.init(
+            config: AIProviderConfig(provider: .perplexity, apiKey: apiKey),
+            retryPolicy: .default,
+            cacheMaxEntries: Self.defaultCacheMaxEntries,
+            cacheTTL: Self.defaultCacheTTL,
+            now: Date.init,
+            sleep: Self.defaultSleep,
+            sendSearch: sendSearch
+        )
+    }
+
+    convenience init(config: AIProviderConfig, sendSearch: @escaping (URLRequest) async throws -> (Data, URLResponse)) {
+        self.init(
+            config: config,
+            retryPolicy: .default,
+            cacheMaxEntries: Self.defaultCacheMaxEntries,
+            cacheTTL: Self.defaultCacheTTL,
+            now: Date.init,
+            sleep: Self.defaultSleep,
+            sendSearch: sendSearch
+        )
+    }
+
+    init(
+        config: AIProviderConfig,
+        retryPolicy: APIRetryPolicy = .default,
+        cacheMaxEntries: Int = APIService.defaultCacheMaxEntries,
+        cacheTTL: TimeInterval = APIService.defaultCacheTTL,
+        now: @escaping () -> Date = Date.init,
+        sleep: @escaping (TimeInterval) async throws -> Void = { delay in
+            let nanos = UInt64(max(0, delay) * 1_000_000_000)
+            try await Task.sleep(nanoseconds: nanos)
+        },
+        sendSearch: @escaping (URLRequest) async throws -> (Data, URLResponse)
+    ) {
         self.provider = config.provider
         self.apiKey = config.apiKey
         self.baseURL = config.baseURL
         self.model = config.model
+        self.retryPolicy = retryPolicy
+        self.now = now
+        self.sleep = sleep
         self.sendSearch = sendSearch
+        self.searchCache = ExtensionResponseCache(maxEntries: cacheMaxEntries, ttl: cacheTTL, now: now)
+        self.summaryCache = ExtensionResponseCache(maxEntries: cacheMaxEntries, ttl: cacheTTL, now: now)
     }
 
     private init() {
         self.sendSearch = { try await URLSession.shared.data(for: $0) }
+        self.retryPolicy = .default
+        self.now = Date.init
+        self.sleep = Self.defaultSleep
+        self.searchCache = ExtensionResponseCache(
+            maxEntries: Self.defaultCacheMaxEntries,
+            ttl: Self.defaultCacheTTL,
+            now: Date.init
+        )
+        self.summaryCache = ExtensionResponseCache(
+            maxEntries: Self.defaultCacheMaxEntries,
+            ttl: Self.defaultCacheTTL,
+            now: Date.init
+        )
         let rawProvider = UserDefaults.standard.string(forKey: Self.activeProviderDefaultsKey) ?? AIProvider.perplexity.rawValue
         let activeProvider = AIProvider(rawValue: rawProvider) ?? .perplexity
         self.provider = activeProvider
@@ -130,6 +468,154 @@ class APIService: ObservableObject {
             } ?? KeychainHelper.load(forKey: APIService.keychainKey) ?? ""
         } else {
             self.apiKey = KeychainHelper.load(forKey: activeProvider.keychainKey) ?? ""
+        }
+    }
+
+    func invalidateCache() {
+        searchCache.removeAll()
+        summaryCache.removeAll()
+    }
+
+    var cachedSearchCount: Int {
+        searchCache.count
+    }
+
+    var cachedSummaryCount: Int {
+        summaryCache.count
+    }
+
+    var currentConfig: AIProviderConfig {
+        AIProviderConfig(provider: provider, apiKey: apiKey, baseURL: baseURL, model: model)
+    }
+
+    func validateConfiguration(_ config: AIProviderConfig? = nil) -> AIProviderValidationResult {
+        (config ?? currentConfig).validate()
+    }
+
+    static func sanitizeDiagnosticText(_ text: String, secrets: [String]) -> String {
+        var sanitized = text
+        for secret in secrets {
+            let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                sanitized = sanitized.replacingOccurrences(of: trimmed, with: "[REDACTED]")
+            }
+        }
+        return sanitized
+    }
+
+    func diagnoseConnection(for config: AIProviderConfig? = nil) async -> AIProviderDiagnosticReport {
+        let effectiveConfig = config ?? currentConfig
+        let validation = effectiveConfig.validate()
+        let targetProvider = effectiveConfig.provider
+        let trimmedKey = effectiveConfig.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard validation.isValid,
+              let resolvedBaseURL = validation.resolvedBaseURL,
+              let resolvedModel = validation.resolvedModel else {
+            let firstIssue = validation.issues.first?.message ?? "Invalid provider configuration"
+            return AIProviderDiagnosticReport(
+                provider: targetProvider,
+                displayName: targetProvider.displayName,
+                endpointHost: validation.sanitizedEndpointHost,
+                effectiveModel: validation.resolvedModel ?? targetProvider.defaultModel,
+                hasAPIKey: validation.hasAPIKey,
+                status: .invalidConfiguration,
+                validationIssues: validation.issues,
+                latencyMs: nil,
+                summary: Self.sanitizeDiagnosticText(firstIssue, secrets: [trimmedKey])
+            )
+        }
+
+        let request: URLRequest
+        do {
+            request = try buildRequest(
+                provider: targetProvider,
+                apiKey: trimmedKey,
+                baseURL: resolvedBaseURL,
+                model: resolvedModel,
+                isSearch: true,
+                systemPrompt: "Respond with OK.",
+                userPrompt: "ping",
+                maxTokens: 1
+            )
+        } catch {
+            return AIProviderDiagnosticReport(
+                provider: targetProvider,
+                displayName: targetProvider.displayName,
+                endpointHost: validation.sanitizedEndpointHost,
+                effectiveModel: resolvedModel,
+                hasAPIKey: true,
+                status: .invalidConfiguration,
+                validationIssues: validation.issues,
+                latencyMs: nil,
+                summary: Self.sanitizeDiagnosticText(error.localizedDescription, secrets: [trimmedKey])
+            )
+        }
+
+        let startedAt = now()
+        do {
+            let (_, response) = try await sendSearch(request)
+            let latencyMs = max(0, Int((now().timeIntervalSince(startedAt) * 1000.0).rounded()))
+            guard let httpResponse = response as? HTTPURLResponse else {
+                return AIProviderDiagnosticReport(
+                    provider: targetProvider,
+                    displayName: targetProvider.displayName,
+                    endpointHost: validation.sanitizedEndpointHost,
+                    effectiveModel: resolvedModel,
+                    hasAPIKey: true,
+                    status: .unreachable,
+                    validationIssues: [],
+                    latencyMs: latencyMs,
+                    summary: "Received non-HTTP response from \(targetProvider.displayName)"
+                )
+            }
+
+            let statusCode = httpResponse.statusCode
+            let status: AIProviderDiagnosticStatus
+            let summary: String
+            switch statusCode {
+            case 200..<300:
+                status = .ready
+                summary = "\(targetProvider.displayName) connected (\(resolvedModel), \(latencyMs) ms)"
+            case 401, 403:
+                status = .unauthorized
+                summary = "\(targetProvider.displayName) rejected the API key (HTTP \(statusCode))"
+            case 429:
+                status = .rateLimited
+                summary = "\(targetProvider.displayName) rate limit reached (HTTP 429)"
+            case 500...599:
+                status = .serverError(statusCode)
+                summary = "\(targetProvider.displayName) service error (HTTP \(statusCode))"
+            default:
+                status = .httpError(statusCode)
+                summary = "\(targetProvider.displayName) returned HTTP \(statusCode)"
+            }
+
+            return AIProviderDiagnosticReport(
+                provider: targetProvider,
+                displayName: targetProvider.displayName,
+                endpointHost: validation.sanitizedEndpointHost,
+                effectiveModel: resolvedModel,
+                hasAPIKey: true,
+                status: status,
+                validationIssues: [],
+                latencyMs: latencyMs,
+                summary: Self.sanitizeDiagnosticText(summary, secrets: [trimmedKey])
+            )
+        } catch {
+            let latencyMs = max(0, Int((now().timeIntervalSince(startedAt) * 1000.0).rounded()))
+            let sanitized = Self.sanitizeDiagnosticText(error.localizedDescription, secrets: [trimmedKey])
+            return AIProviderDiagnosticReport(
+                provider: targetProvider,
+                displayName: targetProvider.displayName,
+                endpointHost: validation.sanitizedEndpointHost,
+                effectiveModel: resolvedModel,
+                hasAPIKey: true,
+                status: .unreachable,
+                validationIssues: [],
+                latencyMs: latencyMs,
+                summary: "Unable to reach \(targetProvider.displayName): \(sanitized)"
+            )
         }
     }
 
@@ -147,10 +633,25 @@ class APIService: ObservableObject {
     func search(_ query: String) async throws -> SearchResult {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
+            invalidateCache()
             throw APIError.missingAPIKey
         }
 
         let resolved = try resolveConfiguration()
+        let namespace = Self.configNamespace(
+            provider: provider,
+            baseURL: resolved.baseURL,
+            model: resolved.model,
+            apiKey: trimmedKey
+        )
+        searchCache.invalidateIfNamespaceChanged(namespace)
+        summaryCache.invalidateIfNamespaceChanged(namespace)
+
+        let cacheKey = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let cached = searchCache.value(forKey: cacheKey) {
+            return cached
+        }
+
         let systemPrompt = "You are Nova, a concise and accurate AI search assistant. Answer clearly using Markdown."
         let request = try buildRequest(
             provider: provider,
@@ -166,13 +667,31 @@ class APIService: ObservableObject {
         let data = try await performRequest(request)
         let parsed = try parseResponse(provider: provider, isSearch: true, data: data)
 
-        return SearchResult(query: query, answer: parsed.answer, sources: parsed.sources, suggestions: [])
+        let result = SearchResult(query: query, answer: parsed.answer, sources: parsed.sources, suggestions: [])
+        searchCache.setValue(result, forKey: cacheKey)
+        return result
     }
 
     func summarize(_ content: String, title: String, url pageURL: String) async throws -> PageSummary {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
+            invalidateCache()
             throw APIError.missingAPIKey
+        }
+
+        let resolved = try resolveConfiguration()
+        let namespace = Self.configNamespace(
+            provider: provider,
+            baseURL: resolved.baseURL,
+            model: resolved.model,
+            apiKey: trimmedKey
+        )
+        searchCache.invalidateIfNamespaceChanged(namespace)
+        summaryCache.invalidateIfNamespaceChanged(namespace)
+
+        let cacheKey = "\(pageURL.trimmingCharacters(in: .whitespacesAndNewlines))|\(title.trimmingCharacters(in: .whitespacesAndNewlines))|\(Self.fnv1aHex(content))"
+        if let cached = summaryCache.value(forKey: cacheKey) {
+            return cached
         }
 
         let prompt = """
@@ -185,7 +704,6 @@ class APIService: ObservableObject {
         Content: \(content)
         """
 
-        let resolved = try resolveConfiguration()
         let request = try buildRequest(
             provider: provider,
             apiKey: trimmedKey,
@@ -200,30 +718,40 @@ class APIService: ObservableObject {
         let data = try await performRequest(request)
         let parsed = try parseResponse(provider: provider, isSearch: false, data: data)
 
-        return PageSummary(url: pageURL, title: title, summary: parsed.answer)
+        let summary = PageSummary(url: pageURL, title: title, summary: parsed.answer)
+        summaryCache.setValue(summary, forKey: cacheKey)
+        return summary
     }
 
     private func resolveConfiguration() throws -> (baseURL: String, model: String) {
-        let rawBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveBaseURL: String
-        if !rawBaseURL.isEmpty {
-            guard Self.isSafeHTTPURLString(rawBaseURL) else {
-                throw APIError.invalidConfiguration("Invalid base URL for \(provider.displayName): must be a valid http(s) URL")
+        let validation = currentConfig.validate()
+        guard let resolvedBaseURL = validation.resolvedBaseURL,
+              let resolvedModel = validation.resolvedModel else {
+            let nonKeyIssue = validation.issues.first {
+                if case .missingAPIKey = $0 { return false }
+                return true
             }
-            effectiveBaseURL = rawBaseURL.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
-        } else if provider == .custom {
-            throw APIError.invalidConfiguration("Base URL is required for custom provider")
-        } else {
-            effectiveBaseURL = provider.defaultBaseURL
+            throw APIError.invalidConfiguration(nonKeyIssue?.message ?? "Invalid provider configuration")
         }
+        return (resolvedBaseURL, resolvedModel)
+    }
 
-        let rawModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveModel = rawModel.isEmpty ? provider.defaultModel : rawModel
-        if provider == .custom && effectiveModel.isEmpty {
-            throw APIError.invalidConfiguration("Model name is required for custom provider")
+    private static func configNamespace(
+        provider: AIProvider,
+        baseURL: String,
+        model: String,
+        apiKey: String
+    ) -> String {
+        "\(provider.rawValue)|\(baseURL)|\(model)|\(fnv1aHex(apiKey))"
+    }
+
+    private static func fnv1aHex(_ value: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in value.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 0x100000001b3
         }
-
-        return (effectiveBaseURL, effectiveModel)
+        return String(hash, radix: 16)
     }
 
     private static func isSafeHTTPURLString(_ value: String) -> Bool {
@@ -378,27 +906,44 @@ class APIService: ObservableObject {
     }
 
     private func performRequest(_ request: URLRequest) async throws -> Data {
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await sendSearch(request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let urlError as URLError where urlError.code == .cancelled {
-            throw urlError
-        } catch let error as APIError {
-            throw error
-        } catch {
-            throw APIError.networkError
-        }
+        for attempt in 0...retryPolicy.maxRetries {
+            try Task.checkCancellation()
 
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw APIError.invalidResponse
-        }
-        guard (200..<300).contains(httpResponse.statusCode) else {
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await sendSearch(request)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                throw urlError
+            } catch let error as APIError {
+                throw error
+            } catch {
+                throw APIError.networkError
+            }
+
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw APIError.invalidResponse
+            }
+            if (200..<300).contains(httpResponse.statusCode) {
+                return data
+            }
+
+            if retryPolicy.shouldRetry(statusCode: httpResponse.statusCode, attempt: attempt) {
+                let delay = retryPolicy.retryDelay(for: httpResponse, attempt: attempt, now: now())
+                try Task.checkCancellation()
+                if delay > 0 {
+                    try await sleep(delay)
+                }
+                try Task.checkCancellation()
+                continue
+            }
+
             throw APIError.httpError(statusCode: httpResponse.statusCode)
         }
-        return data
+
+        throw APIError.invalidResponse
     }
     
     func saveAPIKey(_ key: String) {
@@ -414,6 +959,7 @@ class APIService: ObservableObject {
         self.apiKey = trimmedKey
         self.baseURL = trimmedBaseURL
         self.model = trimmedModel
+        invalidateCache()
 
         UserDefaults.standard.set(provider.rawValue, forKey: Self.activeProviderDefaultsKey)
         UserDefaults.standard.set(trimmedBaseURL, forKey: "nova_ai_base_url_\(provider.rawValue)")
