@@ -2,10 +2,19 @@
 // Requests and whole replies are still described in nova-shared.js; this file only adds
 // each provider's streaming switch and how to read its events.
 
-import { buildProviderRequest, isSafeHttpUrl, normalizeProviderConfig, parseProviderResponse } from './nova-shared.js';
+import {
+    buildProviderRequest,
+    fetchWithRetry,
+    isSafeHttpUrl,
+    normalizeProviderConfig,
+    parseProviderResponse
+} from './nova-shared.js';
 
 /** How long the provider may stay silent. A long answer that keeps arriving never times out. */
 const STALL_TIMEOUT_MS = 30_000;
+
+/** The longest timer there is: the stall timer ends a request, not the retry helper's deadline. */
+const NO_DEADLINE_MS = 2 ** 31 - 1;
 
 /**
  * @typedef {Object} AnswerSoFar
@@ -260,9 +269,17 @@ export async function streamAISearch(query, apiKeyOrConfig, {
             controller.abort();
         }, stallTimeoutMs);
     };
-    const send = ({ url, headers, body }) => {
+    // Busy providers (429, 502, 503, 504) are asked again, as for a whole reply
+    const releases = [];
+    const send = async ({ url, headers, body }) => {
         heard();
-        return fetch(url, { method: 'POST', headers, body, signal: controller.signal });
+        const { response, cleanup } = await fetchWithRetry(
+            url,
+            { method: 'POST', headers, body, signal: controller.signal },
+            { timeoutMs: NO_DEADLINE_MS, secrets: [config.apiKey] }
+        );
+        releases.push(cleanup);
+        return response;
     };
 
     const state = new AnswerState(config.provider);
@@ -295,6 +312,7 @@ export async function streamAISearch(query, apiKeyOrConfig, {
         throw problem;
     } finally {
         clearTimeout(timer);
+        releases.forEach(release => release());
         signal?.removeEventListener('abort', stop);
     }
 }

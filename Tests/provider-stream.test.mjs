@@ -224,7 +224,7 @@ describe('streamAISearch', () => {
         assert.equal(fetch.mock.callCount(), 2);
     });
 
-    it('explains refused, failed and unreachable requests, and sends each once', async t => {
+    it('explains refused, failed and unreachable requests, retrying only busy providers', async t => {
         const cases = [
             [401, /Invalid or expired API key \(401\)/],
             [403, /Access denied \(403\)/],
@@ -235,11 +235,19 @@ describe('streamAISearch', () => {
         for (const [status, message] of cases) {
             const { mock } = t.mock.method(globalThis, 'fetch', async () => new Response('no', { status }));
             await assert.rejects(streamAISearch('tides?', configFor('openai')), message);
-            assert.equal(mock.callCount(), 1);
+            assert.equal(mock.callCount(), [429, 503].includes(status) ? 3 : 1, `calls for ${status}`);
             mock.restore();
         }
         t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Load failed'); });
         await assert.rejects(streamAISearch('tides?', configFor('openai')), /Can't reach OpenAI/);
+    });
+
+    it('answers once a busy provider is free again', async t => {
+        let calls = 0;
+        t.mock.method(globalThis, 'fetch', async () =>
+            ++calls === 1 ? new Response('busy', { status: 503 }) : streamed([sse(STREAMS.openai)]));
+        assert.equal((await streamAISearch('tides?', configFor('openai'))).answer, ANSWER);
+        assert.equal(calls, 2);
     });
 
     it('sends nothing without a key or a question', async t => {
