@@ -124,4 +124,31 @@ final class SearchServiceResilienceTests: XCTestCase {
             XCTAssertEqual(SearchService.retryDelay(for: response, attempt: 0, now: now), expected, accuracy: 0.001, header)
         }
     }
+
+    func testCacheReclaimsExpiredEntriesBeforeEvictingLiveOnes() {
+        var clock = Date(timeIntervalSince1970: 1_700_000_000)
+        let cache = ResponseCache(maxEntries: 2, ttl: 60, now: { clock })
+        cache.store(Data("stale".utf8), for: ["stale"])
+        clock += 50
+        cache.store(Data("live".utf8), for: ["live"])
+        clock += 20 // "stale" is now expired (70s > 60s), "live" still has 40s remaining
+        cache.store(Data("fresh".utf8), for: ["fresh"])
+
+        XCTAssertNil(cache.data(for: ["stale"]))
+        XCTAssertEqual(cache.data(for: ["live"]), Data("live".utf8))
+        XCTAssertEqual(cache.data(for: ["fresh"]), Data("fresh".utf8))
+    }
+
+    func testGeminiResponseSkipsThoughtPartsAndDeduplicatesGroundingSources() async throws {
+        let body = """
+        {"candidates":[{"content":{"parts":[{"text":"internal reasoning","thought":true},{"text":"Visible answer"}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://swift.org"}},{"web":{"uri":"https://swift.org"}},{"web":{"uri":"https://example.com"}}]}}]}
+        """
+        let service = SearchService(
+            loadConfig: { AIProviderConfig(provider: .google, apiKey: "AIza-test") },
+            send: { request in try self.reply(request, body: body) }
+        )
+        let result = try await service.search(query: "what is swift?", mode: .ai)
+        XCTAssertEqual(result.answer, "Visible answer")
+        XCTAssertEqual(result.sources.map(\.url.absoluteString), ["https://swift.org", "https://example.com"])
+    }
 }
