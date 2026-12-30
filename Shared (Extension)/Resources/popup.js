@@ -32,7 +32,7 @@ let cachedProviderConfigs = {};
 const POPUP_PROVIDERS = {
     perplexity: { name: 'Perplexity', defaultModel: 'sonar', signupURL: 'https://www.perplexity.ai/settings/api', placeholder: 'pplx-...' },
     openai: { name: 'OpenAI', defaultModel: 'gpt-4o-mini', signupURL: 'https://platform.openai.com/api-keys', placeholder: 'sk-...' },
-    anthropic: { name: 'Anthropic', defaultModel: 'claude-3-5-haiku-latest', signupURL: 'https://console.anthropic.com/settings/keys', placeholder: 'sk-ant-...' },
+    anthropic: { name: 'Anthropic', defaultModel: 'claude-haiku-5-5', signupURL: 'https://console.anthropic.com/settings/keys', placeholder: 'sk-ant-...' },
     google: { name: 'Google Gemini', defaultModel: 'gemini-2.5-flash', signupURL: 'https://aistudio.google.com/apikey', placeholder: 'AIza...' },
     openrouter: { name: 'OpenRouter', defaultModel: 'openai/gpt-4o-mini', signupURL: 'https://openrouter.ai/keys', placeholder: 'sk-or-...' },
     custom: { name: 'Custom (OpenAI-compatible)', defaultModel: 'gpt-4o-mini', signupURL: '', placeholder: 'Enter API key' }

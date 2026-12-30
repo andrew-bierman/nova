@@ -46,7 +46,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .perplexity: return "sonar"
         case .openai: return "gpt-4o-mini"
-        case .anthropic: return "claude-3-5-haiku-latest"
+        case .anthropic: return "claude-haiku-5-5"
         case .google: return "gemini-2.5-flash"
         case .openrouter: return "openai/gpt-4o-mini"
         case .custom: return ""
@@ -330,9 +330,10 @@ class SearchService {
         case .anthropic:
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            // Claude thinks by default and thinking counts toward max_tokens, so leave room for the answer.
             let body: [String: Any] = [
                 "model": model,
-                "max_tokens": 1024,
+                "max_tokens": 4096,
                 "system": systemPrompt,
                 "messages": [["role": "user", "content": query]]
             ]
