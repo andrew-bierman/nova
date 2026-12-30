@@ -721,6 +721,36 @@ body {
     color: var(--text-secondary);
 }
 
+/* An answer that is still being written */
+.stop-search {
+    text-align: center;
+}
+
+.stop-search button {
+    margin-bottom: 16px;
+}
+
+.answer-in-progress p:last-child::after {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 1em;
+    margin-inline-start: 3px;
+    vertical-align: text-bottom;
+    border-radius: 2px;
+    background: var(--accent-color);
+}
+
+.result-card.replaces-draft {
+    animation: none;
+}
+
+.result-notice {
+    margin-top: 12px;
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
 /* Copilot Suggestions */
 .copilot-section {
     margin-top: 20px;
