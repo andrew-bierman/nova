@@ -46,7 +46,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .perplexity: return "sonar"
         case .openai: return "gpt-4o-mini"
-        case .anthropic: return "claude-3-5-haiku-latest"
+        case .anthropic: return "claude-haiku-5-5"
         case .google: return "gemini-2.5-flash"
         case .openrouter: return "openai/gpt-4o-mini"
         case .custom: return ""
@@ -130,21 +130,60 @@ struct AIProviderConfig: Equatable {
     }
 }
 
+/// Bounded in-memory cache of provider replies that expire after `ttl`.
+final class ResponseCache: @unchecked Sendable {
+    private let maxEntries: Int
+    private let ttl: TimeInterval
+    private let now: () -> Date
+    private let lock = NSLock()
+    private var entries: [[String]: (data: Data, expiresAt: Date)] = [:]
+
+    init(maxEntries: Int = 64, ttl: TimeInterval = 300, now: @escaping () -> Date = Date.init) {
+        self.maxEntries = maxEntries
+        self.ttl = ttl
+        self.now = now
+    }
+
+    func data(for key: [String]) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[key], entry.expiresAt > now() else { return nil }
+        return entry.data
+    }
+
+    func store(_ data: Data, for key: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        // Every entry lives equally long, so the one expiring first is the oldest.
+        if entries[key] == nil, entries.count >= maxEntries,
+           let oldest = entries.min(by: { $0.value.expiresAt < $1.value.expiresAt })?.key {
+            entries[oldest] = nil
+        }
+        entries[key] = (data, now().addingTimeInterval(ttl))
+    }
+}
+
 class SearchService {
+    static let maxRetries = 2
+    static let maxRetryDelay: TimeInterval = 5
+    private static let retriableStatusCodes: Set<Int> = [429, 502, 503, 504]
     static let requestTimeoutInterval: TimeInterval = 30
     static let shared = SearchService()
     private let loadConfig: () -> AIProviderConfig
     private let send: (URLRequest) async throws -> (Data, URLResponse)
+    private let cache: ResponseCache
+    private let sleep: (TimeInterval) async throws -> Void
 
-    init(
+    convenience init(
         loadAPIKey: @escaping () -> String = { KeychainHelper.load(forKey: "perplexityAPIKey") ?? "" },
         send: @escaping (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
     ) {
+        let loadConfig: () -> AIProviderConfig
         if let rawProvider = UserDefaults.standard.string(forKey: AIProviderConfig.activeProviderDefaultsKey),
            rawProvider != AIProvider.perplexity.rawValue {
-            self.loadConfig = { AIProviderConfig.loadActive() }
+            loadConfig = { AIProviderConfig.loadActive() }
         } else {
-            self.loadConfig = {
+            loadConfig = {
                 var config = AIProviderConfig.loadActive()
                 let key = loadAPIKey()
                 if !key.isEmpty || config.provider == .perplexity {
@@ -153,15 +192,19 @@ class SearchService {
                 return config
             }
         }
-        self.send = send
+        self.init(loadConfig: loadConfig, send: send)
     }
 
     init(
         loadConfig: @escaping () -> AIProviderConfig,
-        send: @escaping (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+        send: @escaping (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) },
+        cache: ResponseCache = ResponseCache(),
+        sleep: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
     ) {
         self.loadConfig = loadConfig
         self.send = send
+        self.cache = cache
+        self.sleep = sleep
     }
 
     enum SearchError: LocalizedError, Equatable {
@@ -271,8 +314,19 @@ class SearchService {
             query: query
         )
 
-        let data = try await performRequest(request)
+        // Every setting that changes the answer is in the key, so editing one misses the cache.
+        let cacheKey = [provider.rawValue, effectiveBaseURL, effectiveModel, apiKey, query]
+        let cached = cache.data(for: cacheKey)
+        let data: Data
+        if let cached {
+            data = cached
+        } else {
+            data = try await performRequest(request)
+        }
         let parsed = try parseAIResponse(provider: provider, data: data)
+        if cached == nil {
+            cache.store(data, for: cacheKey)
+        }
 
         return SearchResult(
             query: query,
@@ -330,9 +384,10 @@ class SearchService {
         case .anthropic:
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            // Claude thinks by default and thinking counts toward max_tokens, so leave room for the answer.
             let body: [String: Any] = [
                 "model": model,
-                "max_tokens": 1024,
+                "max_tokens": 4096,
                 "system": systemPrompt,
                 "messages": [["role": "user", "content": query]]
             ]
@@ -456,9 +511,20 @@ class SearchService {
         
         var request = URLRequest(url: url)
         request.timeoutInterval = Self.requestTimeoutInterval
-        let data = try await performRequest(request)
+        let cacheKey = ["web", url.absoluteString]
+        let cached = cache.data(for: cacheKey)
+        let data: Data
+        if let cached {
+            data = cached
+        } else {
+            data = try await performRequest(request)
+        }
 
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            // Only a readable reply is worth keeping; a garbled one should be asked for again.
+            if cached == nil {
+                cache.store(data, for: cacheKey)
+            }
             let abstract = (json["AbstractText"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let abstractURL = json["AbstractURL"] as? String ?? ""
             
@@ -539,31 +605,56 @@ class SearchService {
         return components.url
     }
 
+    /// Sends a request, retrying a rate limit or gateway failure a bounded number of times.
     private func performRequest(_ request: URLRequest) async throws -> Data {
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await send(request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as SearchError {
-            throw error
-        } catch let urlError as URLError {
-            if urlError.code == .cancelled {
-                throw urlError
+        var attempt = 0
+        while true {
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await send(request)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as SearchError {
+                throw error
+            } catch let urlError as URLError {
+                if urlError.code == .cancelled {
+                    throw urlError
+                }
+                throw SearchError.networkError(urlError.localizedDescription)
+            } catch {
+                throw SearchError.networkError(error.localizedDescription)
             }
-            throw SearchError.networkError(urlError.localizedDescription)
-        } catch {
-            throw SearchError.networkError(error.localizedDescription)
-        }
 
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw SearchError.invalidResponse
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw SearchError.invalidResponse
+            }
+            if (200..<300).contains(httpResponse.statusCode) {
+                return data
+            }
+            guard attempt < Self.maxRetries, Self.retriableStatusCodes.contains(httpResponse.statusCode) else {
+                throw SearchError.httpError(statusCode: httpResponse.statusCode)
+            }
+            // `sleep` throws when the search is cancelled, which ends the retries.
+            try await sleep(Self.retryDelay(for: httpResponse, attempt: attempt))
+            attempt += 1
         }
-        guard (200..<300).contains(httpResponse.statusCode) else {
-            throw SearchError.httpError(statusCode: httpResponse.statusCode)
+    }
+
+    /// The server's `Retry-After` (seconds or an HTTP date), or else a doubling delay, both capped.
+    static func retryDelay(for response: HTTPURLResponse, attempt: Int, now: Date = Date()) -> TimeInterval {
+        var delay = 0.25 * pow(2, Double(attempt))
+        if let header = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces) {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            if let seconds = Double(header), seconds.isFinite {
+                delay = seconds
+            } else if let date = formatter.date(from: header) {
+                delay = date.timeIntervalSince(now)
+            }
         }
-        return data
+        return min(maxRetryDelay, max(0, delay))
     }
     
     /// Debug simulator builds can point a provider at a loopback test server.

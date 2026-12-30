@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import { NovaSearch } from '../Shared (Extension)/Resources/nova-shared.js';
 
 let listener;
@@ -12,7 +12,7 @@ globalThis.browser = {
     } },
     action: { onClicked: { addListener() {} } }
 };
-await import('../Shared (Extension)/Resources/background.js');
+const { clearBackgroundAICache } = await import('../Shared (Extension)/Resources/background.js');
 
 const search = new NovaSearch();
 const query = 'What is synthetic search?';
@@ -35,7 +35,11 @@ function message(action, data = {}) {
     });
 }
 
-test('AI search sends Agent requests and reads interleaved typed output', async t => {
+beforeEach(() => {
+    clearBackgroundAICache();
+});
+
+test('AI search sends Agent requests, caches identical follow-up hits, and reads interleaved typed output', async t => {
     key = 'synthetic-key';
     const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(fixture));
     const expected = { answer: 'Synthetic answer [1] [2]', sources: [
@@ -43,15 +47,23 @@ test('AI search sends Agent requests and reads interleaved typed output', async 
     ] };
     assert.deepEqual(await search.performAISearch(query, key), expected);
     assert.deepEqual(await message('search'), expected);
+    // Repeated identical query through background hits the LRU TTL cache
     assert.deepEqual(await message('askAI'), expected);
+    assert.equal(fetch.mock.callCount(), 2);
+
+    // Distinct askAI query still sends a fresh Agent request
+    const followUp = 'What is synthetic askAI?';
+    assert.deepEqual(await message('askAI', { query: followUp }), expected);
     assert.equal(fetch.mock.callCount(), 3);
-    for (const { arguments: [url, request] } of fetch.mock.calls) {
+
+    const expectedInputs = [query, query, followUp];
+    fetch.mock.calls.forEach(({ arguments: [url, request] }, index) => {
         assert.equal(url, 'https://api.perplexity.ai/v1/agent');
         assert.equal(request.method, 'POST');
         assert.equal(request.headers.Authorization, 'Bearer synthetic-key');
         assert.equal(request.headers['Content-Type'], 'application/json');
-        assert.deepEqual(JSON.parse(request.body), { effort: 'fast', input: query });
-    }
+        assert.deepEqual(JSON.parse(request.body), { effort: 'fast', input: expectedInputs[index] });
+    });
 });
 
 test('AI search rejects malformed and non-success responses', async t => {

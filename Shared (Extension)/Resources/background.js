@@ -1,18 +1,55 @@
 import {
     AI_PROVIDERS,
     DEFAULT_AI_PROVIDER,
+    PROVIDER_MODEL_PRESETS,
     buildPrompt,
-    buildProviderRequest,
+    createInFlightDeduper,
+    createLRUCache,
+    executeProviderRequest,
     normalizeProviderConfig,
-    parseProviderResponse,
+    redactSecrets,
     requestAISearch,
     restoreRecord
 } from './nova-shared.js';
 
 const SAVED_SUMMARIES_KEY = 'savedSummaries';
 export const MAX_SAVED_SUMMARIES = 100;
+export const AI_CACHE_MAX_ENTRIES = 50;
+export const AI_CACHE_TTL_MS = 5 * 60 * 1000;
 const SUMMARIZE_TIMEOUT_MS = 30_000;
+const CONNECTION_CHECK_TIMEOUT_MS = 15_000;
+
 let summaryWriteQueue = Promise.resolve();
+const aiResponseCache = createLRUCache({
+    maxEntries: AI_CACHE_MAX_ENTRIES,
+    ttlMs: AI_CACHE_TTL_MS
+});
+const aiInFlightRequests = createInFlightDeduper();
+let configGeneration = 0;
+
+export function clearBackgroundAICache() {
+    configGeneration += 1;
+    aiResponseCache.clear();
+    aiInFlightRequests.clear();
+}
+
+export function getBackgroundCacheStats() {
+    return {
+        cache: aiResponseCache.stats(),
+        inFlight: aiInFlightRequests.stats(),
+        configGeneration
+    };
+}
+
+browser.storage?.onChanged?.addListener?.((changes, areaName) => {
+    if (areaName !== 'session' || !changes || typeof changes !== 'object') {
+        return;
+    }
+    if ('aiProvider' in changes || 'providerConfigs' in changes || 'perplexityAPIKey' in changes) {
+        configGeneration += 1;
+        aiResponseCache.clear();
+    }
+});
 
 function enqueueSummaryWrite(operation) {
     const run = summaryWriteQueue.then(operation, operation);
@@ -20,12 +57,12 @@ function enqueueSummaryWrite(operation) {
     return run;
 }
 
-function formatErrorMessage(error, fallback = 'Unexpected error') {
+function formatErrorMessage(error, fallback = 'Unexpected error', secrets = []) {
     if (error && typeof error.message === 'string' && error.message) {
-        return error.message;
+        return redactSecrets(error.message, secrets);
     }
     if (error !== undefined && error !== null && String(error)) {
-        return String(error);
+        return redactSecrets(String(error), secrets);
     }
     return fallback;
 }
@@ -228,6 +265,7 @@ async function getStoredProviderConfig() {
     return {
         provider,
         apiKey,
+        legacyPerplexityAPIKey: typeof stored?.perplexityAPIKey === 'string' ? stored.perplexityAPIKey : '',
         baseURL: typeof activeEntry.baseURL === 'string' ? activeEntry.baseURL : '',
         model: typeof activeEntry.model === 'string' ? activeEntry.model : '',
         providerConfigs
@@ -259,7 +297,7 @@ async function saveProviderSettings(request) {
             model: request.model
         });
     } catch (error) {
-        return { error: formatErrorMessage(error, 'Invalid provider configuration') };
+        return { error: formatErrorMessage(error, 'Invalid provider configuration', [request.apiKey]) };
     }
 
     const nextConfigs = {
@@ -279,8 +317,96 @@ async function saveProviderSettings(request) {
         payload.perplexityAPIKey = normalized.apiKey;
     }
 
+    configGeneration += 1;
+    aiResponseCache.clear();
     await browser.storage.session.set(payload);
     return { success: true };
+}
+
+export async function handleTestProviderConnection(request = {}) {
+    let stored;
+    try {
+        stored = await getStoredProviderConfig();
+    } catch {
+        stored = { provider: DEFAULT_AI_PROVIDER, apiKey: '', baseURL: '', model: '', providerConfigs: {} };
+    }
+
+    const provider = typeof request.provider === 'string' && request.provider.trim()
+        ? request.provider.trim().toLowerCase()
+        : stored.provider;
+
+    const storedEntry = stored.providerConfigs?.[provider] && typeof stored.providerConfigs[provider] === 'object'
+        ? stored.providerConfigs[provider]
+        : (provider === stored.provider ? stored : {});
+
+    let apiKey;
+    if (Object.prototype.hasOwnProperty.call(request, 'apiKey') && request.apiKey !== undefined) {
+        if (typeof request.apiKey !== 'string' || !request.apiKey.trim()) {
+            return { ok: false, success: false, provider, error: 'Valid API key is required' };
+        }
+        apiKey = request.apiKey.trim();
+    } else {
+        apiKey = storedEntry.apiKey
+            || (provider === stored.provider ? stored.apiKey : '')
+            || (provider === DEFAULT_AI_PROVIDER ? stored.legacyPerplexityAPIKey : '')
+            || '';
+        if (!apiKey) {
+            return { ok: false, success: false, provider, error: 'API key not configured' };
+        }
+        // A saved key only goes to the address it was saved for.
+        const requestedURL = typeof request.baseURL === 'string' ? request.baseURL.trim() : '';
+        if (requestedURL && requestedURL !== (storedEntry.baseURL || '').trim()) {
+            return { ok: false, success: false, provider, error: 'Enter the API key to test a different base URL' };
+        }
+    }
+
+    const baseURL = request.baseURL !== undefined
+        ? (typeof request.baseURL === 'string' ? request.baseURL : '')
+        : (storedEntry.baseURL || '');
+    const model = request.model !== undefined
+        ? (typeof request.model === 'string' ? request.model : '')
+        : (storedEntry.model || '');
+
+    let config;
+    try {
+        config = normalizeProviderConfig({ provider, apiKey, baseURL, model }, { requireApiKey: true });
+    } catch (error) {
+        return {
+            ok: false,
+            success: false,
+            provider,
+            error: formatErrorMessage(error, 'Invalid provider configuration', [apiKey])
+        };
+    }
+
+    const startMs = Date.now();
+    try {
+        const parsed = await executeProviderRequest(config, {
+            operation: 'summarize',
+            systemPrompt: 'Reply with OK.',
+            userPrompt: 'Connection check: reply with OK.',
+            maxTokens: 8,
+            timeoutMs: request.timeoutMs ?? CONNECTION_CHECK_TIMEOUT_MS,
+            retry: { maxRetries: 0 },
+            bypassCache: true
+        });
+        return {
+            ok: true,
+            success: true,
+            provider: config.provider,
+            model: config.model,
+            latencyMs: Math.max(0, Date.now() - startMs),
+            preview: parsed.answer.slice(0, 80)
+        };
+    } catch (error) {
+        return {
+            ok: false,
+            success: false,
+            provider: config.provider,
+            model: config.model,
+            error: formatErrorMessage(error, 'Connection check failed', [config.apiKey])
+        };
+    }
 }
 
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -303,19 +429,19 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
 
     if (request.action === "summarize") {
-        handleSummarization(request.data).then(sendResponse);
+        handleSummarization(request.data, { bypassCache: Boolean(request.bypassCache) }).then(sendResponse);
         return true;
     }
 
     if (request.action === "search" || request.action === "askAI") {
-        handleSearch(request.query, request.page).then(sendResponse);
+        handleSearch(request.query, request.page, { bypassCache: Boolean(request.bypassCache) }).then(sendResponse);
         return true;
     }
 
     if (request.action === "saveAPIKey" || request.action === "saveProviderConfig") {
         saveProviderSettings(request)
             .then(sendResponse)
-            .catch(error => sendResponse({ error: formatErrorMessage(error, 'Could not save API key') }));
+            .catch(error => sendResponse({ error: formatErrorMessage(error, 'Could not save API key', [request.apiKey]) }));
         return true;
     }
 
@@ -334,9 +460,15 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 baseURL: config.baseURL,
                 model: config.model,
                 providerConfigs: config.providerConfigs,
-                providers: AI_PROVIDERS
+                providers: AI_PROVIDERS,
+                presets: PROVIDER_MODEL_PRESETS
             }))
             .catch(error => sendResponse({ error: formatErrorMessage(error, 'Could not get provider configuration') }));
+        return true;
+    }
+
+    if (request.action === "testProviderConnection") {
+        handleTestProviderConnection(request).then(sendResponse);
         return true;
     }
 
@@ -385,7 +517,17 @@ async function checkNewTabOverride() {
     }
 }
 
-export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_MS } = {}) {
+export async function handleSummarization(data, options = {}) {
+    const {
+        timeoutMs = SUMMARIZE_TIMEOUT_MS,
+        bypassCache = false,
+        retry,
+        fetchImpl,
+        sleep,
+        now,
+        random
+    } = options;
+    let storedKey = '';
     try {
         if (!data || typeof data !== 'object' || typeof data.content !== 'string' || !data.content.trim()) {
             return { error: 'Page content is required for summarization' };
@@ -395,77 +537,90 @@ export async function handleSummarization(data, { timeoutMs = SUMMARIZE_TIMEOUT_
         const url = typeof data.url === 'string' ? data.url : '';
         const content = data.content.trim();
 
+        const generation = configGeneration;
         const stored = await getStoredProviderConfig();
         if (!stored.apiKey) {
             return { error: 'API key not configured' };
         }
+        storedKey = stored.apiKey;
 
         const config = normalizeProviderConfig(stored);
-        const req = buildProviderRequest(config, {
-            operation: 'summarize',
-            systemPrompt: 'You are a helpful assistant that summarizes web content concisely. Keep summaries under 200 words.',
-            userPrompt: buildPrompt({ page: { title, url, text: content } }),
-            maxTokens: 512
+        const userPrompt = buildPrompt({
+            page: {
+                title,
+                url,
+                text: content,
+                metadata: data.metadata,
+                headings: data.headings
+            }
         });
 
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-        let result;
-        try {
-            const response = await fetch(req.url, {
-                method: 'POST',
-                headers: req.headers,
-                body: req.body,
-                signal: controller.signal
-            });
+        const parsed = await executeProviderRequest(config, {
+            operation: 'summarize',
+            systemPrompt: 'You are a helpful assistant that summarizes web content concisely. Keep summaries under 200 words.',
+            userPrompt,
+            maxTokens: 512,
+            timeoutMs,
+            retry,
+            cache: aiResponseCache,
+            deduper: aiInFlightRequests,
+            bypassCache,
+            cacheNamespace: `summarize:g${generation}`,
+            shouldCache: () => generation === configGeneration,
+            fetchImpl,
+            sleep,
+            now,
+            random
+        });
 
-            if (response.status === 401) {
-                throw new Error('Invalid API key (401)');
-            }
-            if (response.status === 403) {
-                throw new Error('Access denied (403)');
-            }
-            if (response.status === 429) {
-                throw new Error('Rate limit exceeded (429). Please try again later.');
-            }
-            if (!response.ok) {
-                throw new Error(`API request failed: ${response.status}`);
-            }
-
-            // Keep the timeout armed until the body is fully read.
-            result = await response.json();
-        } finally {
-            clearTimeout(timeoutId);
-        }
-
-        const parsed = parseProviderResponse(config.provider, 'summarize', result);
         return {
             summary: parsed.answer,
             title,
             url
         };
     } catch (error) {
-        if (error && error.name === 'AbortError') {
-            return { error: 'Summarization request timed out' };
-        }
-        return { error: formatErrorMessage(error, 'Summarization failed') };
+        return { error: formatErrorMessage(error, 'Summarization failed', [storedKey]) };
     }
 }
 
-async function handleSearch(question, page) {
+export async function handleSearch(question, page, options = {}) {
+    const {
+        timeoutMs,
+        bypassCache = false,
+        retry,
+        fetchImpl,
+        sleep,
+        now,
+        random
+    } = options;
+    let storedKey = '';
     try {
         // Summarize Page sends the page with an empty question
         if (typeof question !== 'string' || (!question.trim() && !page?.text)) {
             return { error: 'Search query is required' };
         }
+        const generation = configGeneration;
         const stored = await getStoredProviderConfig();
         if (!stored.apiKey) {
             return { error: 'API key not configured' };
         }
+        storedKey = stored.apiKey;
 
-        return await requestAISearch(buildPrompt({ question, page }), stored);
+        return await requestAISearch(buildPrompt({ question, page }), stored, {
+            timeoutMs,
+            retry,
+            cache: aiResponseCache,
+            deduper: aiInFlightRequests,
+            bypassCache,
+            cacheNamespace: `search:g${generation}`,
+            shouldCache: () => generation === configGeneration,
+            fetchImpl,
+            sleep,
+            now,
+            random
+        });
     } catch (error) {
-        return { error: formatErrorMessage(error, 'Search failed') };
+        return { error: formatErrorMessage(error, 'Search failed', [storedKey]) };
     }
 }
 

@@ -9,39 +9,45 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var viewModel: NovaViewModel
-    @State private var showingSidebar = true
     #if !os(macOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
-    
+
     var body: some View {
-        #if os(macOS)
-        NavigationSplitView {
-            SidebarView()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 300)
-        } detail: {
-            MainView()
-        }
-        #else
-        if horizontalSizeClass == .regular {
+        Group {
+            #if os(macOS)
             NavigationSplitView {
                 SidebarView()
+                    .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
             } detail: {
                 MainView()
-                    .modifier(SettingsToolbarModifier())
             }
-        } else {
-            NavigationStack {
-                MainView()
-                    .modifier(SettingsToolbarModifier())
+            #else
+            if horizontalSizeClass == .regular {
+                NavigationSplitView {
+                    SidebarView()
+                } detail: {
+                    MainView()
+                        .modifier(AppToolbarModifier(showLibraryButton: false))
+                }
+            } else {
+                NavigationStack {
+                    MainView()
+                        .modifier(AppToolbarModifier(showLibraryButton: true))
+                }
             }
+            #endif
         }
-        #endif
+        .onAppear {
+            viewModel.refreshProviderStatus()
+        }
     }
 }
 
 #if !os(macOS)
-private struct SettingsToolbarModifier: ViewModifier {
+private struct AppToolbarModifier: ViewModifier {
+    let showLibraryButton: Bool
+
     private var trailingPlacement: ToolbarItemPlacement {
         if #available(iOS 17.0, *) {
             return .topBarTrailing
@@ -50,8 +56,29 @@ private struct SettingsToolbarModifier: ViewModifier {
         }
     }
 
+    private var leadingPlacement: ToolbarItemPlacement {
+        if #available(iOS 17.0, *) {
+            return .topBarLeading
+        } else {
+            return .navigationBarLeading
+        }
+    }
+
     func body(content: Content) -> some View {
         content.toolbar {
+            if showLibraryButton {
+                ToolbarItem(placement: leadingPlacement) {
+                    NavigationLink {
+                        LibraryView()
+                    } label: {
+                        Label("Library", systemImage: "books.vertical")
+                    }
+                    .accessibilityIdentifier("nova-library")
+                    .accessibilityLabel("Library")
+                    .accessibilityHint("Opens favorites, collections, and search history")
+                }
+            }
+
             ToolbarItem(placement: trailingPlacement) {
                 NavigationLink {
                     SettingsView()
@@ -59,17 +86,38 @@ private struct SettingsToolbarModifier: ViewModifier {
                     Label("Settings", systemImage: "gear")
                 }
                 .accessibilityIdentifier("nova-settings")
+                .accessibilityLabel("Settings")
+                .accessibilityHint("Opens AI provider and search preferences")
             }
         }
     }
 }
 #endif
 
-// MARK: - Sidebar
+// MARK: - Sidebar & Library
 struct SidebarView: View {
+    var body: some View {
+        LibraryList(onSelectSearch: {})
+            .listStyle(.sidebar)
+            .navigationTitle("Nova")
+    }
+}
+
+struct LibraryView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        LibraryList(onSelectSearch: { dismiss() })
+            .navigationTitle("Library")
+    }
+}
+
+struct LibraryList: View {
     @EnvironmentObject var viewModel: NovaViewModel
     @State private var showingNewCollection = false
-    
+    @State private var selectedCollection: Collection?
+    let onSelectSearch: () -> Void
+
     var body: some View {
         List {
             Section("Search Modes") {
@@ -77,98 +125,314 @@ struct SidebarView: View {
                     Button {
                         viewModel.pickMode(mode)
                     } label: {
-                        Label(mode.displayName, systemImage: mode.iconName)
+                        HStack {
+                            Label(mode.displayName, systemImage: mode.iconName)
+                            Spacer()
+                            if viewModel.searchMode == mode {
+                                Image(systemName: "checkmark")
+                                    .font(.caption)
+                                    .accessibilityHidden(true)
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                     .foregroundColor(viewModel.searchMode == mode ? .accentColor : .primary)
+                    .accessibilityLabel("\(mode.displayName) search mode")
+                    .accessibilityHint("Switches search mode to \(mode.displayName)")
+                    .accessibilityAddTraits(viewModel.searchMode == mode ? .isSelected : [])
                 }
             }
-            
+
             Section("Favorites") {
-                ForEach(viewModel.favorites) { favorite in
-                    HStack {
-                        if let emoji = favorite.emoji {
-                            Text(emoji)
-                        } else {
-                            Image(systemName: "star")
+                if viewModel.favorites.isEmpty {
+                    Text("No favorites yet")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(viewModel.favorites) { favorite in
+                        HStack {
+                            if let emoji = favorite.emoji {
+                                Text(emoji)
+                            } else {
+                                Image(systemName: "star")
+                                    .accessibilityHidden(true)
+                            }
+                            VStack(alignment: .leading) {
+                                Text(favorite.title)
+                                    .lineLimit(1)
+                                Text(favorite.url.host ?? "")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
                         }
-                        VStack(alignment: .leading) {
-                            Text(favorite.title)
-                                .lineLimit(1)
-                            Text(favorite.url.host ?? "")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(favorite.title), \(favorite.url.host ?? favorite.url.absoluteString)")
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                viewModel.removeFavorite(favorite)
+                            } label: {
+                                Label("Remove", systemImage: "trash")
+                            }
                         }
-                    }
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            viewModel.removeFavorite(favorite)
-                        } label: {
-                            Label("Remove", systemImage: "trash")
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                viewModel.removeFavorite(favorite)
+                            } label: {
+                                Label("Remove", systemImage: "trash")
+                            }
                         }
                     }
                 }
             }
-            
+
             Section("Collections") {
                 ForEach(viewModel.collections) { collection in
-                    Label {
+                    Button {
+                        selectedCollection = collection
+                    } label: {
                         HStack {
+                            Text(collection.emoji)
+                                .accessibilityHidden(true)
                             Text(collection.name)
+                                .foregroundColor(.primary)
                             Spacer()
                             Text("\(collection.queries.count)")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
-                    } icon: {
-                        Text(collection.emoji)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("nova-collection-\(collection.name)")
+                    .accessibilityLabel("\(collection.name), \(collection.queries.count) saved \(collection.queries.count == 1 ? "query" : "queries")")
+                    .accessibilityHint("Opens saved queries in \(collection.name)")
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            viewModel.removeCollection(collection)
+                        } label: {
+                            Label("Delete Collection", systemImage: "trash")
+                        }
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            viewModel.removeCollection(collection)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
                     }
                 }
-                
+
                 Button {
                     showingNewCollection = true
                 } label: {
                     Label("New Collection", systemImage: "plus.circle")
                 }
+                .accessibilityIdentifier("nova-new-collection")
+                .accessibilityLabel("New Collection")
+                .accessibilityHint("Creates a new search collection")
             }
-            
-            Section("Recent") {
-                ForEach(viewModel.searchHistory.prefix(10)) { result in
-                    VStack(alignment: .leading) {
-                        Text(result.query)
-                            .lineLimit(1)
-                        Text(result.timestamp, style: .relative)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+
+            Section("Search History") {
+                HStack(spacing: 6) {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .foregroundColor(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("Filter history...", text: $viewModel.historyFilterQuery)
+                        .textFieldStyle(.plain)
+                        .accessibilityIdentifier("nova-history-filter")
+                        .accessibilityLabel("Filter search history")
+                    if !viewModel.historyFilterQuery.isEmpty {
+                        Button {
+                            viewModel.historyFilterQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("nova-history-filter-clear")
+                        .accessibilityLabel("Clear history filter")
                     }
+                }
+
+                if viewModel.searchHistory.isEmpty {
+                    Text("No recent searches")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else if viewModel.filteredSearchHistory.isEmpty {
+                    Text("No matching history")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(viewModel.filteredSearchHistory) { result in
+                        HStack(spacing: 8) {
+                            Button {
+                                viewModel.selectHistoryResult(result)
+                                onSelectSearch()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(result.query)
+                                        .lineLimit(1)
+                                        .foregroundColor(.primary)
+                                    Text(result.timestamp, style: .relative)
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(result.query)
+                            .accessibilityHint("Opens this saved search result")
+
+                            Button(role: .destructive) {
+                                viewModel.removeHistoryItem(result)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Delete \(result.query) from history")
+                            .accessibilityHint("Removes this item from search history")
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                viewModel.removeHistoryItem(result)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                viewModel.removeHistoryItem(result)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
+
+                    Button(role: .destructive) {
+                        viewModel.clearHistory()
+                    } label: {
+                        Label("Clear History", systemImage: "trash")
+                    }
+                    .accessibilityIdentifier("nova-clear-history")
+                    .accessibilityHint("Clears all saved search history")
                 }
             }
         }
-        .listStyle(.sidebar)
-        .navigationTitle("Nova")
         .sheet(isPresented: $showingNewCollection) {
             NewCollectionView()
         }
+        .sheet(item: $selectedCollection) { collection in
+            CollectionDetailView(
+                collectionID: collection.id,
+                onRunQuery: { query in
+                    viewModel.searchQuery = query
+                    viewModel.performSearch()
+                    onSelectSearch()
+                }
+            )
+        }
+    }
+}
+
+struct CollectionDetailView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var viewModel: NovaViewModel
+    let collectionID: UUID
+    let onRunQuery: (String) -> Void
+
+    private var collection: Collection? {
+        viewModel.collections.first { $0.id == collectionID }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let collection {
+                    List {
+                        if collection.queries.isEmpty {
+                            Text("No saved queries yet. Save a search result to add it here.")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                        } else {
+                            Section("Saved Queries") {
+                                ForEach(collection.queries, id: \.self) { query in
+                                    Button {
+                                        dismiss()
+                                        onRunQuery(query)
+                                    } label: {
+                                        HStack {
+                                            Text(query)
+                                                .foregroundColor(.primary)
+                                            Spacer()
+                                            Image(systemName: "magnifyingglass")
+                                                .foregroundColor(.secondary)
+                                                .accessibilityHidden(true)
+                                        }
+                                    }
+                                    .accessibilityHint("Runs this query again")
+                                }
+                            }
+                        }
+
+                        Section {
+                            Button(role: .destructive) {
+                                viewModel.removeCollection(collection)
+                                dismiss()
+                            } label: {
+                                Label("Delete Collection", systemImage: "trash")
+                            }
+                            .accessibilityIdentifier("nova-delete-collection")
+                        }
+                    }
+                    .navigationTitle("\(collection.emoji) \(collection.name)")
+                } else {
+                    Text("Collection not found")
+                        .foregroundColor(.secondary)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .keyboardShortcut(.escape, modifiers: [])
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 360, minHeight: 280)
+        #endif
     }
 }
 
 // MARK: - Main View
 struct MainView: View {
     @EnvironmentObject var viewModel: NovaViewModel
-    @FocusState private var searchFieldFocused: Bool
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         VStack(spacing: 0) {
             // Search Bar
             SearchBar()
                 .padding()
-            
+
             Divider()
-            
+
             // Content
             if viewModel.isLoading {
-                ProgressView("Searching...")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 16) {
+                    ProgressView("Searching...")
+                    Button("Cancel") {
+                        viewModel.cancelSearch()
+                    }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .accessibilityIdentifier("nova-cancel-search")
+                    .accessibilityLabel("Cancel search")
+                    .accessibilityHint("Stops the active search request")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let result = viewModel.currentResult {
                 SearchResultView(result: result)
             } else if let error = viewModel.errorMessage {
@@ -177,12 +441,38 @@ struct MainView: View {
                 WelcomeView()
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: viewModel.isLoading)
         .navigationTitle("")
         #if os(macOS)
         .navigationSubtitle(viewModel.searchMode.displayName)
+        .onExitCommand {
+            viewModel.handleEscape()
+        }
+        #else
+        .background(
+            KeyboardShortcutProxy(viewModel: viewModel)
+        )
         #endif
     }
 }
+
+#if !os(macOS)
+/// Escape has no menu item on iOS, so a hidden button carries the shortcut.
+private struct KeyboardShortcutProxy: View {
+    @ObservedObject var viewModel: NovaViewModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button("Escape Action") { viewModel.handleEscape() }
+                .keyboardShortcut(.escape, modifiers: [])
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+#endif
 
 // MARK: - Search Bar
 struct SearchBar: View {
@@ -221,15 +511,21 @@ struct SearchBar: View {
         .onAppear {
             isFocused = true
         }
+        .onChange(of: viewModel.focusSearchTrigger) { _ in
+            isFocused = true
+        }
     }
 
     private var searchInputRow: some View {
         HStack {
             Image(systemName: "magnifyingglass")
                 .foregroundColor(.secondary)
+                .accessibilityHidden(true)
 
             TextField("Search or enter URL...", text: $viewModel.searchQuery)
                 .accessibilityIdentifier("nova-search")
+                .accessibilityLabel("Search or enter URL")
+                .accessibilityHint("Enter a search query, question, or web address")
                 .textFieldStyle(.plain)
                 .focused($isFocused)
                 .onSubmit {
@@ -244,6 +540,7 @@ struct SearchBar: View {
                         .foregroundColor(.secondary)
                 }
                 .accessibilityLabel("Clear search")
+                .accessibilityHint("Clears the search field")
                 .accessibilityIdentifier("nova-search-clear")
                 .buttonStyle(.plain)
             }
@@ -257,6 +554,9 @@ struct SearchBar: View {
             }
         }
         .pickerStyle(.segmented)
+        .accessibilityIdentifier("nova-mode-picker")
+        .accessibilityLabel("Search mode")
+        .accessibilityHint("Switches between Smart, AI, and Web search")
     }
 }
 
@@ -264,28 +564,103 @@ struct SearchBar: View {
 struct SearchResultView: View {
     let result: SearchResult
     @EnvironmentObject var viewModel: NovaViewModel
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showingNewCollection = false
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 // Answer
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("Answer", systemImage: "text.quote")
-                        .font(.headline)
-                    
+                    HStack(spacing: 8) {
+                        Label("Answer", systemImage: "text.quote")
+                            .font(.headline)
+
+                        Spacer()
+
+                        if viewModel.collections.isEmpty {
+                            Button {
+                                showingNewCollection = true
+                            } label: {
+                                Label("Save", systemImage: "folder.badge.plus")
+                                    .font(.subheadline)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .accessibilityIdentifier("nova-save-to-collection")
+                            .accessibilityLabel("Save to collection")
+                            .accessibilityHint("Creates a collection and saves this query")
+                        } else {
+                            Menu {
+                                ForEach(viewModel.collections) { collection in
+                                    let alreadySaved = collection.queries.contains(result.query)
+                                    Button {
+                                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                                            viewModel.saveResultToCollection(result, collection: collection)
+                                        }
+                                    } label: {
+                                        if alreadySaved {
+                                            Label("\(collection.emoji) \(collection.name) (Saved)", systemImage: "checkmark")
+                                        } else {
+                                            Text("\(collection.emoji) \(collection.name)")
+                                        }
+                                    }
+                                }
+                                Divider()
+                                Button {
+                                    showingNewCollection = true
+                                } label: {
+                                    Label("New Collection...", systemImage: "plus")
+                                }
+                            } label: {
+                                Label("Save", systemImage: "folder.badge.plus")
+                                    .font(.subheadline)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .accessibilityIdentifier("nova-save-to-collection")
+                            .accessibilityLabel("Save to collection")
+                            .accessibilityHint("Saves this search query to a collection")
+                        }
+
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                                viewModel.copyAnswer(for: result)
+                            }
+                        } label: {
+                            Label(
+                                viewModel.copiedResultID == result.id ? "Copied" : "Copy",
+                                systemImage: viewModel.copiedResultID == result.id ? "checkmark" : "doc.on.doc"
+                            )
+                            .font(.subheadline)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("nova-copy-answer")
+                        .accessibilityLabel(viewModel.copiedResultID == result.id ? "Answer copied" : "Copy answer")
+                        .accessibilityHint("Copies the answer and sources to the clipboard")
+                    }
+
+                    if let banner = viewModel.savedToCollectionBanner {
+                        Label(banner, systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundColor(.green)
+                            .accessibilityIdentifier("nova-saved-collection-banner")
+                    }
+
                     Text(result.answer)
                         .textSelection(.enabled)
                 }
                 .padding()
                 .background(Color(platformColor: .secondarySystemBackground))
                 .cornerRadius(12)
-                
+
                 // Sources
                 if !result.sources.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("Sources", systemImage: "link")
                             .font(.headline)
-                        
+
                         ForEach(result.sources) { source in
                             Link(destination: source.url) {
                                 HStack {
@@ -299,23 +674,26 @@ struct SearchResultView: View {
                                     Spacer()
                                     Image(systemName: "arrow.up.right.square")
                                         .foregroundColor(.accentColor)
+                                        .accessibilityHidden(true)
                                 }
                                 .padding(8)
                                 .background(Color(platformColor: .tertiarySystemBackground))
                                 .cornerRadius(8)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("\(source.title), \(source.domain)")
+                            .accessibilityHint("Opens source website")
                         }
                     }
                     .padding()
                 }
-                
+
                 // Suggestions
                 if !result.suggestions.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("Related Questions", systemImage: "questionmark.circle")
                             .font(.headline)
-                        
+
                         ForEach(result.suggestions, id: \.self) { suggestion in
                             Button {
                                 viewModel.searchQuery = suggestion
@@ -325,12 +703,14 @@ struct SearchResultView: View {
                                     Text(suggestion)
                                     Spacer()
                                     Image(systemName: "arrow.right")
+                                        .accessibilityHidden(true)
                                 }
                                 .padding(8)
                                 .background(Color.accentColor.opacity(0.1))
                                 .cornerRadius(8)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityHint("Runs related search")
                         }
                     }
                     .padding()
@@ -338,11 +718,16 @@ struct SearchResultView: View {
             }
             .padding()
         }
+        .sheet(isPresented: $showingNewCollection) {
+            NewCollectionView(initialQuery: result.query)
+        }
     }
 }
 
 // MARK: - Welcome View
 struct WelcomeView: View {
+    @EnvironmentObject var viewModel: NovaViewModel
+
     var body: some View {
         ScrollView {
             VStack(spacing: 30) {
@@ -355,15 +740,31 @@ struct WelcomeView: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                
+                    .accessibilityHidden(true)
+
                 Text("Welcome to Nova")
                     .font(.largeTitle)
                     .fontWeight(.bold)
-                
+
                 Text("AI-powered search at your fingertips")
                     .font(.title3)
                     .foregroundColor(.secondary)
-                
+
+                HStack(spacing: 6) {
+                    Image(systemName: viewModel.activeProviderDiagnostic.symbolName)
+                        .foregroundColor(diagnosticColor(viewModel.activeProviderDiagnostic.readiness))
+                        .accessibilityHidden(true)
+                    Text(viewModel.activeProviderDiagnostic.headline)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color(platformColor: .secondarySystemBackground))
+                .cornerRadius(16)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("nova-welcome-provider-status")
+
                 VStack(alignment: .leading, spacing: 16) {
                     FeatureRow(icon: "sparkles", title: "Smart Search", description: "Intelligently routes to the best source")
                     FeatureRow(icon: "brain", title: "AI Answers", description: "Get direct answers powered by AI")
@@ -376,20 +777,29 @@ struct WelcomeView: View {
             .padding()
         }
     }
+
+    private func diagnosticColor(_ readiness: ProviderDiagnostic.Readiness) -> Color {
+        switch readiness {
+        case .ready: return .green
+        case .warning: return .orange
+        case .incomplete: return .secondary
+        }
+    }
 }
 
 struct FeatureRow: View {
     let icon: String
     let title: String
     let description: String
-    
+
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.title2)
                 .foregroundColor(.accentColor)
                 .frame(width: 30)
-            
+                .accessibilityHidden(true)
+
             VStack(alignment: .leading) {
                 Text(title)
                     .font(.headline)
@@ -398,28 +808,31 @@ struct FeatureRow: View {
                     .foregroundColor(.secondary)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
 // MARK: - Error View
 struct ErrorView: View {
     let message: String
-    
+
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 50))
                     .foregroundColor(.orange)
-                
+                    .accessibilityHidden(true)
+
                 Text("Error")
                     .font(.title)
-                
+
                 Text(message)
                     .foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding()
+            .accessibilityElement(children: .combine)
         }
     }
 }
@@ -428,21 +841,24 @@ struct ErrorView: View {
 struct NewCollectionView: View {
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var viewModel: NovaViewModel
+    var initialQuery: String? = nil
     @State private var name = ""
     @State private var emoji = "📁"
-    
+
     let emojis = ["📁", "⭐", "🔖", "📚", "🎯", "💡", "🚀", "🔬", "🎨", "📝"]
-    
+
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
                 Text("New Collection")
                     .font(.title2)
                     .fontWeight(.bold)
-                
+
                 TextField("Collection Name", text: $name)
                     .textFieldStyle(.roundedBorder)
-                
+                    .accessibilityIdentifier("nova-collection-name-field")
+                    .accessibilityLabel("Collection name")
+
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
                         ForEach(emojis, id: \.self) { e in
@@ -456,24 +872,27 @@ struct NewCollectionView: View {
                                     .cornerRadius(8)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Emoji \(e)")
+                            .accessibilityAddTraits(emoji == e ? .isSelected : [])
                         }
                     }
                 }
-                
+
                 HStack {
                     Button("Cancel") {
                         dismiss()
                     }
                     .keyboardShortcut(.escape)
-                    
+
                     Spacer()
-                    
+
                     Button("Create") {
-                        viewModel.addCollection(name: name, emoji: emoji)
+                        viewModel.addCollection(name: name, emoji: emoji, initialQuery: initialQuery)
                         dismiss()
                     }
                     .keyboardShortcut(.return)
-                    .disabled(name.isEmpty)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("nova-create-collection-button")
                 }
             }
             .padding()
@@ -492,9 +911,23 @@ struct SettingsView: View {
     @State private var tempAPIKey = ""
     @State private var tempBaseURL = ""
     @State private var tempModel = ""
+    @State private var lastPersistedConfig: AIProviderConfig?
     @EnvironmentObject var viewModel: NovaViewModel
-    @Environment(\.dismiss) private var dismiss
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var draftConfig: AIProviderConfig {
+        AIProviderConfig(
+            provider: selectedProvider,
+            apiKey: tempAPIKey,
+            baseURL: tempBaseURL,
+            model: tempModel
+        )
+    }
+
+    private var currentDiagnostic: ProviderDiagnostic {
+        AIProviderConfig.diagnose(draftConfig)
+    }
+
     var body: some View {
         Form {
             Section("AI Provider & API Configuration") {
@@ -504,42 +937,139 @@ struct SettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("nova-ai-provider")
+                .accessibilityHint("Selects the active AI search provider")
+
+                HStack {
+                    Label(
+                        currentDiagnostic.hasAPIKey ? "Key configured" : "No key configured",
+                        systemImage: currentDiagnostic.hasAPIKey ? "checkmark.circle.fill" : "key"
+                    )
+                    .font(.caption)
+                    .foregroundColor(currentDiagnostic.hasAPIKey ? .green : .secondary)
+                    .accessibilityIdentifier("nova-key-status")
+
+                    Spacer()
+
+                    if currentDiagnostic.hasAPIKey {
+                        Button("Clear Key", role: .destructive) {
+                            clearSelectedProviderKey()
+                        }
+                        .font(.caption)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("nova-clear-api-key")
+                        .accessibilityLabel("Clear \(selectedProvider.displayName) API key")
+                        .accessibilityHint("Removes the saved key from Keychain")
+                    }
+                }
 
                 HStack {
                     if showAPIKey {
                         TextField("Enter \(selectedProvider.displayName) API key", text: $tempAPIKey)
                             .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled(true)
+                            #if !os(macOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
                             .accessibilityIdentifier("nova-api-key")
+                            .accessibilityLabel("\(selectedProvider.displayName) API key")
                     } else {
                         SecureField("Enter \(selectedProvider.displayName) API key", text: $tempAPIKey)
                             .textFieldStyle(.roundedBorder)
-                             .accessibilityIdentifier("nova-api-key")
+                            .accessibilityIdentifier("nova-api-key")
+                            .accessibilityLabel("\(selectedProvider.displayName) API key")
                     }
-                    Button(action: { showAPIKey.toggle() }) {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            showAPIKey.toggle()
+                        }
+                    } label: {
                         Image(systemName: showAPIKey ? "eye.slash" : "eye")
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("nova-toggle-api-key")
+                    .accessibilityLabel(showAPIKey ? "Hide API key" : "Show API key")
+                    .accessibilityHint("Toggles API key visibility")
                 }
 
                 if selectedProvider == .custom {
                     TextField("Base URL (e.g. http://localhost:11434/v1)", text: $tempBaseURL)
                         .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled(true)
+                        #if !os(macOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                        .accessibilityIdentifier("nova-base-url")
+                        .accessibilityLabel("Custom provider base URL")
                 }
 
-                TextField(
-                    selectedProvider.defaultModel.isEmpty
-                        ? "Model name (required)"
-                        : "Model (optional, default: \(selectedProvider.defaultModel))",
-                    text: $tempModel
-                )
-                .textFieldStyle(.roundedBorder)
-                
+                HStack {
+                    TextField(
+                        selectedProvider.defaultModel.isEmpty
+                            ? "Model name (required)"
+                            : "Model (optional, default: \(selectedProvider.defaultModel))",
+                        text: $tempModel
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled(true)
+                    #if !os(macOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .accessibilityIdentifier("nova-ai-model")
+                    .accessibilityLabel("Model name")
+
+                    if !selectedProvider.modelPresets.isEmpty {
+                        Menu {
+                            if !selectedProvider.defaultModel.isEmpty {
+                                Button {
+                                    tempModel = ""
+                                } label: {
+                                    if tempModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        Label("Default (\(selectedProvider.defaultModel))", systemImage: "checkmark")
+                                    } else {
+                                        Text("Default (\(selectedProvider.defaultModel))")
+                                    }
+                                }
+                                Divider()
+                            }
+                            ForEach(selectedProvider.modelPresets, id: \.self) { preset in
+                                Button {
+                                    tempModel = preset
+                                } label: {
+                                    if tempModel.trimmingCharacters(in: .whitespacesAndNewlines) == preset {
+                                        Label(preset, systemImage: "checkmark")
+                                    } else {
+                                        Text(preset)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Presets", systemImage: "slider.horizontal.3")
+                        }
+                        .accessibilityIdentifier("nova-model-presets")
+                        .accessibilityLabel("Model presets")
+                        .accessibilityHint("Choose a model preset for \(selectedProvider.displayName)")
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(currentDiagnostic.headline, systemImage: currentDiagnostic.symbolName)
+                        .font(.subheadline)
+                        .foregroundColor(diagnosticColor(currentDiagnostic.readiness))
+                    Text(currentDiagnostic.detail)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("nova-provider-diagnostics")
+
                 if let signupURL = selectedProvider.signupURL {
                     Link("Get your \(selectedProvider.displayName) API key →", destination: signupURL)
                         .foregroundColor(.accentColor)
                 }
             }
-            
+
             Section("Search Preferences") {
                 Picker("Default Search Mode", selection: $defaultMode) {
                     ForEach(SearchMode.allCases) { mode in
@@ -548,17 +1078,48 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("nova-default-mode")
             }
-            
+
+            Section("Configured Providers") {
+                ForEach(AIProvider.allCases) { provider in
+                    let isConfigured = viewModel.configuredProviders[provider] ?? false
+                    Button {
+                        selectedProvider = provider
+                    } label: {
+                        HStack {
+                            Text(provider.displayName)
+                                .foregroundColor(.primary)
+                            Spacer()
+                            if provider == selectedProvider {
+                                Text("Active")
+                                    .font(.caption)
+                                    .foregroundColor(.accentColor)
+                            }
+                            Label(
+                                isConfigured ? "Configured" : "Not Set",
+                                systemImage: isConfigured ? "checkmark.circle.fill" : "circle"
+                            )
+                            .font(.caption)
+                            .foregroundColor(isConfigured ? .green : .secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("nova-provider-status-\(provider.rawValue)")
+                    .accessibilityLabel("\(provider.displayName), \(isConfigured ? "configured" : "not configured")\(provider == selectedProvider ? ", active" : "")")
+                    .accessibilityHint("Switches active provider to \(provider.displayName)")
+                }
+            }
+
             Section {
                 Button("Clear Search History") {
                     viewModel.clearHistory()
                 }
                 .foregroundColor(.red)
+                .accessibilityIdentifier("nova-settings-clear-history")
             }
         }
         .padding()
         #if os(macOS)
-        .frame(width: 450, height: 380)
+        .frame(width: 480, height: 540)
         #endif
         .navigationTitle("Settings")
         .onAppear {
@@ -582,27 +1143,58 @@ struct SettingsView: View {
         }
     }
 
+    private func diagnosticColor(_ readiness: ProviderDiagnostic.Readiness) -> Color {
+        switch readiness {
+        case .ready: return .green
+        case .warning: return .orange
+        case .incomplete: return .secondary
+        }
+    }
+
     private func loadActiveProviderConfig() {
         let active = AIProviderConfig.loadActive()
+        lastPersistedConfig = active
         selectedProvider = active.provider
         tempAPIKey = active.apiKey
         tempBaseURL = active.baseURL
         tempModel = active.model
+        viewModel.refreshProviderStatus()
     }
 
     private func loadFields(for provider: AIProvider) {
-        tempAPIKey = KeychainHelper.load(forKey: provider.keychainKey) ?? ""
-        tempBaseURL = UserDefaults.standard.string(forKey: AIProviderConfig.baseURLDefaultsKey(for: provider)) ?? ""
-        tempModel = UserDefaults.standard.string(forKey: AIProviderConfig.modelDefaultsKey(for: provider)) ?? ""
+        let loaded = AIProviderConfig(
+            provider: provider,
+            apiKey: KeychainHelper.load(forKey: provider.keychainKey) ?? "",
+            baseURL: UserDefaults.standard.string(forKey: AIProviderConfig.baseURLDefaultsKey(for: provider)) ?? "",
+            model: UserDefaults.standard.string(forKey: AIProviderConfig.modelDefaultsKey(for: provider)) ?? ""
+        )
+        lastPersistedConfig = loaded
+        tempAPIKey = loaded.apiKey
+        tempBaseURL = loaded.baseURL
+        tempModel = loaded.model
+        viewModel.refreshProviderStatus()
     }
 
     private func saveActiveProviderConfig() {
-        AIProviderConfig.saveActive(AIProviderConfig(
+        let config = draftConfig
+        guard config != lastPersistedConfig else { return }
+        lastPersistedConfig = config
+        AIProviderConfig.saveActive(config)
+        viewModel.refreshProviderStatus()
+    }
+
+    private func clearSelectedProviderKey() {
+        KeychainHelper.delete(selectedProvider.keychainKey)
+        let cleared = AIProviderConfig(
             provider: selectedProvider,
-            apiKey: tempAPIKey,
+            apiKey: "",
             baseURL: tempBaseURL,
             model: tempModel
-        ))
+        )
+        lastPersistedConfig = cleared
+        tempAPIKey = ""
+        AIProviderConfig.saveActive(cleared)
+        viewModel.refreshProviderStatus()
     }
 }
 
