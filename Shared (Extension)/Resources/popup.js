@@ -144,7 +144,7 @@ function updatePageChoice() {
  * Reads the active page through the content script.
  * @param {Tab} tab - The active tab
  * @param {string} question - The question being asked, or empty for a summary
- * @returns {Promise<{title: string, url: string, text: string}>}
+ * @returns {Promise<{title: string, url: string, text: string, metadata?: Object, headings?: Object[]}>}
  * @throws {Error} When the page cannot be read, so its context is never dropped silently
  */
 async function readPage(tab, question) {
@@ -162,7 +162,13 @@ async function readPage(tab, question) {
             : 'Could not extract page content');
     }
     // The page's own title: a browser may show an untitled page's full address as the tab's title
-    return { title: pageContent.title ?? tab.title, url: tab.url, text: pageContent.content };
+    return {
+        title: pageContent.title ?? tab.title,
+        url: tab.url,
+        text: pageContent.content,
+        ...(pageContent.metadata && { metadata: pageContent.metadata }),
+        ...(pageContent.headings && { headings: pageContent.headings })
+    };
 }
 
 /**

@@ -173,6 +173,19 @@ describe('popup.js', () => {
         assert.equal(elements.get('loadingState').style.display, 'none');
     });
 
+    it('summarizePage forwards the extracted metadata and headings with the page', async () => {
+        const metadata = { author: 'Ada Lovelace' };
+        const headings = [{ level: 1, text: 'Introduction' }];
+        const { context, runtimeMessages } = loadPopupHarness({
+            tabsSendMessage: async () => ({ content: 'Body', metadata, headings })
+        });
+
+        await context.summarizePage();
+
+        assert.deepEqual(structuredClone(runtimeMessages[0].page.metadata), metadata);
+        assert.deepEqual(structuredClone(runtimeMessages[0].page.headings), headings);
+    });
+
     it('summarizePage includes page context for page-related questions and skips it for general questions', async () => {
         const pageQ = loadPopupHarness();
         pageQ.elements.get('aiQuery').value = 'What are the key points of this article?';
