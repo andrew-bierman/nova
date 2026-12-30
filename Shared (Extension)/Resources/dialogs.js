@@ -18,21 +18,64 @@ function keepFocus(draw) {
     }
 }
 
+const FOCUSABLE_SELECTOR =
+    'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+
 /**
- * Opens a modal dialog. The browser keeps focus inside it and closes it on Escape.
+ * Focusable controls inside a container, ignoring disabled and hidden fields.
+ * @param {HTMLElement} container
+ * @returns {HTMLElement[]}
+ */
+function focusableIn(container) {
+    return [...container.querySelectorAll(FOCUSABLE_SELECTOR)].filter(
+        el => !el.disabled && el.type !== 'hidden' && el.offsetParent !== null
+    );
+}
+
+/**
+ * Opens a modal dialog. Focus moves into it, Tab/Shift+Tab cycle inside it, and the
+ * opener gets focus back on close. The browser also closes it on Escape.
  * @param {HTMLDialogElement} dialog
  * @returns {void}
  */
 function openDialog(dialog) {
     if (dialog.open) return;
     const opener = document.activeElement;
+    dialog.setAttribute('aria-modal', 'true');
     dialog.showModal();
-    dialog.addEventListener('close', () => {
-        // The browser returns focus to the opener, unless that part of the page was redrawn
-        const focusLost = document.activeElement === document.body;
-        if (focusLost && opener?.id && !opener.isConnected) {
-            document.getElementById(opener.id)?.focus();
+
+    const first = focusableIn(dialog)[0];
+    (first ?? dialog).focus();
+
+    const trap = event => {
+        if (event.key !== 'Tab') return;
+        const items = focusableIn(dialog);
+        if (!items.length) {
+            event.preventDefault();
+            return;
         }
+        const active = document.activeElement;
+        const inside = dialog.contains(active);
+        if (event.shiftKey) {
+            if (!inside || active === items[0]) {
+                event.preventDefault();
+                items[items.length - 1].focus();
+            }
+        } else if (!inside || active === items[items.length - 1]) {
+            event.preventDefault();
+            items[0].focus();
+        }
+    };
+    dialog.addEventListener('keydown', trap);
+
+    dialog.addEventListener('close', () => {
+        dialog.removeEventListener('keydown', trap);
+        // Return focus to the opener; if that control was redrawn away, move to the
+        // replacement with the same id.
+        const focusLost = document.activeElement === document.body;
+        if (!focusLost || !opener) return;
+        if (opener.isConnected) opener.focus();
+        else if (opener.id) document.getElementById(opener.id)?.focus();
     }, { once: true });
 }
 
