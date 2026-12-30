@@ -18,20 +18,136 @@ function keepFocus(draw) {
     }
 }
 
+const FOCUSABLE_QUERY = 'a, area, button, input, select, textarea, summary, [tabindex]';
+
 /**
- * Opens a modal dialog. The browser keeps focus inside it and closes it on Escape.
+ * Returns whether an element inside a dialog can receive keyboard focus.
+ * Works in both real browser DOMs and lightweight test harnesses.
+ * @param {HTMLElement} element
+ * @param {HTMLElement} boundary
+ * @returns {boolean}
+ */
+function isFocusableElement(element, boundary) {
+    if (!element || element.disabled === true || element.getAttribute?.('disabled') !== null) {
+        return false;
+    }
+
+    const tag = element.tagName;
+    if (tag === 'INPUT' && String(element.type || element.getAttribute?.('type') || '').toLowerCase() === 'hidden') {
+        return false;
+    }
+    if ((tag === 'A' || tag === 'AREA') && element.getAttribute?.('href') === null && !element.href) {
+        return false;
+    }
+
+    const rawTabIndex = element.getAttribute?.('tabindex');
+    if (rawTabIndex !== null && rawTabIndex !== undefined && rawTabIndex !== '') {
+        const parsed = Number(rawTabIndex);
+        if (Number.isNaN(parsed) || parsed < 0) return false;
+    }
+
+    for (let current = element; current && current !== boundary; current = current.parentElement) {
+        if (current.hidden || current.getAttribute?.('hidden') !== null) return false;
+        if (current.style?.display === 'none' || current.style?.visibility === 'hidden') return false;
+        if (typeof getComputedStyle === 'function') {
+            try {
+                const style = getComputedStyle(current);
+                if (style?.display === 'none' || style?.visibility === 'hidden') return false;
+            } catch {
+                // Ignore synthetic elements unsupported by host getComputedStyle
+            }
+        }
+        if (
+            current !== element &&
+            current.tagName === 'DETAILS' &&
+            !current.open &&
+            current.getAttribute?.('open') === null
+        ) {
+            if (!(element.tagName === 'SUMMARY' && element.parentElement === current)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Returns visible, enabled focusable descendants of a container in DOM order.
+ * @param {HTMLElement} container
+ * @returns {HTMLElement[]}
+ */
+function getFocusableElements(container) {
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    const seen = new Set();
+    const result = [];
+    for (const candidate of container.querySelectorAll(FOCUSABLE_QUERY)) {
+        if (seen.has(candidate)) continue;
+        seen.add(candidate);
+        if (isFocusableElement(candidate, container)) {
+            result.push(candidate);
+        }
+    }
+    return result;
+}
+
+/**
+ * Opens a modal dialog with aria-modal, Tab/Shift+Tab focus trapping, and
+ * reliable focus restoration on close.
  * @param {HTMLDialogElement} dialog
  * @returns {void}
  */
 function openDialog(dialog) {
-    if (dialog.open) return;
+    if (!dialog || dialog.open) return;
     const opener = document.activeElement;
+    dialog.setAttribute('aria-modal', 'true');
+
+    const trapFocus = event => {
+        if (!dialog.open || event.key !== 'Tab') return;
+        const openDialogs = [...document.querySelectorAll('dialog[open]')];
+        if (openDialogs.length > 0 && openDialogs.at(-1) !== dialog) return;
+
+        const focusable = getFocusableElements(dialog);
+        if (focusable.length === 0) {
+            event.preventDefault();
+            dialog.focus?.();
+            return;
+        }
+
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+
+        if (event.shiftKey) {
+            if (active === first || active === dialog || !dialog.contains(active)) {
+                event.preventDefault();
+                last.focus();
+            }
+        } else if (active === last || !dialog.contains(active)) {
+            event.preventDefault();
+            first.focus();
+        }
+    };
+
+    dialog.addEventListener('keydown', trapFocus);
     dialog.showModal();
+
+    if (document.activeElement === dialog || document.activeElement === document.body) {
+        const focusable = getFocusableElements(dialog);
+        const preferred = focusable.find(el => el.autofocus || el.getAttribute?.('autofocus') !== null) ?? focusable[0];
+        preferred?.focus?.();
+    }
+
     dialog.addEventListener('close', () => {
-        // The browser returns focus to the opener, unless that part of the page was redrawn
-        const focusLost = document.activeElement === document.body;
-        if (focusLost && opener?.id && !opener.isConnected) {
-            document.getElementById(opener.id)?.focus();
+        dialog.removeEventListener?.('keydown', trapFocus);
+        const active = document.activeElement;
+        const focusLost = !active || active === document.body || dialog.contains(active);
+        if (!focusLost) return;
+
+        if (opener && opener !== document.body && opener.isConnected) {
+            opener.focus?.();
+        } else if (opener?.id && !opener.isConnected) {
+            document.getElementById(opener.id)?.focus?.();
         }
     }, { once: true });
 }
@@ -58,6 +174,11 @@ function askForm({ title, message = '', submitLabel, fields = [], validate = () 
 
     const inputs = fields.map(({ name, label, value = '', placeholder = '' }) => {
         const input = element('input', { type: 'text', className: 'text-field', name, value, placeholder });
+        input.addEventListener('input', () => {
+            if (input.getAttribute?.('aria-invalid') === 'true') {
+                input.removeAttribute('aria-invalid');
+            }
+        });
         const wrapper = element('label', { className: 'field', textContent: label });
         wrapper.append(input);
         form.append(wrapper);

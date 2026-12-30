@@ -358,7 +358,7 @@ export const AI_PROVIDERS = Object.freeze({
         id: 'anthropic',
         name: 'Anthropic',
         defaultBaseURL: 'https://api.anthropic.com/v1',
-        defaultModel: 'claude-3-5-haiku-latest',
+        defaultModel: 'claude-haiku-5-5',
         signupURL: 'https://console.anthropic.com/settings/keys',
         placeholder: 'sk-ant-...'
     }),
@@ -403,9 +403,9 @@ export const PROVIDER_MODEL_PRESETS = Object.freeze({
         Object.freeze({ id: 'o4-mini', label: 'o4-mini', description: 'Fast reasoning model' })
     ]),
     anthropic: Object.freeze([
-        Object.freeze({ id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku', description: 'Fast and concise', recommended: true }),
-        Object.freeze({ id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet', description: 'High quality reasoning' }),
-        Object.freeze({ id: 'claude-sonnet-4-0', label: 'Claude Sonnet 4', description: 'Balanced flagship model' })
+        Object.freeze({ id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', description: 'Fast and concise', recommended: true }),
+        Object.freeze({ id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', description: 'High quality reasoning' }),
+        Object.freeze({ id: 'claude-opus-5-6', label: 'Claude Opus 5.6', description: 'Most capable' })
     ]),
     google: Object.freeze([
         Object.freeze({ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: 'Fast everyday tasks', recommended: true }),
@@ -836,7 +836,8 @@ export function buildProviderRequest(config, { operation, systemPrompt, userProm
             },
             body: JSON.stringify({
                 model,
-                max_tokens: tokens,
+                // Claude thinks by default and thinking counts toward max_tokens, so leave room for the answer.
+                max_tokens: Math.max(tokens, 4096),
                 system,
                 messages: [{ role: 'user', content: userPrompt }]
             })

@@ -1583,6 +1583,124 @@ describe('Nova Safari extension Playwright E2E', () => {
         await context.close();
     });
 
+    /** An OpenAI-compatible server that writes an answer only as fast as the test tells it to. */
+    async function startStreamingProvider() {
+        const provider = { requests: 0, closed: 0, reply: null };
+        const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+        const server = http.createServer((req, res) => {
+            if (req.method === 'OPTIONS') return res.writeHead(204, cors).end();
+            provider.requests += 1;
+            res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+            res.flushHeaders();
+            res.on('close', () => { provider.closed += 1; });
+            provider.reply = res;
+        });
+        await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
+        provider.origin = `http://127.0.0.1:${server.address().port}`;
+        provider.write = async (content, finish_reason = null) => {
+            await eventually(() => assert.ok(provider.reply));
+            provider.reply.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason }] })}\n\n`);
+        };
+        provider.stop = () => {
+            server.closeAllConnections();
+            return new Promise((stopped) => server.close(stopped));
+        };
+        return provider;
+    }
+
+    async function openWithProvider(provider) {
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: { searchMode: 'ai' },
+            initialSessionStorage: {
+                aiProvider: 'custom',
+                providerConfigs: { custom: { apiKey: 'local', baseURL: provider.origin, model: 'local' } }
+            }
+        });
+        await context.route((url) => url.origin === provider.origin, (route) => route.continue());
+        const page = await context.newPage();
+        await page.goto(`${baseUrl}/newtab.html`);
+        await page.waitForSelector('.favorite-item');
+        await page.fill('#searchInput', 'Why are there tides?');
+        await page.press('#searchInput', 'Enter');
+        return { context, page };
+    }
+
+    it('newtab: an answer shows while it is being written, then settles into the full card', async () => {
+        const provider = await startStreamingProvider();
+        const { context, page } = await openWithProvider(provider);
+        const results = page.locator('#resultsSection');
+        const stop = page.getByRole('button', { name: 'Stop', exact: true });
+
+        await stop.waitFor();
+        assert.equal(await page.locator('#loadingContainer').isVisible(), true);
+
+        await provider.write('The **Moon** pulls');
+        await eventually(async () => assert.match(await results.textContent(), /The Moon pulls/));
+        assert.equal(await page.locator('#loadingContainer').isVisible(), false);
+        assert.equal(await results.getAttribute('aria-busy'), 'true');
+        assert.equal(await results.locator('#copyAnswerBtn').count(), 0);
+        await assertAccessible(page, 'an answer in progress');
+
+        await provider.write(' the sea.\n\nThe <img src=x> Sun');
+        await provider.write(' helps.', 'stop');
+        provider.reply.end('data: [DONE]\n\n');
+        await results.locator('#copyAnswerBtn').waitFor();
+        assert.deepEqual(await results.locator('.result-content p').allTextContents(),
+            ['The Moon pulls the sea.', 'The <img src=x> Sun helps.']);
+        assert.equal(await results.locator('strong').textContent(), 'Moon');
+        assert.equal(await results.getAttribute('aria-busy'), 'false');
+        assert.equal(await stop.isVisible(), false);
+        assert.equal(await results.locator('.result-notice').count(), 0);
+        assert.equal(provider.requests, 1);
+
+        await context.close();
+        await provider.stop();
+    });
+
+    it('newtab: Escape and the Stop button end an answer, keep its text and close the connection', async () => {
+        const provider = await startStreamingProvider();
+        const { context, page } = await openWithProvider(provider);
+        const results = page.locator('#resultsSection');
+        const stop = page.getByRole('button', { name: 'Stop', exact: true });
+
+        await provider.write('Because of the Moon');
+        await eventually(async () => assert.match(await results.textContent(), /Because of the Moon/));
+        await page.keyboard.press('Escape');
+        await eventually(async () => assert.match(await results.locator('.result-notice').textContent(), /You stopped this answer/));
+        assert.match(await results.locator('.result-content').textContent(), /Because of the Moon/);
+        assert.equal(await page.inputValue('#searchInput'), 'Why are there tides?');
+        await eventually(() => assert.equal(provider.closed, 1));
+        await assertAccessible(page, 'a stopped answer');
+
+        // Stopped before any text: the page goes back to how it was, and the box is ready
+        await page.fill('#searchInput', 'And the Sun?');
+        await page.press('#searchInput', 'Enter');
+        await eventually(() => assert.equal(provider.requests, 2));
+        await stop.click();
+        await eventually(async () => assert.equal(await stop.isVisible(), false));
+        await eventually(async () => assert.match(await results.textContent(), /Because of the Moon/));
+        assert.equal(await focusedId(page), 'searchInput');
+        assert.equal(await page.locator('.quick-action[data-query="And the Sun?"]').count(), 0);
+
+        await context.close();
+        await provider.stop();
+    });
+
+    it('newtab: an answer cut off by the provider keeps its text and says it is incomplete', async () => {
+        const provider = await startStreamingProvider();
+        const { context, page } = await openWithProvider(provider);
+
+        await provider.write('Half of an');
+        await eventually(async () => assert.match(await page.locator('#resultsSection').textContent(), /Half of an/));
+        provider.reply.end();
+        await eventually(async () => assert.match(
+            await page.locator('.result-notice').textContent(), /This answer is incomplete/));
+        assert.match(await page.locator('.result-content').textContent(), /Half of an/);
+
+        await context.close();
+        await provider.stop();
+    });
+
     it('newtab: a failed search is announced as an error in plain words', async () => {
         const context = await createExtensionContext(browserInstance, {
             initialLocalStorage: { searchMode: 'ai' },

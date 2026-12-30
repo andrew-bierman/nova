@@ -2,22 +2,51 @@
     -webkit-user-select: none;
     -webkit-user-drag: none;
     cursor: default;
+    box-sizing: border-box;
 }
 
 :root {
     color-scheme: light dark;
 
     --spacing: 20px;
-    --nova-blue: #007AFF;
+    --nova-blue: #0066cc;
+    --nova-blue-hover: #0051a8;
+    --text-on-accent: #ffffff;
     --text-primary: #1d1d1f;
-    --text-secondary: #86868b;
+    --text-secondary: #5c5c60;
+    --surface-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(240, 240, 245, 0.96) 100%);
+    --secondary-bg: rgba(29, 29, 31, 0.06);
+    --secondary-border: #c7c7cc;
 }
 
 @media (prefers-color-scheme: dark) {
     :root {
         --text-primary: #ffffff;
-        --text-secondary: #8e8e93;
-        --nova-blue: #0a84ff;
+        --text-secondary: #b4b4ba;
+        --nova-blue: #5eaeff;
+        --nova-blue-hover: #8cc5ff;
+        --text-on-accent: #000000;
+        --surface-bg: linear-gradient(135deg, rgba(28, 28, 30, 0.98) 0%, rgba(44, 44, 46, 0.98) 100%);
+        --secondary-bg: rgba(255, 255, 255, 0.08);
+        --secondary-border: #545458;
+    }
+}
+
+@media (prefers-contrast: more) {
+    :root {
+        --text-primary: #000000;
+        --text-secondary: #3a3a3c;
+        --nova-blue: #004499;
+        --secondary-border: #1d1d1f;
+    }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+    :root {
+        --text-primary: #ffffff;
+        --text-secondary: #e5e5ea;
+        --nova-blue: #8cc5ff;
+        --secondary-border: #ffffff;
     }
 }
 
@@ -30,32 +59,55 @@ body {
     align-items: center;
     justify-content: center;
     flex-direction: column;
-
-    gap: var(--spacing);
     margin: 0 calc(var(--spacing) * 2);
-    height: 100%;
-
+    min-height: 100%;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
     text-align: center;
     color: var(--text-primary);
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    background: var(--surface-bg);
+}
+
+.host-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    max-width: 460px;
+    padding: var(--spacing);
+}
+
+.nova-icon {
+    animation: float 3s ease-in-out infinite;
+    filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.1));
 }
 
 @media (prefers-color-scheme: dark) {
-    body {
-        background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+    .nova-icon {
+        filter: drop-shadow(0 4px 12px rgba(255, 255, 255, 0.1));
     }
 }
 
-h1 {
-    color: var(--text-primary);
-    font-weight: 600;
-    margin: 20px 0 10px;
+@keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-10px); }
 }
 
-p {
+.host-title {
+    color: var(--text-primary);
+    font-size: 32px;
+    font-weight: 600;
+    margin: 16px 0 4px;
+}
+
+.host-tagline {
+    color: var(--text-secondary);
+    margin: 0 0 16px;
+}
+
+.status-region p {
     color: var(--text-secondary);
     line-height: 1.6;
+    margin: 0;
 }
 
 body:not(.platform-mac, .platform-ios) :is(.platform-mac, .platform-ios) {
@@ -67,10 +119,6 @@ body.platform-ios .platform-mac {
 }
 
 body.platform-mac .platform-ios {
-    display: none;
-}
-
-body.platform-ios .platform-mac {
     display: none;
 }
 
@@ -86,33 +134,74 @@ body.state-off :is(.state-on, .state-unknown) {
     display: none;
 }
 
+.host-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 8px;
+}
+
 button {
-    font-size: 1em;
-    padding: 12px 24px;
+    font-family: inherit;
+    font-size: 0.95em;
+    padding: 10px 20px;
     background: var(--nova-blue);
-    color: white;
-    border: none;
+    color: var(--text-on-accent);
+    border: 1px solid var(--nova-blue);
     border-radius: 10px;
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: transform 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-button:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 122, 255, 0.3);
+button:hover:not(:disabled) {
+    background: var(--nova-blue-hover);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0, 102, 204, 0.25);
 }
 
-button:active {
+button:active:not(:disabled) {
     transform: translateY(0);
 }
 
-img {
-    filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.1));
+button:disabled {
+    opacity: 0.65;
+    cursor: wait;
 }
 
-@media (prefers-color-scheme: dark) {
-    img {
-        filter: drop-shadow(0 4px 12px rgba(255, 255, 255, 0.1));
+button.secondary-action {
+    background: var(--secondary-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--secondary-border);
+}
+
+button.secondary-action:hover:not(:disabled) {
+    background: var(--secondary-bg);
+    box-shadow: none;
+}
+
+button:focus-visible {
+    outline: 2px solid var(--nova-blue);
+    outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+    button,
+    button.secondary-action {
+        border: 1px solid CanvasText;
+    }
+
+    button:focus-visible {
+        outline: 2px solid Highlight;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
     }
 }

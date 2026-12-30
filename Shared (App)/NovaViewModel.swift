@@ -25,7 +25,7 @@ extension AIProvider {
         case .openai:
             return ["gpt-4o-mini", "gpt-4.1-mini", "gpt-5.4-mini"]
         case .anthropic:
-            return ["claude-haiku-4-5", "claude-sonnet-5-6", "claude-opus-5-5"]
+            return ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]
         case .google:
             return ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"]
         case .openrouter:

@@ -1,4 +1,7 @@
 import { AI_PROVIDERS, DEFAULT_AI_PROVIDER, NovaSearch, NovaStorage, isSafeHttpUrl } from './nova-shared.js';
+import { AnswerInterruptedError, streamAISearch } from './provider-stream.js';
+
+const nextFrame = draw => (globalThis.requestAnimationFrame ?? setTimeout)(draw);
 
 const NOT_SAVED_NOTICE = 'That collection was deleted, so this search was not saved to it.';
 
@@ -19,6 +22,8 @@ export class NovaApp {
         this.searchHistory = [];
         /** @type {boolean} Loading state indicator */
         this.isLoading = false;
+        /** @type {AbortController|null} Stops the AI answer that is being written */
+        this.answerInProgress = null;
         /** @type {'smart'|'ai'|'web'} Current search mode */
         this.searchMode = 'smart';
         /** @type {Collection[]} User's collections */
@@ -180,6 +185,10 @@ export class NovaApp {
                 </div>
             </div>
             
+            <div class="stop-search">
+                <button type="button" class="quick-action" id="stopSearchBtn" title="Stop (Esc)" hidden>Stop</button>
+            </div>
+
             <section id="resultsSection" class="results-section" aria-label="Search results" aria-live="polite"></section>
 
             <div id="siteSections"></div>
@@ -606,6 +615,8 @@ export class NovaApp {
             this.toggleSearchMode();
         });
 
+        document.getElementById('stopSearchBtn')?.addEventListener('click', () => this.stopAnswer());
+
         document.getElementById('historyFilterInput')?.addEventListener('input', (e) => {
             this.setHistoryFilter(e.target.value);
         });
@@ -776,6 +787,11 @@ export class NovaApp {
                 return;
             }
             if (this.hasOpenModalDialog()) {
+                return;
+            }
+            if (this.answerInProgress) {
+                event.preventDefault?.();
+                this.stopAnswer();
                 return;
             }
             if (this.editingFavorites) {
@@ -1197,9 +1213,10 @@ export class NovaApp {
     }
 
     /**
-     * Performs an AI search using the configured AI provider
+     * Performs an AI search using the configured AI provider, showing the answer as it is written
      * @param {string} query - The search query
-     * @returns {Promise<boolean>} False when there is no API key, so nothing was searched
+     * @returns {Promise<boolean>} False when no answer was shown: there is no API key, or the
+     *     person stopped the search before any text arrived
      */
     async performAISearch(query) {
         const config = await this.getProviderConfig();
@@ -1207,19 +1224,115 @@ export class NovaApp {
             this.showAPIKeyPrompt();
             return false;
         }
-        
+
+        const inProgress = new AbortController();
+        this.setAnswerInProgress(inProgress);
+        let soFar = null;
+        let drawSoFar = null;
+        let result;
+        let notice = '';
         try {
-            const payload = config.provider === DEFAULT_AI_PROVIDER && !config.baseURL && !config.model
-                ? config.apiKey
-                : config;
-            const result = await this.search.performAISearch(query, payload);
-            this.displayResults(query, result.answer, result.sources);
-            this.generateCopilotSuggestions(query, result.answer);
-            return true;
+            result = await streamAISearch(query, config, {
+                signal: inProgress.signal,
+                onUpdate: update => {
+                    soFar = update;
+                    // The first piece can be blank, and an empty card says less than the spinner
+                    if (!drawSoFar && update.answer.trim()) drawSoFar = this.showAnswerInProgress(query);
+                    drawSoFar?.(update.answer);
+                }
+            });
+            if (result.truncated) notice = 'The answer reached the length limit and may be incomplete.';
         } catch (error) {
-            console.error('AI Search error:', error);
-            throw error;
+            if (inProgress.signal.aborted) {
+                if (!soFar?.answer.trim()) return false;
+                result = soFar;
+                notice = 'You stopped this answer before it was finished.';
+            } else if (error instanceof AnswerInterruptedError) {
+                console.error('AI answer interrupted:', error);
+                result = error.partial;
+                notice = `This answer is incomplete. ${error.message}`;
+            } else {
+                console.error('AI Search error:', error);
+                throw error;
+            }
+        } finally {
+            this.setAnswerInProgress(null);
         }
+
+        this.displayResults(query, result.answer, result.sources, { notice, replacesDraft: Boolean(drawSoFar) });
+        this.generateCopilotSuggestions(query, result.answer);
+        return true;
+    }
+
+    /**
+     * Stops the answer being written and keeps the text that has arrived
+     * @returns {void}
+     */
+    stopAnswer() {
+        this.answerInProgress?.abort();
+    }
+
+    /**
+     * Shows or hides the Stop button and tells screen readers to wait for the whole answer
+     * @param {AbortController|null} inProgress
+     * @returns {void}
+     */
+    setAnswerInProgress(inProgress) {
+        this.answerInProgress = inProgress;
+        document.getElementById('resultsSection')?.setAttribute('aria-busy', String(Boolean(inProgress)));
+        const stopButton = document.getElementById('stopSearchBtn');
+        if (!stopButton) return;
+        // Hiding a focused button would drop the keyboard position
+        if (!inProgress && document.activeElement === stopButton) this.focusSearchInput();
+        stopButton.hidden = !inProgress;
+    }
+
+    /**
+     * Replaces the spinner with a card that fills in as the answer arrives. Finished
+     * paragraphs are drawn once and only the last one is redrawn, at most once a frame, so a
+     * long answer costs no more per piece than a short one.
+     * @param {string} query
+     * @returns {(answer: string) => void} Draws the answer so far
+     */
+    showAnswerInProgress(query) {
+        const card = this.createElement('div', 'result-card');
+        const header = this.createElement('div', 'result-header');
+        const title = this.createElement('h2', '', query);
+        title.dir = 'auto';
+        header.appendChild(title);
+        card.appendChild(header);
+
+        const content = this.createElement('div', 'result-content');
+        const finished = this.createElement('div', '');
+        const unfinished = this.createElement('div', 'answer-in-progress');
+        content.appendChild(finished);
+        content.appendChild(unfinished);
+        card.appendChild(content);
+
+        const resultsSection = document.getElementById('resultsSection');
+        resultsSection.innerHTML = '';
+        resultsSection.appendChild(card);
+        this.hideLoading();
+
+        let latest = '';
+        let finishedLength = 0;
+        let waiting = false;
+        const draw = () => {
+            waiting = false;
+            const lastBreak = latest.lastIndexOf('\n\n');
+            if (lastBreak >= finishedLength) {
+                this.formatAnswerToElement(finished, latest.slice(finishedLength, lastBreak));
+                finishedLength = lastBreak + 2;
+            }
+            unfinished.innerHTML = '';
+            this.formatAnswerToElement(unfinished, latest.slice(finishedLength));
+        };
+        return answer => {
+            latest = answer;
+            if (waiting) return;
+            waiting = true;
+            nextFrame(draw);
+        };
     }
 
     /**
@@ -1295,13 +1408,17 @@ export class NovaApp {
      * @param {string} query - The original query
      * @param {string} answer - The AI-generated answer
      * @param {Array<string|{url: string, title: string}>} sources - Source citations
+     * @param {Object} [options]
+     * @param {string} [options.notice] - Why the answer is not whole
+     * @param {boolean} [options.replacesDraft] - The answer is already on screen, so it does
+     *     not slide in again
      * @returns {void}
      */
-    displayResults(query, answer, sources = []) {
+    displayResults(query, answer, sources = [], { notice = '', replacesDraft = false } = {}) {
         this.lastResult = { query, answer, sources };
         const resultsSection = document.getElementById('resultsSection');
         const resultCard = document.createElement('div');
-        resultCard.className = 'result-card';
+        resultCard.className = replacesDraft ? 'result-card replaces-draft' : 'result-card';
 
         const header = document.createElement('div');
         header.className = 'result-header';
@@ -1345,6 +1462,7 @@ export class NovaApp {
         content.className = 'result-content';
         this.formatAnswerToElement(content, answer);
         resultCard.appendChild(content);
+        if (notice) resultCard.appendChild(this.createElement('p', 'result-notice', notice));
 
         if (sources.length > 0) {
             const sourcesSection = document.createElement('div');
