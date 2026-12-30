@@ -309,6 +309,29 @@ export function buildPrompt({ question = '', page = null }) {
     const url = shareableURL(page.url);
     if (url) about.push(`URL: ${url}`);
 
+    if (page.metadata && typeof page.metadata === 'object') {
+        if (typeof page.metadata.author === 'string' && page.metadata.author.trim()) {
+            about.push(`Author: ${page.metadata.author.trim().slice(0, 120)}`);
+        }
+        if (typeof page.metadata.publishedAt === 'string' && page.metadata.publishedAt.trim()) {
+            about.push(`Published: ${page.metadata.publishedAt.trim().slice(0, 64)}`);
+        }
+        if (typeof page.metadata.description === 'string' && page.metadata.description.trim()) {
+            about.push(`Description: ${page.metadata.description.trim().slice(0, 280)}`);
+        }
+    }
+
+    if (Array.isArray(page.headings) && page.headings.length > 0) {
+        const outline = page.headings
+            .filter(h => h && typeof h.text === 'string' && h.text.trim())
+            .slice(0, 12)
+            .map(h => `${'#'.repeat(Math.min(6, Math.max(1, Number(h.level) || 1)))} ${h.text.trim().slice(0, 100)}`)
+            .join(' | ');
+        if (outline) {
+            about.push(`Headings: ${outline}`);
+        }
+    }
+
     return question
         ? `${question}\n\nContext from this webpage:\n\n${about.join('\n')}\n\nContent:\n${page.text.slice(0, 2000)}`
         : `Please provide a concise summary of this webpage:\n\n${about.join('\n')}\n\nContent:\n${page.text.slice(0, 3000)}`;
@@ -366,6 +389,368 @@ export const AI_PROVIDERS = Object.freeze({
 });
 
 export const DEFAULT_AI_PROVIDER = 'perplexity';
+
+export const PROVIDER_MODEL_PRESETS = Object.freeze({
+    perplexity: Object.freeze([
+        Object.freeze({ id: 'sonar', label: 'Sonar', description: 'Fast web-grounded answers', recommended: true }),
+        Object.freeze({ id: 'sonar-pro', label: 'Sonar Pro', description: 'Deeper multi-step research' }),
+        Object.freeze({ id: 'sonar-reasoning-pro', label: 'Sonar Reasoning Pro', description: 'Complex reasoning with search' })
+    ]),
+    openai: Object.freeze([
+        Object.freeze({ id: 'gpt-4o-mini', label: 'GPT-4o mini', description: 'Fast and cost-effective', recommended: true }),
+        Object.freeze({ id: 'gpt-4o', label: 'GPT-4o', description: 'Flagship multimodal model' }),
+        Object.freeze({ id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', description: 'Balanced speed and accuracy' }),
+        Object.freeze({ id: 'o4-mini', label: 'o4-mini', description: 'Fast reasoning model' })
+    ]),
+    anthropic: Object.freeze([
+        Object.freeze({ id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku', description: 'Fast and concise', recommended: true }),
+        Object.freeze({ id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet', description: 'High quality reasoning' }),
+        Object.freeze({ id: 'claude-sonnet-4-0', label: 'Claude Sonnet 4', description: 'Balanced flagship model' })
+    ]),
+    google: Object.freeze([
+        Object.freeze({ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: 'Fast everyday tasks', recommended: true }),
+        Object.freeze({ id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', description: 'Complex analysis and coding' }),
+        Object.freeze({ id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', description: 'Low latency responses' })
+    ]),
+    openrouter: Object.freeze([
+        Object.freeze({ id: 'openai/gpt-4o-mini', label: 'GPT-4o mini', description: 'OpenAI via OpenRouter', recommended: true }),
+        Object.freeze({ id: 'anthropic/claude-3.5-sonnet', label: 'Claude 3.5 Sonnet', description: 'Anthropic via OpenRouter' }),
+        Object.freeze({ id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: 'Google via OpenRouter' }),
+        Object.freeze({ id: 'meta-llama/llama-3.3-70b-instruct', label: 'Llama 3.3 70B', description: 'Open-weights model' })
+    ]),
+    custom: Object.freeze([
+        Object.freeze({ id: 'llama3.2', label: 'Llama 3.2', description: 'Local Ollama default', recommended: true }),
+        Object.freeze({ id: 'qwen2.5:14b', label: 'Qwen 2.5 14B', description: 'Local coding and analysis' }),
+        Object.freeze({ id: 'gpt-4o-mini', label: 'gpt-4o-mini', description: 'OpenAI-compatible proxy' })
+    ])
+});
+
+/**
+ * Returns the curated model preset options for a provider id.
+ * @param {string} providerId
+ * @returns {readonly Array<{id: string, label: string, description: string, recommended?: boolean}>}
+ */
+export function getProviderModelPresets(providerId) {
+    const key = typeof providerId === 'string' ? providerId.trim().toLowerCase() : '';
+    return Object.prototype.hasOwnProperty.call(PROVIDER_MODEL_PRESETS, key)
+        ? PROVIDER_MODEL_PRESETS[key]
+        : [];
+}
+
+export const RETRYABLE_STATUS_CODES = new Set([429, 502, 503, 504]);
+
+const TOKEN_SECRET_PATTERN = /(?<![A-Za-z0-9_-])(pplx-[A-Za-z0-9_-]{6,}|sk-ant-[A-Za-z0-9_-]{6,}|sk-or-[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{12,})(?![A-Za-z0-9_-])/g;
+const HEADER_SECRET_PATTERN = /((?:Bearer\s+|x-api-key\s*:\s*|x-goog-api-key\s*:\s*))[^\s"',;]+/gi;
+
+/**
+ * Redacts explicit secrets and common provider API token shapes from diagnostic strings.
+ * @param {unknown} value
+ * @param {Array<string|undefined|null>} [secrets]
+ * @returns {string}
+ */
+export function redactSecrets(value, secrets = []) {
+    let text = value instanceof Error ? value.message : String(value ?? '');
+    if (!text) return '';
+
+    const candidates = new Set();
+    for (const secret of Array.isArray(secrets) ? secrets : []) {
+        if (typeof secret !== 'string') continue;
+        const trimmed = secret.trim();
+        if (!trimmed) continue;
+        candidates.add(secret);
+        candidates.add(trimmed);
+        try {
+            const encoded = encodeURIComponent(trimmed);
+            if (encoded && encoded !== trimmed) candidates.add(encoded);
+        } catch {
+            // Ignore malformed surrogate sequences
+        }
+    }
+
+    const sorted = [...candidates].sort((a, b) => b.length - a.length);
+    for (const token of sorted) {
+        if (text.includes(token)) {
+            text = text.split(token).join('[REDACTED]');
+        }
+    }
+
+    text = text.replace(HEADER_SECRET_PATTERN, '$1[REDACTED]');
+    text = text.replace(TOKEN_SECRET_PATTERN, '[REDACTED]');
+    return text;
+}
+
+function fnv1a32(input, seed) {
+    let hash = seed >>> 0;
+    for (let i = 0; i < input.length; i += 1) {
+        hash ^= input.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(16).padStart(8, '0');
+}
+
+/**
+ * Produces a synchronous, non-reversible 128-bit digest so secrets never sit in cache keys.
+ * @param {string} value
+ * @returns {string}
+ */
+export function fingerprintSecret(value) {
+    const str = String(value ?? '');
+    return [
+        fnv1a32(str, 0x811c9dc5),
+        fnv1a32(str, 0x9e3779b9),
+        fnv1a32(str, 0x243f6a88),
+        fnv1a32(str, 0xb7e15162)
+    ].join('');
+}
+
+function cloneCacheValue(value) {
+    if (value === null || typeof value !== 'object') return value;
+    if (typeof structuredClone === 'function') {
+        try {
+            return structuredClone(value);
+        } catch {
+            // Fall through for non-cloneable test stubs
+        }
+    }
+    if (Array.isArray(value)) return value.map(cloneCacheValue);
+    return { ...value };
+}
+
+/**
+ * Bounded LRU cache with per-entry TTL expiration.
+ */
+export class LRUCache {
+    /**
+     * @param {{maxEntries?: number, ttlMs?: number, now?: () => number}} [options]
+     */
+    constructor({ maxEntries = 50, ttlMs = 5 * 60 * 1000, now = () => Date.now() } = {}) {
+        this.maxEntries = Number.isFinite(maxEntries) ? Math.max(0, Math.floor(maxEntries)) : 50;
+        this.ttlMs = Number.isFinite(ttlMs) ? Math.max(0, ttlMs) : 5 * 60 * 1000;
+        this.now = typeof now === 'function' ? now : () => Date.now();
+        this.entries = new Map();
+        this.hits = 0;
+        this.misses = 0;
+        this.evictions = 0;
+        this.expirations = 0;
+    }
+
+    /**
+     * Removes all expired entries and returns the count removed.
+     * @returns {number}
+     */
+    pruneExpired() {
+        const current = this.now();
+        let removed = 0;
+        for (const [key, entry] of this.entries) {
+            if (current >= entry.expiresAt) {
+                this.entries.delete(key);
+                this.expirations += 1;
+                removed += 1;
+            }
+        }
+        return removed;
+    }
+
+    /**
+     * @param {string} key
+     * @returns {any}
+     */
+    get(key) {
+        if (this.maxEntries <= 0) {
+            this.misses += 1;
+            return undefined;
+        }
+        const entry = this.entries.get(key);
+        if (!entry) {
+            this.misses += 1;
+            return undefined;
+        }
+        if (this.now() >= entry.expiresAt) {
+            this.entries.delete(key);
+            this.expirations += 1;
+            this.misses += 1;
+            return undefined;
+        }
+        // Refresh LRU order
+        this.entries.delete(key);
+        this.entries.set(key, entry);
+        this.hits += 1;
+        return cloneCacheValue(entry.value);
+    }
+
+    /**
+     * @param {string} key
+     * @returns {boolean}
+     */
+    has(key) {
+        const entry = this.entries.get(key);
+        if (!entry) return false;
+        if (this.now() >= entry.expiresAt) {
+            this.entries.delete(key);
+            this.expirations += 1;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * @param {string} key
+     * @param {any} value
+     * @param {number} [ttlOverrideMs]
+     * @returns {void}
+     */
+    set(key, value, ttlOverrideMs) {
+        const ttl = Number.isFinite(ttlOverrideMs) ? ttlOverrideMs : this.ttlMs;
+        if (this.maxEntries <= 0 || ttl <= 0) {
+            this.entries.delete(key);
+            return;
+        }
+
+        if (this.entries.has(key)) {
+            this.entries.delete(key);
+        } else if (this.entries.size >= this.maxEntries) {
+            this.pruneExpired();
+            while (this.entries.size >= this.maxEntries) {
+                const oldestKey = this.entries.keys().next().value;
+                this.entries.delete(oldestKey);
+                this.evictions += 1;
+            }
+        }
+
+        this.entries.set(key, {
+            value: cloneCacheValue(value),
+            expiresAt: this.now() + ttl
+        });
+    }
+
+    /**
+     * @param {string} key
+     * @returns {boolean}
+     */
+    delete(key) {
+        return this.entries.delete(key);
+    }
+
+    /**
+     * Deletes every entry for which `predicate(key, value)` returns truthy.
+     * @param {(key: string, value: any) => boolean} predicate
+     * @returns {number}
+     */
+    invalidateWhere(predicate) {
+        let removed = 0;
+        for (const [key, entry] of this.entries) {
+            if (predicate(key, entry.value)) {
+                this.entries.delete(key);
+                removed += 1;
+            }
+        }
+        return removed;
+    }
+
+    /**
+     * @returns {void}
+     */
+    clear() {
+        this.entries.clear();
+    }
+
+    get size() {
+        this.pruneExpired();
+        return this.entries.size;
+    }
+
+    stats() {
+        this.pruneExpired();
+        return {
+            size: this.entries.size,
+            maxEntries: this.maxEntries,
+            ttlMs: this.ttlMs,
+            hits: this.hits,
+            misses: this.misses,
+            evictions: this.evictions,
+            expirations: this.expirations
+        };
+    }
+}
+
+/**
+ * Factory for bounded LRU TTL caches.
+ * @param {{maxEntries?: number, ttlMs?: number, now?: () => number}} [options]
+ * @returns {LRUCache}
+ */
+export function createLRUCache(options) {
+    return new LRUCache(options);
+}
+
+/**
+ * Deduplicates concurrent identical async operations by key.
+ */
+export class InFlightDeduper {
+    constructor() {
+        this.pending = new Map();
+        this.joined = 0;
+    }
+
+    get size() {
+        return this.pending.size;
+    }
+
+    /**
+     * @param {string} key
+     * @returns {boolean}
+     */
+    has(key) {
+        return this.pending.has(key);
+    }
+
+    /**
+     * @template T
+     * @param {string} key
+     * @param {() => Promise<T>} factory
+     * @returns {Promise<T>}
+     */
+    run(key, factory) {
+        if (this.pending.has(key)) {
+            this.joined += 1;
+            return this.pending.get(key).then(cloneCacheValue);
+        }
+
+        let promise;
+        try {
+            promise = Promise.resolve().then(() => factory());
+        } catch (error) {
+            return Promise.reject(error);
+        }
+
+        const tracked = promise.finally(() => {
+            if (this.pending.get(key) === tracked) {
+                this.pending.delete(key);
+            }
+        });
+
+        this.pending.set(key, tracked);
+        return tracked.then(cloneCacheValue);
+    }
+
+    clear() {
+        this.pending.clear();
+    }
+
+    stats() {
+        return {
+            inFlight: this.pending.size,
+            joined: this.joined
+        };
+    }
+}
+
+/**
+ * Factory for in-flight request deduplicators.
+ * @returns {InFlightDeduper}
+ */
+export function createInFlightDeduper() {
+    return new InFlightDeduper();
+}
 
 /**
  * Normalizes and validates an AI provider configuration (or legacy API key string).
@@ -587,60 +972,357 @@ export function parseProviderResponse(provider, operation, data) {
     return { answer: content, sources };
 }
 
-export async function requestAISearch(query, apiKeyOrConfig, { timeoutMs = 30000 } = {}) {
+function createAbortError(message = 'The operation was aborted') {
+    const err = new Error(message);
+    err.name = 'AbortError';
+    return err;
+}
+
+function defaultSleep(ms, signal) {
+    if (signal?.aborted) {
+        return Promise.reject(createAbortError());
+    }
+    if (ms <= 0) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(createAbortError());
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener?.('abort', onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener?.('abort', onAbort, { once: true });
+    });
+}
+
+/**
+ * Parses an HTTP Retry-After header (delay-seconds or HTTP-date) into milliseconds.
+ * @param {string|null|undefined} headerValue
+ * @param {number} [nowMs]
+ * @returns {number|null}
+ */
+export function parseRetryAfter(headerValue, nowMs = Date.now()) {
+    if (typeof headerValue !== 'string') return null;
+    const trimmed = headerValue.trim();
+    if (!trimmed) return null;
+
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+        const seconds = Number(trimmed);
+        if (!Number.isFinite(seconds) || seconds < 0) return null;
+        return Math.round(seconds * 1000);
+    }
+
+    const targetMs = Date.parse(trimmed);
+    if (!Number.isFinite(targetMs)) return null;
+    return Math.max(0, targetMs - nowMs);
+}
+
+/**
+ * Computes bounded backoff delay in milliseconds, honoring Retry-After when present.
+ * @param {number} attempt - Zero-based retry attempt index
+ * @param {{baseDelayMs?: number, maxDelayMs?: number, jitter?: boolean, random?: () => number, retryAfterMs?: number|null}} [options]
+ * @returns {number}
+ */
+export function computeBackoffDelay(
+    attempt,
+    { baseDelayMs = 200, maxDelayMs = 5000, jitter = true, random = Math.random, retryAfterMs = null } = {}
+) {
+    const cap = Number.isFinite(maxDelayMs) ? Math.max(0, maxDelayMs) : 5000;
+    if (retryAfterMs !== null && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
+        return Math.min(cap, retryAfterMs);
+    }
+    const base = Number.isFinite(baseDelayMs) ? Math.max(0, baseDelayMs) : 200;
+    const expDelay = Math.min(cap, base * (2 ** Math.max(0, attempt)));
+    if (!jitter) return expDelay;
+    const factor = 0.5 + 0.5 * Math.min(1, Math.max(0, random()));
+    return Math.min(cap, Math.round(expDelay * factor));
+}
+
+/**
+ * Executes fetch with timeout enforcement and bounded exponential backoff retry for
+ * transient HTTP 429/502/503/504 responses. Never retries 400/401/403 or aborts.
+ * @param {string} url
+ * @param {RequestInit} [init]
+ * @param {Object} [options]
+ * @returns {Promise<{response: Response, attempts: number, cleanup: () => void}>}
+ */
+export async function fetchWithRetry(url, init = {}, options = {}) {
+    const {
+        fetchImpl = globalThis.fetch,
+        timeoutMs = 30_000,
+        maxRetries = 2,
+        baseDelayMs = 200,
+        maxDelayMs = 5000,
+        jitter = true,
+        random = Math.random,
+        now = () => Date.now(),
+        sleep = defaultSleep,
+        secrets = [],
+        retryableStatuses = RETRYABLE_STATUS_CODES
+    } = options;
+
+    const controller = new AbortController();
+    const externalSignal = init?.signal;
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+        if (externalSignal.aborted) {
+            throw createAbortError();
+        }
+        externalSignal.addEventListener?.('abort', onExternalAbort, { once: true });
+    }
+
+    const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30_000;
+    const deadlineMs = now() + effectiveTimeout;
+    const timeoutId = setTimeout(() => controller.abort(), effectiveTimeout);
+
+    const cleanup = () => {
+        clearTimeout(timeoutId);
+        externalSignal?.removeEventListener?.('abort', onExternalAbort);
+    };
+
+    const allowedRetries = Number.isFinite(maxRetries) ? Math.max(0, Math.floor(maxRetries)) : 2;
+
+    for (let attempt = 0; attempt <= allowedRetries; attempt += 1) {
+        if (controller.signal.aborted) {
+            cleanup();
+            throw createAbortError();
+        }
+
+        let response;
+        try {
+            response = await fetchImpl(url, { ...init, signal: controller.signal });
+        } catch (error) {
+            cleanup();
+            if (error?.name === 'AbortError' || controller.signal.aborted) {
+                throw createAbortError(error?.message);
+            }
+            if (error instanceof Error) {
+                const sanitized = redactSecrets(error.message, secrets);
+                if (sanitized !== error.message) {
+                    const wrapped = error instanceof TypeError ? new TypeError(sanitized) : new Error(sanitized);
+                    throw wrapped;
+                }
+                throw error;
+            }
+            if (typeof error === 'string') {
+                throw redactSecrets(error, secrets);
+            }
+            throw error;
+        }
+
+        if (response.ok || attempt >= allowedRetries || !retryableStatuses.has(response.status)) {
+            return { response, attempts: attempt + 1, cleanup };
+        }
+
+        const retryAfterHeader = response.headers && typeof response.headers.get === 'function'
+            ? response.headers.get('Retry-After')
+            : null;
+        const retryAfterMs = parseRetryAfter(retryAfterHeader, now());
+        const delayMs = computeBackoffDelay(attempt, {
+            baseDelayMs,
+            maxDelayMs,
+            jitter,
+            random,
+            retryAfterMs
+        });
+
+        const remainingMs = deadlineMs - now();
+        if (remainingMs <= 0 || controller.signal.aborted) {
+            cleanup();
+            throw createAbortError();
+        }
+
+        // Retrying before the server's Retry-After only spends another request, so report this response.
+        if (retryAfterMs !== null && (retryAfterMs > delayMs || retryAfterMs >= remainingMs)) {
+            return { response, attempts: attempt + 1, cleanup };
+        }
+
+        try {
+            if (response.body && typeof response.body.cancel === 'function') {
+                Promise.resolve(response.body.cancel()).catch(() => {});
+            }
+        } catch {
+            // Ignore stream cancel errors on mock responses
+        }
+
+        try {
+            await sleep(Math.min(delayMs, remainingMs), controller.signal);
+        } catch (error) {
+            cleanup();
+            if (error?.name === 'AbortError' || controller.signal.aborted) {
+                throw createAbortError(error?.message);
+            }
+            throw error;
+        }
+    }
+
+    cleanup();
+    throw createAbortError();
+}
+
+/**
+ * Builds a deterministic, secret-free cache key for an AI provider request.
+ * @param {{namespace?: string, operation: string, provider: string, baseURL: string, model: string, apiKey: string, body: string}} params
+ * @returns {string}
+ */
+export function buildProviderCacheKey({ namespace = 'default', operation, provider, baseURL, model, apiKey, body }) {
+    return [
+        namespace,
+        operation,
+        provider,
+        baseURL,
+        model,
+        fingerprintSecret(apiKey),
+        fingerprintSecret(body)
+    ].join(':');
+}
+
+function formatProviderHttpError(config, operation, status) {
+    if (operation === 'summarize') {
+        if (status === 401) return new Error('Invalid API key (401)');
+        if (status === 403) return new Error('Access denied (403)');
+        if (status === 429) return new Error('Rate limit exceeded (429). Please try again later.');
+        return new Error(`API request failed: ${status}`);
+    }
+    if (status === 401) return new Error('Invalid or expired API key (401)');
+    if (status === 403) return new Error('Access denied (403)');
+    if (status === 429) return new Error('Rate limit exceeded. Please try again later (429)');
+    if (status >= 500 && status < 600) return new Error(`${config.meta.name} service unavailable (${status})`);
+    return new Error(`API request failed: ${status}`);
+}
+
+function formatProviderRequestError(config, operation, error) {
+    if (error?.name === 'AbortError') {
+        return new Error(operation === 'summarize' ? 'Summarization request timed out' : 'AI search request timed out');
+    }
+    if (error instanceof TypeError) {
+        return new Error(`Can't reach ${config.meta.name}. Check your internet connection and try again.`);
+    }
+    if (error instanceof Error) {
+        const sanitized = redactSecrets(error.message, [config.apiKey]);
+        return sanitized === error.message ? error : new Error(sanitized);
+    }
+    if (typeof error === 'string') {
+        return redactSecrets(error, [config.apiKey]);
+    }
+    return error;
+}
+
+/**
+ * Executes a multi-provider AI request with optional LRU TTL caching, in-flight
+ * deduplication, bounded transient retries, and secret redaction.
+ * @param {string|{provider?: string, apiKey?: string, baseURL?: string, model?: string}} apiKeyOrConfig
+ * @param {Object} [options]
+ * @returns {Promise<{answer: string, sources: string[]}>}
+ */
+export async function executeProviderRequest(apiKeyOrConfig, options = {}) {
+    const config = normalizeProviderConfig(apiKeyOrConfig, { requireApiKey: true });
+    const {
+        operation = 'search',
+        systemPrompt,
+        userPrompt,
+        maxTokens,
+        timeoutMs = 30_000,
+        retry = {},
+        cache = null,
+        deduper = null,
+        bypassCache = false,
+        cacheNamespace = operation,
+        shouldCache = null,
+        fetchImpl,
+        sleep,
+        now,
+        random
+    } = options;
+
+    const req = buildProviderRequest(config, {
+        operation,
+        systemPrompt,
+        userPrompt,
+        maxTokens
+    });
+
+    const key = (cache || deduper)
+        ? buildProviderCacheKey({
+            namespace: cacheNamespace,
+            operation,
+            provider: config.provider,
+            baseURL: config.baseURL,
+            model: config.model,
+            apiKey: config.apiKey,
+            body: req.body
+        })
+        : '';
+
+    if (cache && !bypassCache) {
+        const cached = cache.get(key);
+        if (cached !== undefined) {
+            return cached;
+        }
+    }
+
+    const runAttempt = async () => {
+        if (cache && !bypassCache) {
+            const cached = cache.get(key);
+            if (cached !== undefined) {
+                return cached;
+            }
+        }
+
+        const { response, cleanup } = await fetchWithRetry(
+            req.url,
+            { method: 'POST', headers: req.headers, body: req.body },
+            {
+                ...retry,
+                timeoutMs,
+                fetchImpl,
+                sleep,
+                now,
+                random,
+                secrets: [config.apiKey]
+            }
+        );
+
+        let data;
+        try {
+            if (!response.ok) {
+                throw formatProviderHttpError(config, operation, response.status);
+            }
+            // The timeout stays armed until the body is fully read so a stalled body cannot hang forever.
+            data = await response.json();
+        } finally {
+            cleanup();
+        }
+
+        const parsed = parseProviderResponse(config.provider, operation, data);
+        if (cache && !bypassCache && (typeof shouldCache !== 'function' || shouldCache())) {
+            cache.set(key, parsed);
+        }
+        return parsed;
+    };
+
+    try {
+        return deduper && !bypassCache
+            ? await deduper.run(key, runAttempt)
+            : await runAttempt();
+    } catch (error) {
+        throw formatProviderRequestError(config, operation, error);
+    }
+}
+
+export async function requestAISearch(query, apiKeyOrConfig, options = {}) {
     const config = normalizeProviderConfig(apiKeyOrConfig, { requireApiKey: true });
     const trimmedQuery = typeof query === 'string' ? query.trim() : '';
     if (!trimmedQuery) {
         throw new Error('Search query is required');
     }
-    const req = buildProviderRequest(config, {
+
+    return executeProviderRequest(config, {
+        ...options,
         operation: 'search',
         userPrompt: trimmedQuery
     });
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    let data;
-    try {
-        const response = await fetch(req.url, {
-            method: 'POST',
-            headers: req.headers,
-            body: req.body,
-            signal: controller.signal
-        });
-
-        if (!response.ok) {
-            if (response.status === 401) {
-                throw new Error('Invalid or expired API key (401)');
-            }
-            if (response.status === 403) {
-                throw new Error('Access denied (403)');
-            }
-            if (response.status === 429) {
-                throw new Error('Rate limit exceeded. Please try again later (429)');
-            }
-            if (response.status >= 500 && response.status < 600) {
-                throw new Error(`${config.meta.name} service unavailable (${response.status})`);
-            }
-            throw new Error(`API request failed: ${response.status}`);
-        }
-
-        // The timeout stays armed until the body is fully read so a stalled body cannot hang forever.
-        data = await response.json();
-    } catch (error) {
-        if (error?.name === 'AbortError') {
-            throw new Error('AI search request timed out');
-        }
-        if (error instanceof TypeError) {
-            throw new Error("Can't reach Perplexity. Check your internet connection and try again.");
-        }
-        throw error;
-    } finally {
-        clearTimeout(timeoutId);
-    }
-
-    return parseProviderResponse(config.provider, 'search', data);
 }
 
 /**
