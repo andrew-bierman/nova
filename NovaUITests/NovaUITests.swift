@@ -410,7 +410,11 @@ import XCTest
 
         // Clearing search history in Settings works without errors
         app.buttons["nova-settings"].tap()
-        let clearHistory = app.buttons["Clear Search History"]
+        let clearHistory = app.buttons["nova-settings-clear-history"]
+        // It is the last row, which Settings does not build until it is scrolled into view
+        for _ in 0..<5 where !clearHistory.isHittable {
+            app.swipeUp()
+        }
         XCTAssertTrue(clearHistory.waitForExistence(timeout: 5))
         clearHistory.tap()
         app.navigationBars.buttons.firstMatch.tap()
