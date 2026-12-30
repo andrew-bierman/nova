@@ -38,7 +38,7 @@ Nova supports six AI providers across both the Safari extension (`AI_PROVIDERS` 
 | --- | --- | --- | --- | --- |
 | `perplexity` | Perplexity | `https://api.perplexity.ai` | `sonar` | Bearer token (`/v1/agent` search, `/chat/completions` summarize) |
 | `openai` | OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` | Bearer token (`/chat/completions`) |
-| `anthropic` | Anthropic | `https://api.anthropic.com/v1` | `claude-3-5-haiku-latest` | `x-api-key` + `anthropic-version: 2023-06-01` (`/messages`) |
+| `anthropic` | Anthropic | `https://api.anthropic.com/v1` | `claude-haiku-5-5` | `x-api-key` + `anthropic-version: 2023-06-01` (`/messages`) |
 | `google` | Google Gemini | `https://generativelanguage.googleapis.com/v1beta` | `gemini-2.5-flash` | `x-goog-api-key` (`/models/{model}:generateContent`) |
 | `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` | Bearer token + `X-Title: Nova` (`/chat/completions`) |
 | `custom` | Custom (OpenAI-compatible) | User-supplied `http(s)://` URL (required) | User-supplied model (required) | Bearer token (`/chat/completions`) |
