@@ -101,9 +101,8 @@ extension AIProviderConfig {
         let isBaseURLValid: Bool
         let effectiveBaseURL: String
         if !trimmedBaseURL.isEmpty {
-            let sanitized = sanitizedEndpointDisplay(trimmedBaseURL)
-            isBaseURLValid = !sanitized.isEmpty
-            effectiveBaseURL = sanitized
+            isBaseURLValid = isValidHTTPBaseURL(trimmedBaseURL)
+            effectiveBaseURL = isBaseURLValid ? sanitizedEndpointDisplay(trimmedBaseURL) : ""
         } else if config.provider == .custom {
             isBaseURLValid = false
             effectiveBaseURL = ""
@@ -407,12 +406,6 @@ class NovaViewModel: ObservableObject {
     func refreshProviderStatus() {
         activeProviderDiagnostic = AIProviderConfig.diagnose(loadProviderConfig())
         configuredProviders = AIProviderConfig.configuredProviders(loadKey: loadKey)
-    }
-
-    func applyProviderConfig(_ config: AIProviderConfig) {
-        let diagnostic = AIProviderConfig.diagnose(config)
-        activeProviderDiagnostic = diagnostic
-        configuredProviders[config.provider] = diagnostic.hasAPIKey
     }
 
     // MARK: - Favorites

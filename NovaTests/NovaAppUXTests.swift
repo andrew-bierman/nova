@@ -214,44 +214,4 @@ final class NovaAppUXTests: XCTestCase {
         XCTAssertEqual(model.searchQuery, "")
         XCTAssertFalse(model.handleEscape())
     }
-
-    func testApplyProviderConfigUpdatesStatusWithoutKeychainRescanAndTrimsTrailingSlashes() {
-        var configLoads = 0
-        var keyLoads = 0
-        let model = NovaViewModel(
-            defaults: defaults,
-            loadProviderConfig: {
-                configLoads += 1
-                return AIProviderConfig(provider: .perplexity, apiKey: "")
-            },
-            loadKey: { _ in
-                keyLoads += 1
-                return nil
-            },
-            clipboard: { _ in }
-        )
-
-        let initialConfigLoads = configLoads
-        let initialKeyLoads = keyLoads
-
-        model.applyProviderConfig(
-            AIProviderConfig(
-                provider: .custom,
-                apiKey: "sk-local-123",
-                baseURL: "https://user:secret@llm.example.com/v1///?token=abc#frag",
-                model: "llama3.2"
-            )
-        )
-
-        XCTAssertEqual(configLoads, initialConfigLoads)
-        XCTAssertEqual(keyLoads, initialKeyLoads)
-        XCTAssertTrue(model.activeProviderDiagnostic.isReady)
-        XCTAssertEqual(model.activeProviderDiagnostic.effectiveBaseURL, "https://llm.example.com/v1")
-        XCTAssertEqual(model.configuredProviders[.custom], true)
-        XCTAssertEqual(AIProviderConfig.sanitizedEndpointDisplay("https://example.com///"), "https://example.com")
-
-        model.applyProviderConfig(AIProviderConfig(provider: .custom, apiKey: "   ", baseURL: "", model: ""))
-        XCTAssertFalse(model.activeProviderDiagnostic.isReady)
-        XCTAssertEqual(model.configuredProviders[.custom], false)
-    }
 }

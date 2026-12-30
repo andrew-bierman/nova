@@ -1174,23 +1174,15 @@ struct SettingsView: View {
         tempAPIKey = loaded.apiKey
         tempBaseURL = loaded.baseURL
         tempModel = loaded.model
-        viewModel.applyProviderConfig(loaded)
+        viewModel.refreshProviderStatus()
     }
 
     private func saveActiveProviderConfig() {
         let config = draftConfig
         guard config != lastPersistedConfig else { return }
-        let previousTrimmedKey = lastPersistedConfig?.provider == config.provider
-            ? lastPersistedConfig?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            : nil
-        let newTrimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let keyChanged = previousTrimmedKey != newTrimmedKey
         lastPersistedConfig = config
-        AIProviderConfig.saveActive(config) { key, keychainKey in
-            guard keyChanged else { return }
-            KeychainHelper.save(key, forKey: keychainKey)
-        }
-        viewModel.applyProviderConfig(config)
+        AIProviderConfig.saveActive(config)
+        viewModel.refreshProviderStatus()
     }
 
     private func clearSelectedProviderKey() {
@@ -1203,9 +1195,8 @@ struct SettingsView: View {
         )
         lastPersistedConfig = cleared
         tempAPIKey = ""
-        // Keep the deleted Keychain item removed while still persisting non-key fields.
-        AIProviderConfig.saveActive(cleared) { _, _ in }
-        viewModel.applyProviderConfig(cleared)
+        AIProviderConfig.saveActive(cleared)
+        viewModel.refreshProviderStatus()
     }
 }
 
