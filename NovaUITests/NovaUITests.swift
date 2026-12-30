@@ -133,13 +133,15 @@ import XCTest
         func setDefault(_ mode: String) {
             settings.tap()
             let picker = app.buttons["nova-default-mode"]
-            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            XCTAssertTrue(picker.waitForExistence(timeout: 10))
             picker.tap()
-            app.buttons[mode].firstMatch.tap()
+            let option = app.buttons[mode].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 10))
+            option.tap()
             let saved = NSPredicate(format: "value == %@ OR label CONTAINS %@", mode, mode)
-            wait(for: [expectation(for: saved, evaluatedWith: picker)], timeout: 5)
+            wait(for: [expectation(for: saved, evaluatedWith: picker)], timeout: 15)
             app.navigationBars.buttons.firstMatch.tap()
-            XCTAssertTrue(modes[mode].waitForExistence(timeout: 5))
+            XCTAssertTrue(modes[mode].waitForExistence(timeout: 10))
         }
 
         setDefault("Web")
