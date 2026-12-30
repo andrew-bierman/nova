@@ -71,4 +71,9 @@ final class ExtensionStatusTests: XCTestCase {
         wait(for: [heard], timeout: 5)
         observation.cancel()
     }
+
+    func testAskSafariReturnsNilSafelyUnderXCTest() async {
+        let answer = await ExtensionStatus.askSafari()
+        XCTAssertNil(answer)
+    }
 }
