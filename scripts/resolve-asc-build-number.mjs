@@ -4,9 +4,30 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
+const ASC_API_ORIGIN = "https://api.appstoreconnect.apple.com";
+const DEFAULT_MAX_PAGES = 10;
+const DEFAULT_PAGE_LIMIT = 200;
+const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_MAX_RETRIES = 1;
+const DEFAULT_RETRY_DELAY_MS = 1_000;
+
 function base64UrlEncode(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(input, "utf8");
   return buf.toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function isSafeAscNextUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.origin === ASC_API_ORIGIN && parsed.pathname.startsWith("/v1/");
+  } catch {
+    return false;
+  }
+}
+
+function isTransientHttpStatus(status) {
+  return status === 429 || (status >= 500 && status <= 599);
 }
 
 /**
@@ -59,32 +80,96 @@ export function computeNextBuildNumber({ versions = [], minBuildNumber = 1 }) {
   return String(Math.max(floor, maxExisting + 1));
 }
 
+async function fetchAscPage({
+  url,
+  token,
+  fetchFn,
+  timeoutMs,
+  maxRetries,
+  retryDelayMs,
+  sleep,
+}) {
+  let lastError;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const res = await fetchFn(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.ok) {
+      return res.json();
+    }
+    const body = await res.text().catch(() => "");
+    lastError = new Error(`ASC API GET /v1/builds failed (${res.status}): ${body.slice(0, 200)}`);
+    if (!isTransientHttpStatus(res.status) || attempt >= maxRetries) {
+      throw lastError;
+    }
+    if (retryDelayMs > 0) {
+      await sleep(retryDelayMs);
+    }
+  }
+  throw lastError;
+}
+
 export async function resolveNextBuildNumber({
   appId = "6751020702",
   keyId,
   issuerId,
   keyPath,
   minBuildNumber = 1,
+  maxPages = DEFAULT_MAX_PAGES,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  maxRetries = DEFAULT_MAX_RETRIES,
+  retryDelayMs = DEFAULT_RETRY_DELAY_MS,
   fetchFn = fetch,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   const privateKeyPem = fs.readFileSync(keyPath, "utf8");
   const token = createAscJwt({ keyId, issuerId, privateKeyPem });
-  const url = `https://api.appstoreconnect.apple.com/v1/builds?filter[app]=${encodeURIComponent(appId)}&limit=50`;
-  const res = await fetchFn(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-    },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`ASC API GET /v1/builds failed (${res.status}): ${body.slice(0, 200)}`);
+  const pageLimit = Number.isInteger(maxPages) && maxPages > 0 ? maxPages : DEFAULT_MAX_PAGES;
+
+  const versions = [];
+  const visitedUrls = new Set();
+  let nextUrl = `${ASC_API_ORIGIN}/v1/builds?filter[app]=${encodeURIComponent(appId)}&fields[builds]=version&sort=-uploadedDate&limit=${DEFAULT_PAGE_LIMIT}`;
+
+  for (let page = 0; page < pageLimit && nextUrl; page += 1) {
+    if (visitedUrls.has(nextUrl)) {
+      break;
+    }
+    visitedUrls.add(nextUrl);
+
+    const json = await fetchAscPage({
+      url: nextUrl,
+      token,
+      fetchFn,
+      timeoutMs,
+      maxRetries,
+      retryDelayMs,
+      sleep,
+    });
+
+    if (Array.isArray(json?.data)) {
+      for (const item of json.data) {
+        const version = item?.attributes?.version;
+        if (typeof version === "string") {
+          versions.push(version);
+        }
+      }
+    }
+
+    const candidateNext = json?.links?.next;
+    if (typeof candidateNext === "string" && candidateNext.trim()) {
+      if (!isSafeAscNextUrl(candidateNext)) {
+        throw new Error(`Refusing to follow untrusted ASC pagination URL: ${candidateNext.slice(0, 120)}`);
+      }
+      nextUrl = candidateNext;
+    } else {
+      nextUrl = "";
+    }
   }
-  const json = await res.json();
-  const versions = Array.isArray(json?.data)
-    ? json.data.map((item) => item?.attributes?.version).filter((v) => typeof v === "string")
-    : [];
+
   return computeNextBuildNumber({ versions, minBuildNumber });
 }
 
