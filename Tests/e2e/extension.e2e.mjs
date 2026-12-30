@@ -1771,4 +1771,58 @@ describe('Nova Safari extension Playwright E2E', () => {
         await assertAccessible(errorPage, 'popup error');
         await failing.close();
     });
+
+    it('data page: back up, erase and restore, without the API key leaving', async () => {
+        const favorite = { id: 1, title: 'Playwright', url: 'https://playwright.dev/' };
+        const context = await createExtensionContext(browserInstance, {
+            initialLocalStorage: { favorites: [favorite], searchHistory: ['how to test'] },
+            initialSessionStorage: { perplexityAPIKey: 'pplx-secret-key' }
+        });
+        const page = await context.newPage();
+        const stored = () => page.evaluate(async () => ({
+            local: await browser.storage.local.get(null),
+            session: await browser.storage.session.get(null)
+        }));
+        const status = page.locator('#status');
+
+        await page.goto(`${baseUrl}/options.html`);
+        await page.click('#copyBackup:not([disabled])');
+        await eventually(async () => assert.match(await page.inputValue('#backupText'), /nova-backup/));
+        const backup = await page.inputValue('#backupText');
+        assert.doesNotMatch(backup, /pplx-secret-key|perplexityAPIKey/);
+        assert.deepEqual(JSON.parse(backup).data.searchHistory, ['how to test']);
+        await assertAccessible(page, 'data page');
+
+        await page.click('#eraseData');
+        await page.click('#confirmDialog button[value="cancel"]');
+        assert.equal((await stored()).session.perplexityAPIKey, 'pplx-secret-key');
+        await page.click('#eraseData');
+        await page.click('#confirmAction');
+        await eventually(async () => assert.match(await status.textContent(), /Nova data erased/));
+        assert.deepEqual(await stored(), { local: {}, session: {} });
+
+        await page.fill('#importText', backup);
+        await page.click('#checkPasted');
+        await assertAccessible(page, 'data page with a checked backup');
+        await page.click('#replaceBackup');
+        await page.click('#confirmAction');
+        await eventually(async () => assert.match(await status.textContent(), /Backup restored/));
+        const restored = (await stored()).local;
+        assert.deepEqual(restored.favorites, [favorite]);
+        assert.deepEqual(restored.searchHistory, ['how to test']);
+
+        await page.setInputFiles('#importFile', {
+            name: 'nova-backup.json',
+            mimeType: 'application/json',
+            buffer: Buffer.from(JSON.stringify({
+                format: 'nova-backup', version: 1, data: { searchHistory: ['from a file'] }
+            }))
+        });
+        await page.click('#mergeBackup');
+        await eventually(async () => assert.match(await status.textContent(), /Backup merged/));
+        const merged = (await stored()).local;
+        assert.deepEqual(merged.searchHistory, ['how to test', 'from a file']);
+        assert.deepEqual(merged.favorites, [favorite]);
+        await context.close();
+    });
 });
