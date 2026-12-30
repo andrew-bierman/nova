@@ -241,7 +241,7 @@ describe('dialogs.js focus trapping, aria-modal, and focus restoration', () => {
 
         assert.equal(dialog.getAttribute('aria-modal'), 'true');
         assert.equal(document.activeElement, first);
-        assert.deepEqual(context.getFocusableElements(dialog), [first, middle, last]);
+        assert.deepEqual([...context.getFocusableElements(dialog)], [first, middle, last]);
 
         // Shift+Tab from first wraps to last
         const shiftTab = dialog.dispatchEvent({ type: 'keydown', key: 'Tab', shiftKey: true });
@@ -305,10 +305,10 @@ describe('dialogs.js focus trapping, aria-modal, and focus restoration', () => {
         dialog.append(details);
         document.body.append(dialog);
 
-        assert.deepEqual(context.getFocusableElements(dialog), [summary]);
+        assert.deepEqual([...context.getFocusableElements(dialog)], [summary]);
 
         details.open = true;
-        assert.deepEqual(context.getFocusableElements(dialog), [summary, innerLink]);
+        assert.deepEqual([...context.getFocusableElements(dialog)], [summary, innerLink]);
     });
 });
 
