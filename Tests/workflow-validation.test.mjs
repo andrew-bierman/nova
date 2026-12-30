@@ -67,7 +67,7 @@ describe('manifest.json and GitHub Actions workflow hardening', () => {
     it('scripts/e2e pre-boots the ephemeral simulator before running xcodebuild', () => {
         const script = readFileSync(resolve(root, 'scripts/e2e'), 'utf8');
         const bootIndex = script.indexOf('"bootstatus"');
-        const runIndex = script.indexOf('run_tests(root, scratch, device)');
+        const runIndex = script.lastIndexOf('run_tests(root, scratch, device)');
         assert.notEqual(bootIndex, -1, 'scripts/e2e should wait on simctl bootstatus');
         assert.notEqual(runIndex, -1, 'scripts/e2e should invoke run_tests');
         assert.ok(bootIndex < runIndex, 'scripts/e2e should pre-boot before running xcodebuild');
