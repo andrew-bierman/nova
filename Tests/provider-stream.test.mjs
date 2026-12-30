@@ -95,6 +95,14 @@ describe('EventStreamParser', () => {
         assert.deepEqual(parser.push('data: last'), []);
         assert.deepEqual(parser.end(), ['last']);
     });
+
+    it('strips a leading UTF-8 BOM per SSE spec even when split across chunks', () => {
+        const parser = new EventStreamParser();
+        assert.deepEqual(parser.push(''), []);
+        assert.deepEqual(parser.push('\uFEFF'), []);
+        assert.deepEqual(parser.push('data: hello\n\n'), ['hello']);
+        assert.deepEqual(parser.end(), []);
+    });
 });
 
 describe('buildStreamingRequest', () => {
@@ -216,12 +224,33 @@ describe('streamAISearch', () => {
             { answer: 'Whole', sources: [], truncated: false });
     });
 
-    it('asks once more without streaming when streaming is refused', async t => {
-        const fetch = t.mock.method(globalThis, 'fetch', async (_url, { body }) => JSON.parse(body).stream
-            ? new Response('{}', { status: 400 })
-            : Response.json({ choices: [{ message: { content: 'Whole' } }] }));
+    it('asks once more without streaming when streaming is refused and cancels the refused body', async t => {
+        let cancelled = false;
+        const fetch = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+            if (JSON.parse(body).stream) {
+                const refusedBody = new ReadableStream({
+                    cancel() { cancelled = true; }
+                });
+                return new Response(refusedBody, { status: 400 });
+            }
+            return Response.json({ choices: [{ message: { content: 'Whole' } }] });
+        });
         assert.equal((await streamAISearch('tides?', configFor('openai'))).answer, 'Whole');
         assert.equal(fetch.mock.callCount(), 2);
+        assert.equal(cancelled, true);
+    });
+
+    it('isolates snapshot source arrays so caller mutations never corrupt stream state', async t => {
+        t.mock.method(globalThis, 'fetch', async () => streamed([sse(STREAMS.perplexity)]));
+        const seen = [];
+        const result = await streamAISearch('tides?', configFor('perplexity'), {
+            onUpdate: snapshot => {
+                seen.push([...snapshot.sources]);
+                snapshot.sources.push('https://mutated.invalid');
+            }
+        });
+        assert.deepEqual(result.sources, [SOURCE]);
+        assert.ok(seen.length >= 1 && seen.every(list => list.length === 1 && list[0] === SOURCE));
     });
 
     it('explains refused, failed and unreachable requests, retrying only busy providers', async t => {

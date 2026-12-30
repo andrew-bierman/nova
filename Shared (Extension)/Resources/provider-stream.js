@@ -16,6 +16,9 @@ const STALL_TIMEOUT_MS = 30_000;
 /** The longest timer there is: the stall timer ends a request, not the retry helper's deadline. */
 const NO_DEADLINE_MS = 2 ** 31 - 1;
 
+const SSE_LINE_END_RE = /\r\n|\n|\r(?!$)/g;
+const EVENT_STREAM_CONTENT_TYPE_RE = /^text\/event-stream\b/i;
+
 /**
  * @typedef {Object} AnswerSoFar
  * @property {string} answer
@@ -41,6 +44,7 @@ export class EventStreamParser {
     constructor() {
         this.pending = '';
         this.data = [];
+        this.atStart = true;
     }
 
     /**
@@ -48,22 +52,33 @@ export class EventStreamParser {
      * @returns {string[]} The data of every event it completed
      */
     push(text) {
-        this.pending += text;
+        if (!text) return [];
+        let input = text;
+        if (this.atStart) {
+            this.atStart = false;
+            if (input.charCodeAt(0) === 0xFEFF) {
+                input = input.slice(1);
+                if (!input) return [];
+            }
+        }
+        const buffer = this.pending ? this.pending + input : input;
         const events = [];
         // A final \r may be the first half of \r\n, so it waits for the next piece
-        const lineEnd = /\r\n|\n|\r(?!$)/g;
+        SSE_LINE_END_RE.lastIndex = 0;
         let start = 0;
-        for (let match; (match = lineEnd.exec(this.pending)); start = lineEnd.lastIndex) {
-            this.readLine(this.pending.slice(start, match.index), events);
+        for (let match; (match = SSE_LINE_END_RE.exec(buffer)); start = SSE_LINE_END_RE.lastIndex) {
+            this.readLine(buffer.slice(start, match.index), events);
         }
-        this.pending = this.pending.slice(start);
+        this.pending = start === buffer.length ? '' : buffer.slice(start);
         return events;
     }
 
     /** @returns {string[]} The last event, when the stream ended without a blank line after it */
     end() {
         const events = [];
-        this.readLine(this.pending.replace(/\r$/, ''), events);
+        this.atStart = false;
+        const trailing = this.pending.endsWith('\r') ? this.pending.slice(0, -1) : this.pending;
+        this.readLine(trailing, events);
         this.readLine('', events);
         this.pending = '';
         return events;
@@ -71,10 +86,16 @@ export class EventStreamParser {
 
     readLine(line, events) {
         if (line === '') {
-            if (this.data.length > 0) events.push(this.data.join('\n'));
-            this.data = [];
+            const count = this.data.length;
+            if (count === 1) {
+                events.push(this.data[0]);
+                this.data.length = 0;
+            } else if (count > 1) {
+                events.push(this.data.join('\n'));
+                this.data.length = 0;
+            }
         } else if (line.startsWith('data:')) {
-            this.data.push(line.slice(line[5] === ' ' ? 6 : 5));
+            this.data.push(line.slice(line.charCodeAt(5) === 32 ? 6 : 5));
         }
         // Comments, which keep the connection open, and event names, which the data repeats
     }
@@ -160,19 +181,22 @@ class AnswerState {
         this.read = EVENT_READERS[provider] ?? EVENT_READERS.compatible;
         this.answer = '';
         this.sources = new Set();
+        this._sourcesCache = null;
         this.truncated = this.finished = this.closed = this.failed = false;
     }
 
     addText(text) {
-        if (typeof text === 'string') this.answer += text;
+        if (typeof text === 'string' && text.length > 0) this.answer += text;
     }
 
     addSources(sources) {
         if (!Array.isArray(sources)) return;
+        const before = this.sources.size;
         for (const source of sources) {
             const url = typeof source === 'string' ? source : source?.url;
             if (isSafeHttpUrl(url)) this.sources.add(url);
         }
+        if (this.sources.size !== before) this._sourcesCache = null;
     }
 
     /** The closing event can repeat the whole reply, which then settles what was said. */
@@ -189,14 +213,19 @@ class AnswerState {
 
     /** @param {string} data */
     accept(data) {
-        if (data.trim() === '[DONE]') {
-            this.finished = this.closed = true;
-            return;
+        let payload = data;
+        if (payload.charCodeAt(0) !== 123) {
+            const trimmed = payload.trim();
+            if (trimmed === '[DONE]') {
+                this.finished = this.closed = true;
+                return;
+            }
+            if (trimmed.charCodeAt(0) !== 123) return;
+            payload = trimmed;
         }
-        if (!data.startsWith('{')) return;
         let event;
         try {
-            event = JSON.parse(data);
+            event = JSON.parse(payload);
         } catch {
             // Skipping it could drop words from the middle of the answer without a trace
             this.failed = true;
@@ -207,7 +236,14 @@ class AnswerState {
 
     /** @returns {AnswerSoFar} */
     snapshot() {
-        return { answer: this.answer, sources: [...this.sources], truncated: this.truncated };
+        let sources;
+        if (this.sources.size === 0) {
+            sources = [];
+        } else {
+            if (this._sourcesCache === null) this._sourcesCache = [...this.sources];
+            sources = this._sourcesCache.slice();
+        }
+        return { answer: this.answer, sources, truncated: this.truncated };
     }
 }
 
@@ -286,13 +322,15 @@ export async function streamAISearch(query, apiKeyOrConfig, {
     try {
         let response = await send(buildStreamingRequest(config, prompt));
         if (response.status === 400) {
+            // Release the refused stream body before falling back to non-streaming
+            response.body?.cancel?.().catch?.(() => {});
             // Some models and servers take the same question only without streaming
             response = await send(buildProviderRequest(config, { operation: 'search', userPrompt: prompt }));
         }
         if (!response.ok) throw statusError(response.status, name);
         heard();
 
-        if (!/^text\/event-stream\b/i.test(response.headers?.get('content-type') ?? '') || !response.body) {
+        if (!EVENT_STREAM_CONTENT_TYPE_RE.test(response.headers?.get('content-type') ?? '') || !response.body) {
             const reply = parseProviderResponse(config.provider, 'search', await response.json());
             return { ...reply, truncated: false };
         }
@@ -325,9 +363,13 @@ async function readEvents(body, state, { heard, onUpdate }) {
         for (;;) {
             const { done, value } = await reader.read();
             heard();
-            const events = done
-                ? [...parser.push(decoder.decode()), ...parser.end()]
-                : parser.push(decoder.decode(value, { stream: true }));
+            let events;
+            if (done) {
+                const tail = decoder.decode();
+                events = tail ? [...parser.push(tail), ...parser.end()] : parser.end();
+            } else {
+                events = parser.push(decoder.decode(value, { stream: true }));
+            }
 
             const before = state.answer;
             for (const data of events) {
