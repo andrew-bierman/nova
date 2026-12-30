@@ -6,6 +6,9 @@
 //
 
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -120,7 +123,7 @@ struct AIProviderConfig: Equatable {
         defaults.set(config.provider.rawValue, forKey: activeProviderDefaultsKey)
         saveKey(config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines), config.provider.keychainKey)
         defaults.set(
-            config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/+$", with: "", options: .regularExpression),
+            SearchService.trimTrailingSlashes(config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)),
             forKey: baseURLDefaultsKey(for: config.provider)
         )
         defaults.set(
@@ -147,19 +150,30 @@ final class ResponseCache: @unchecked Sendable {
     func data(for key: [String]) -> Data? {
         lock.lock()
         defer { lock.unlock() }
-        guard let entry = entries[key], entry.expiresAt > now() else { return nil }
+        guard let entry = entries[key] else { return nil }
+        if entry.expiresAt <= now() {
+            entries.removeValue(forKey: key)
+            return nil
+        }
         return entry.data
     }
 
     func store(_ data: Data, for key: [String]) {
         lock.lock()
         defer { lock.unlock() }
-        // Every entry lives equally long, so the one expiring first is the oldest.
-        if entries[key] == nil, entries.count >= maxEntries,
-           let oldest = entries.min(by: { $0.value.expiresAt < $1.value.expiresAt })?.key {
-            entries[oldest] = nil
+        let current = now()
+        if entries[key] == nil, entries.count >= maxEntries {
+            // Reclaim expired entries first before evicting the oldest live entry.
+            let expiredKeys = entries.compactMap { $0.value.expiresAt <= current ? $0.key : nil }
+            for expiredKey in expiredKeys {
+                entries.removeValue(forKey: expiredKey)
+            }
+            if entries.count >= maxEntries,
+               let oldest = entries.min(by: { $0.value.expiresAt < $1.value.expiresAt })?.key {
+                entries.removeValue(forKey: oldest)
+            }
         }
-        entries[key] = (data, now().addingTimeInterval(ttl))
+        entries[key] = (data, current.addingTimeInterval(ttl))
     }
 }
 
@@ -269,12 +283,57 @@ class SearchService {
     private func performSmartSearch(query: String) async throws -> SearchResult {
         // Smart search decides between AI and web search
         let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if normalized.contains("?")
-            || normalized.range(of: "^(what|how|why)\\b", options: .regularExpression) != nil {
+        if normalized.contains("?") || Self.startsWithQuestionWord(normalized) {
             return try await performAISearch(query: query)
         } else {
             return try await performWebSearch(query: query)
         }
+    }
+
+    static func trimTrailingSlashes(_ value: String) -> String {
+        var result = value
+        while result.last == "/" {
+            result.removeLast()
+        }
+        return result
+    }
+
+    private static func startsWithQuestionWord(_ normalized: String) -> Bool {
+        for word in ["what", "how", "why"] {
+            if normalized.hasPrefix(word) {
+                let nextIndex = normalized.index(normalized.startIndex, offsetBy: word.count)
+                if nextIndex == normalized.endIndex {
+                    return true
+                }
+                let next = normalized[nextIndex]
+                if !(next.isLetter || next.isNumber || next == "_") {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+    private static func fingerprintSecret(_ secret: String) -> String {
+        #if canImport(CryptoKit)
+        let digest = SHA256.hash(data: Data(secret.utf8))
+        var hex = [UInt8]()
+        hex.reserveCapacity(64)
+        for byte in digest {
+            hex.append(hexDigits[Int(byte >> 4)])
+            hex.append(hexDigits[Int(byte & 0x0F)])
+        }
+        return String(decoding: hex, as: UTF8.self)
+        #else
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in secret.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return String(hash, radix: 16)
+        #endif
     }
     
     private func performAISearch(query: String) async throws -> SearchResult {
@@ -291,7 +350,7 @@ class SearchService {
             guard Self.isSafeHTTPURLString(rawBaseURL) else {
                 throw SearchError.invalidConfiguration("Invalid base URL for \(provider.displayName): must be a valid http(s) URL")
             }
-            effectiveBaseURL = rawBaseURL.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+            effectiveBaseURL = Self.trimTrailingSlashes(rawBaseURL)
         } else if provider == .custom {
             throw SearchError.invalidConfiguration("Base URL is required for custom provider")
         } else if provider == .perplexity {
@@ -314,8 +373,9 @@ class SearchService {
             query: query
         )
 
-        // Every setting that changes the answer is in the key, so editing one misses the cache.
-        let cacheKey = [provider.rawValue, effectiveBaseURL, effectiveModel, apiKey, query]
+        // Every setting that changes the answer is in the key (with apiKey hashed so plaintext
+        // credentials aren't duplicated in cache keys), so editing one misses the cache.
+        let cacheKey = [provider.rawValue, effectiveBaseURL, effectiveModel, Self.fingerprintSecret(apiKey), query]
         let cached = cache.data(for: cacheKey)
         let data: Data
         if let cached {
@@ -456,17 +516,22 @@ class SearchService {
                   let parts = content["parts"] as? [[String: Any]] else {
                 throw SearchError.invalidResponse
             }
-            let answer = parts.compactMap { $0["text"] as? String }.joined()
+            let answer = parts.compactMap { part -> String? in
+                guard (part["thought"] as? Bool) != true else { return nil }
+                return part["text"] as? String
+            }.joined()
             guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw SearchError.invalidResponse
             }
             var sources: [SearchSource] = []
+            var seenURLs = Set<String>()
             if let grounding = first["groundingMetadata"] as? [String: Any],
                let chunks = grounding["groundingChunks"] as? [[String: Any]] {
                 for chunk in chunks {
                     if let web = chunk["web"] as? [String: Any],
                        let uri = web["uri"] as? String,
                        Self.isSafeHTTPURLString(uri),
+                       seenURLs.insert(uri).inserted,
                        let url = URL(string: uri) {
                         sources.append(SearchSource(title: url.host ?? "Source", url: url))
                     }
@@ -483,9 +548,12 @@ class SearchService {
                 throw SearchError.invalidResponse
             }
             var sources: [SearchSource] = []
+            var seenURLs = Set<String>()
             if let citations = json["citations"] as? [String] {
                 for citation in citations {
-                    if Self.isSafeHTTPURLString(citation), let url = URL(string: citation) {
+                    if Self.isSafeHTTPURLString(citation),
+                       seenURLs.insert(citation).inserted,
+                       let url = URL(string: citation) {
                         sources.append(SearchSource(title: url.host ?? "Source", url: url))
                     }
                 }
@@ -641,17 +709,28 @@ class SearchService {
         }
     }
 
+    private static let httpDateFormatterLock = NSLock()
+    private static let httpDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter
+    }()
+
     /// The server's `Retry-After` (seconds or an HTTP date), or else a doubling delay, both capped.
     static func retryDelay(for response: HTTPURLResponse, attempt: Int, now: Date = Date()) -> TimeInterval {
         var delay = 0.25 * pow(2, Double(attempt))
-        if let header = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces) {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let header = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces),
+           !header.isEmpty {
             if let seconds = Double(header), seconds.isFinite {
                 delay = seconds
-            } else if let date = formatter.date(from: header) {
-                delay = date.timeIntervalSince(now)
+            } else {
+                httpDateFormatterLock.lock()
+                let parsedDate = httpDateFormatter.date(from: header)
+                httpDateFormatterLock.unlock()
+                if let date = parsedDate {
+                    delay = date.timeIntervalSince(now)
+                }
             }
         }
         return min(maxRetryDelay, max(0, delay))
@@ -704,7 +783,7 @@ class SearchService {
             return nil
         }
 
-        if text.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil {
+        if hasHTTPPrefix(text) {
             guard let url = URL(string: text), let host = url.host, !host.isEmpty else { return nil }
             return url
         }
@@ -716,7 +795,9 @@ class SearchService {
         let parts = authority.split(separator: ":", omittingEmptySubsequences: false)
         guard (1...2).contains(parts.count), let host = parts.first?.lowercased() else { return nil }
         if parts.count == 2 {
-            guard parts[1].range(of: "^[0-9]{1,5}$", options: .regularExpression) != nil,
+            let portBytes = parts[1].utf8
+            guard (1...5).contains(portBytes.count),
+                  portBytes.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),
                   UInt16(parts[1]) != nil else { return nil }
         }
 
@@ -724,6 +805,11 @@ class SearchService {
             return URL(string: "http://\(text)")
         }
         return isNamedHost(host, hasPath: hasPath) ? URL(string: "https://\(text)") : nil
+    }
+
+    private static func hasHTTPPrefix(_ text: String) -> Bool {
+        let lowerPrefix = text.prefix(8).lowercased()
+        return lowerPrefix.hasPrefix("http://") || lowerPrefix.hasPrefix("https://")
     }
 
     private static func isIPv4(_ host: String) -> Bool {
@@ -734,19 +820,31 @@ class SearchService {
         }
     }
 
+    private static func isValidHostLabel(_ label: Substring) -> Bool {
+        let bytes = label.utf8
+        guard let first = bytes.first, let last = bytes.last else { return false }
+        @inline(__always)
+        func isLowerAlphaNum(_ byte: UInt8) -> Bool {
+            (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39)
+        }
+        guard isLowerAlphaNum(first), isLowerAlphaNum(last) else { return false }
+        return bytes.allSatisfy { isLowerAlphaNum($0) || $0 == 0x2D }
+    }
+
     private static func isNamedHost(_ host: String, hasPath: Bool) -> Bool {
-        let labels = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        let labelPattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         guard labels.count >= 2,
-              labels.allSatisfy({ $0.range(of: labelPattern, options: .regularExpression) != nil }),
-              let ending = labels.last else {
+              labels.allSatisfy(isValidHostLabel),
+              let endingSub = labels.last else {
             return false
         }
+        let ending = String(endingSub)
         return hostEndings.contains(ending)
             || ending.hasPrefix("xn--")
             || (fileLikeEndings.contains(ending) && hasPath)
             || (labels[0] == "www" && labels.count > 2
-                && ending.range(of: "^[a-z]{2,}$", options: .regularExpression) != nil)
+                && endingSub.utf8.count >= 2
+                && endingSub.utf8.allSatisfy { $0 >= 0x61 && $0 <= 0x7A })
     }
 
     private func generateSuggestions(for query: String) -> [String] {
@@ -804,10 +902,12 @@ private struct AgentResponse: Decodable {
     }
 
     var sources: [SearchSource] {
-        output.flatMap { $0.results ?? [] }.compactMap { source in
+        var seen = Set<String>()
+        return output.flatMap { $0.results ?? [] }.compactMap { source in
             guard let value = source.url, let url = URL(string: value),
                   let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-                  let host = url.host, !host.isEmpty else { return nil }
+                  let host = url.host, !host.isEmpty,
+                  seen.insert(value).inserted else { return nil }
             return SearchSource(title: host, url: url)
         }
     }
