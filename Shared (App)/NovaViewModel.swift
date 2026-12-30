@@ -69,7 +69,7 @@ extension AIProviderConfig {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
-              ["http", "https"].contains(scheme),
+              scheme == "http" || scheme == "https",
               let host = url.host,
               !host.isEmpty else {
             return false
@@ -87,8 +87,8 @@ extension AIProviderConfig {
         components.password = nil
         components.query = nil
         components.fragment = nil
-        if components.path.hasSuffix("/") {
-            components.path = components.path.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        while components.path.last == "/" {
+            components.path.removeLast()
         }
         return components.string ?? ""
     }
@@ -190,8 +190,12 @@ class NovaViewModel: ObservableObject {
     @Published private(set) var searchMode: SearchMode = .smart
     @Published var isLoading = false
     @Published var currentResult: SearchResult?
-    @Published var searchHistory: [SearchResult] = []
-    @Published var historyFilterQuery = ""
+    @Published var searchHistory: [SearchResult] = [] {
+        didSet { rebuildFilteredSearchHistory() }
+    }
+    @Published var historyFilterQuery = "" {
+        didSet { rebuildFilteredSearchHistory() }
+    }
     @Published var favorites: [Favorite] = []
     @Published var collections: [Collection] = []
     @Published var errorMessage: String?
@@ -200,6 +204,10 @@ class NovaViewModel: ObservableObject {
     @Published private(set) var savedToCollectionBanner: String?
     @Published private(set) var activeProviderDiagnostic: ProviderDiagnostic
     @Published private(set) var configuredProviders: [AIProvider: Bool]
+    private(set) var filteredSearchHistory: [SearchResult] = []
+
+    private static let jsonEncoder = JSONEncoder()
+    private static let jsonDecoder = JSONDecoder()
 
     private var searchTask: Task<Void, Never>?
     private var copyFeedbackTask: Task<Void, Never>?
@@ -215,10 +223,13 @@ class NovaViewModel: ObservableObject {
 
     var activeSearchTask: Task<Void, Never>? { searchTask }
 
-    var filteredSearchHistory: [SearchResult] {
+    private func rebuildFilteredSearchHistory() {
         let filter = historyFilterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !filter.isEmpty else { return searchHistory }
-        return searchHistory.filter { result in
+        guard !filter.isEmpty else {
+            filteredSearchHistory = searchHistory
+            return
+        }
+        filteredSearchHistory = searchHistory.filter { result in
             result.query.localizedCaseInsensitiveContains(filter)
                 || result.answer.localizedCaseInsensitiveContains(filter)
                 || result.sources.contains { source in
@@ -444,33 +455,33 @@ class NovaViewModel: ObservableObject {
 
     private func loadFavorites() {
         if let data = defaults.data(forKey: "nova_favorites"),
-           let decoded = try? JSONDecoder().decode([Favorite].self, from: data) {
+           let decoded = try? Self.jsonDecoder.decode([Favorite].self, from: data) {
             favorites = decoded
         }
     }
 
     private func saveFavorites() {
-        if let encoded = try? JSONEncoder().encode(favorites) {
+        if let encoded = try? Self.jsonEncoder.encode(favorites) {
             defaults.set(encoded, forKey: "nova_favorites")
         }
     }
 
     private func loadCollections() {
         if let data = defaults.data(forKey: "nova_collections"),
-           let decoded = try? JSONDecoder().decode([Collection].self, from: data) {
+           let decoded = try? Self.jsonDecoder.decode([Collection].self, from: data) {
             collections = decoded
         }
     }
 
     private func saveCollections() {
-        if let encoded = try? JSONEncoder().encode(collections) {
+        if let encoded = try? Self.jsonEncoder.encode(collections) {
             defaults.set(encoded, forKey: "nova_collections")
         }
     }
 
     private func loadSearchHistory() {
         if let data = defaults.data(forKey: "nova_search_history"),
-           let decoded = try? JSONDecoder().decode([SearchResult].self, from: data) {
+           let decoded = try? Self.jsonDecoder.decode([SearchResult].self, from: data) {
             searchHistory = decoded
         }
     }
@@ -480,7 +491,7 @@ class NovaViewModel: ObservableObject {
         if searchHistory.count > 50 {
             searchHistory = Array(searchHistory.prefix(50))
         }
-        if let encoded = try? JSONEncoder().encode(searchHistory) {
+        if let encoded = try? Self.jsonEncoder.encode(searchHistory) {
             defaults.set(encoded, forKey: "nova_search_history")
         }
     }
