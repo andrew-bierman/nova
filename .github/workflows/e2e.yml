@@ -34,6 +34,11 @@ jobs:
           node-version: '22'
           cache: 'npm'
           cache-dependency-path: Tests/e2e/package-lock.json
+      - name: Validate extension JS syntax
+        run: |
+          for file in "Shared (Extension)/Resources/"*.js; do
+            node --check "$file"
+          done
       - name: Install Playwright dependencies
         run: npm ci --prefix Tests/e2e
       - name: Install Chromium browser

@@ -34,6 +34,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+      - name: Validate extension JS syntax and manifest JSON
+        run: |
+          for file in "Shared (Extension)/Resources/"*.js "Shared (App)/Resources/"*.js; do
+            node --check "$file"
+          done
+          node -e "JSON.parse(require('node:fs').readFileSync('Shared (Extension)/Resources/manifest.json', 'utf8'))"
       - run: nice -n 10 node --test --test-concurrency=2 Tests/*.test.mjs
       - name: Verify native host and extension
         run: |
