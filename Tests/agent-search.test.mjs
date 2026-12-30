@@ -8,7 +8,7 @@ globalThis.browser = {
     runtime: { onMessage: { addListener: callback => { listener = callback; } } },
     storage: { session: {
         get: async () => ({ perplexityAPIKey: key }),
-        set: async values => { key = values.perplexityAPIKey; }
+        set: async values => { if ('perplexityAPIKey' in values) key = values.perplexityAPIKey; }
     } },
     action: { onClicked: { addListener() {} } }
 };

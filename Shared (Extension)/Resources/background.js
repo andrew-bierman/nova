@@ -2,9 +2,9 @@ import {
     AI_PROVIDERS,
     DEFAULT_AI_PROVIDER,
     PROVIDER_MODEL_PRESETS,
+    StoredLRUCache,
     buildPrompt,
     createInFlightDeduper,
-    createLRUCache,
     executeProviderRequest,
     normalizeProviderConfig,
     redactSecrets,
@@ -16,11 +16,15 @@ const SAVED_SUMMARIES_KEY = 'savedSummaries';
 export const MAX_SAVED_SUMMARIES = 100;
 export const AI_CACHE_MAX_ENTRIES = 50;
 export const AI_CACHE_TTL_MS = 5 * 60 * 1000;
+const AI_CACHE_STORAGE_KEY = 'aiResponseCache';
 const SUMMARIZE_TIMEOUT_MS = 30_000;
 const CONNECTION_CHECK_TIMEOUT_MS = 15_000;
 
 let summaryWriteQueue = Promise.resolve();
-const aiResponseCache = createLRUCache({
+// Session storage is memory-only: Safari drops it on quit, along with the API keys.
+const aiResponseCache = new StoredLRUCache({
+    storageKey: AI_CACHE_STORAGE_KEY,
+    storageArea: () => browser.storage.session,
     maxEntries: AI_CACHE_MAX_ENTRIES,
     ttlMs: AI_CACHE_TTL_MS
 });
@@ -538,7 +542,7 @@ export async function handleSummarization(data, options = {}) {
         const content = data.content.trim();
 
         const generation = configGeneration;
-        const stored = await getStoredProviderConfig();
+        const [stored] = await Promise.all([getStoredProviderConfig(), aiResponseCache.ready()]);
         if (!stored.apiKey) {
             return { error: 'API key not configured' };
         }
@@ -565,7 +569,7 @@ export async function handleSummarization(data, options = {}) {
             cache: aiResponseCache,
             deduper: aiInFlightRequests,
             bypassCache,
-            cacheNamespace: `summarize:g${generation}`,
+            cacheNamespace: 'summarize',
             shouldCache: () => generation === configGeneration,
             fetchImpl,
             sleep,
@@ -600,7 +604,7 @@ export async function handleSearch(question, page, options = {}) {
             return { error: 'Search query is required' };
         }
         const generation = configGeneration;
-        const stored = await getStoredProviderConfig();
+        const [stored] = await Promise.all([getStoredProviderConfig(), aiResponseCache.ready()]);
         if (!stored.apiKey) {
             return { error: 'API key not configured' };
         }
@@ -612,7 +616,7 @@ export async function handleSearch(question, page, options = {}) {
             cache: aiResponseCache,
             deduper: aiInFlightRequests,
             bypassCache,
-            cacheNamespace: `search:g${generation}`,
+            cacheNamespace: 'search',
             shouldCache: () => generation === configGeneration,
             fetchImpl,
             sleep,

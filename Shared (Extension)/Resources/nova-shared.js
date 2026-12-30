@@ -683,6 +683,119 @@ export function createLRUCache(options) {
 }
 
 /**
+ * An LRUCache that keeps a copy of its entries in a WebExtension storage area. Safari unloads
+ * the background page when it is idle, which empties anything held only in memory.
+ *
+ * Await `ready()` before the first `get` or `set`. Storage failures are never thrown: the
+ * cache then works from memory alone.
+ */
+export class StoredLRUCache extends LRUCache {
+    /**
+     * @param {{
+     *   storageKey: string,
+     *   storageArea: () => {get: Function, set: Function, remove: Function}|undefined,
+     *   maxStoredChars?: number,
+     *   maxEntries?: number,
+     *   ttlMs?: number,
+     *   now?: () => number
+     * }} options
+     */
+    constructor({ storageKey, storageArea, maxStoredChars = 1_000_000, ...options }) {
+        super(options);
+        this.storageKey = storageKey;
+        this.storageArea = storageArea;
+        this.maxStoredChars = maxStoredChars;
+        this.loading = null;
+        this.cleared = false;
+        this.saveQueued = false;
+        this.saves = Promise.resolve();
+    }
+
+    /**
+     * Loads the stored entries, once.
+     * @returns {Promise<void>}
+     */
+    ready() {
+        this.loading ??= this.load();
+        return this.loading;
+    }
+
+    async load() {
+        let stored;
+        try {
+            stored = (await this.storageArea().get([this.storageKey]))?.[this.storageKey];
+        } catch {
+            return;
+        }
+        // Entries read before a `clear` must not come back after it.
+        if (this.cleared || this.maxEntries <= 0 || !Array.isArray(stored)) return;
+
+        const current = this.now();
+        for (const item of stored.slice(-this.maxEntries)) {
+            const [key, value, expiresAt] = Array.isArray(item) ? item : [];
+            // An expiry further away than the TTL means the clock was set back.
+            if (typeof key === 'string' && value && typeof value === 'object'
+                && expiresAt > current && expiresAt <= current + this.ttlMs) {
+                this.entries.set(key, { value, expiresAt });
+            }
+        }
+        // Drop what expired while the page was unloaded
+        if (this.entries.size < stored.length) this.save();
+    }
+
+    set(key, value, ttlOverrideMs) {
+        super.set(key, value, ttlOverrideMs);
+        this.save();
+    }
+
+    clear() {
+        super.clear();
+        this.cleared = true;
+        this.loading = Promise.resolve();
+        this.save();
+    }
+
+    /**
+     * Queues a write of whatever the cache holds when the write starts, so that a burst of
+     * changes costs one write and an older state never lands on top of a newer one.
+     * @returns {Promise<void>}
+     */
+    save() {
+        if (!this.saveQueued) {
+            this.saveQueued = true;
+            this.saves = this.saves.then(async () => {
+                this.saveQueued = false;
+                const items = this.storedItems();
+                try {
+                    if (items.length > 0) {
+                        await this.storageArea().set({ [this.storageKey]: items });
+                    } else {
+                        await this.storageArea().remove([this.storageKey]);
+                    }
+                } catch {
+                    // The answer is still in memory
+                }
+            });
+        }
+        return this.saves;
+    }
+
+    /** The newest entries that fit in `maxStoredChars`, oldest first. API keys share the quota. */
+    storedItems() {
+        this.pruneExpired();
+        const items = [];
+        let chars = 0;
+        for (const [key, { value, expiresAt }] of [...this.entries].reverse()) {
+            const size = key.length + JSON.stringify(value).length;
+            if (chars + size > this.maxStoredChars) continue;
+            chars += size;
+            items.push([key, value, expiresAt]);
+        }
+        return items.reverse();
+    }
+}
+
+/**
  * Deduplicates concurrent identical async operations by key.
  */
 export class InFlightDeduper {

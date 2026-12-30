@@ -26,6 +26,7 @@ Nova shows an emoji or the first letter of a site's name. It does not ask any se
 - Settings, favorites, collections and search history
 - Sites you often open from Nova's new tab page
 - Summaries you choose to save, with the page's title and full address
+- Recent AI answers from the Safari popup, kept in memory so repeating a request is instant. Safari forgets them when you quit
 
 Nova reads a page's text only when you summarize it or include it in a question.
 
