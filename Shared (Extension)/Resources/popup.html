@@ -16,14 +16,22 @@
                 </svg>
                 <h1>Nova</h1>
             </div>
-            <button id="settingsBtn" type="button" class="icon-button" title="Settings" aria-label="Settings">
-                <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
-                    <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd"/>
-                </svg>
-            </button>
+            <div class="header-actions">
+                <button id="providerBadge" type="button" class="provider-badge" title="Active AI provider and model — click to configure" aria-label="Active AI provider: Perplexity · sonar">
+                    <span class="provider-badge-dot" aria-hidden="true"></span>
+                    <span id="providerBadgeText" class="provider-badge-text">Perplexity · sonar</span>
+                </button>
+                <button id="settingsBtn" type="button" class="icon-button" title="Settings" aria-label="Settings">
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd"/>
+                    </svg>
+                </button>
+            </div>
         </header>
         
         <main class="popup-main">
+            <div id="popupStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
             <div id="pageInfo" class="page-info">
                 <svg aria-hidden="true" class="page-icon" viewBox="0 0 20 20" fill="currentColor">
                     <path fill-rule="evenodd" d="M4 4a2 2 0 012-2h8a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm2 0h8v12H6V4z" clip-rule="evenodd"/>
@@ -36,7 +44,7 @@
             
             <div class="search-section">
                 <label for="aiQuery" class="search-label">Ask about this page or any topic:</label>
-                <textarea id="aiQuery" class="search-input" placeholder="e.g., 'What are the key points?' or 'Explain quantum computing' or leave empty to summarize..." rows="3"></textarea>
+                <textarea id="aiQuery" class="search-input" placeholder="e.g., 'What are the key points?' or 'Explain quantum computing' or leave empty to summarize..." rows="3" aria-keyshortcuts="Meta+Enter Control+Enter"></textarea>
                 <label id="includePageControl" class="include-page" style="display: none;">
                     <input type="checkbox" id="includePage" aria-describedby="sharingNote">
                     <span>Include this page</span>
@@ -44,14 +52,15 @@
                 <p id="sharingNote" class="sharing-note">Sends this page's title, address and text to Perplexity.</p>
             </div>
             
-            <button id="summarizeBtn" class="primary-button">
+            <button id="summarizeBtn" class="primary-button" type="button" aria-keyshortcuts="Meta+Enter Control+Enter">
                 <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
                     <path d="M12 2L13.5 7.5L19 9L13.5 10.5L12 16L10.5 10.5L5 9L10.5 7.5L12 2Z" fill="currentColor"/>
                 </svg>
                 <span id="buttonText">Summarize Page</span>
+                <kbd class="shortcut-badge" aria-hidden="true">⌘↵</kbd>
             </button>
             
-            <div role="status">
+            <div role="status" aria-live="polite">
                 <div id="loadingState" class="loading-state" style="display: none;">
                     <div class="spinner"></div>
                     <p>Analyzing page content...</p>
@@ -72,13 +81,19 @@
                             </svg>
                             <span>Copy</span>
                         </button>
+                        <button id="copyMarkdownBtn" class="copy-button" type="button" title="Copy summary as Markdown" aria-label="Copy summary as Markdown">
+                            <span>Copy MD</span>
+                        </button>
+                        <button id="exportMarkdownBtn" class="copy-button" type="button" title="Export summary as Markdown file" aria-label="Export summary as Markdown">
+                            <span>Export .md</span>
+                        </button>
                     </div>
                 </div>
                 <p id="summaryMeta" class="summary-meta" style="display: none;"></p>
                 <div id="summaryText" class="summary-text"></div>
             </div>
             
-            <div role="alert">
+            <div role="alert" aria-live="assertive">
                 <div id="errorContainer" class="error-container" style="display: none;">
                     <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
                         <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
@@ -87,10 +102,17 @@
                 </div>
             </div>
 
-            <section id="savedSummariesSection" class="saved-summaries-section">
+            <section id="savedSummariesSection" class="saved-summaries-section" aria-labelledby="savedSummariesHeading">
                 <div class="saved-summaries-header">
-                    <h3>Saved Summaries</h3>
-                    <span id="savedSummariesCount" class="saved-count">0</span>
+                    <h3 id="savedSummariesHeading">Saved Summaries</h3>
+                    <div class="saved-summaries-header-actions">
+                        <button id="exportAllSummariesBtn" type="button" class="text-action-button" aria-label="Export all saved summaries as Markdown" style="display: none;">Export all</button>
+                        <span id="savedSummariesCount" class="saved-count">0</span>
+                    </div>
+                </div>
+                <div id="savedSummariesFilterWrap" class="saved-summaries-filter" style="display: none;">
+                    <label for="savedSummariesSearch" class="sr-only">Filter saved summaries</label>
+                    <input type="search" id="savedSummariesSearch" class="saved-search-input" placeholder="Filter saved summaries..." aria-label="Filter saved summaries" autocomplete="off">
                 </div>
                 <p id="savedSummariesEmpty" class="saved-summaries-empty">No saved summaries yet.</p>
                 <ul id="savedSummariesList" class="saved-summaries-list" style="display: none;"></ul>
@@ -132,10 +154,15 @@
                 <div class="provider-field">
                     <label for="providerModel">Model <span class="optional-hint">(optional)</span></label>
                     <input type="text" id="providerModel" class="text-field" placeholder="sonar" autocomplete="off">
+                    <div id="modelPresetsGroup" class="model-presets" role="group" aria-label="Suggested models"></div>
                 </div>
 
                 <p id="settingsMessage" class="field-problem settings-message" role="alert"></p>
-                <button type="button" id="saveApiKey" class="primary-button">Save Key</button>
+                <div class="settings-actions-row">
+                    <button type="button" id="saveApiKey" class="primary-button">Save Key</button>
+                    <button type="button" id="testConnectionBtn" class="secondary-button">Test Connection</button>
+                </div>
+                <p id="connectionStatus" class="connection-status" role="status" aria-live="polite"></p>
                 <a id="providerHelpLink" href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer" class="help-link">Get your API key</a>
             </div>
 

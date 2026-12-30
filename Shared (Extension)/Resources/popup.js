@@ -16,18 +16,25 @@
 let currentSummaryRecord = null;
 let currentPageMetadata = { title: '', url: '' };
 let savedSummariesCache = [];
+let savedSummariesFilterQuery = '';
 let summaryViewToken = 0;
 /** Whether the person set "Include this page" themselves for the question being typed. */
 let pageChoiceMade = false;
 let isSavingSummary = false;
+let isTestingConnection = false;
 const deletingSummaryIds = new Set();
 let copyResetTimer = null;
 let copyOriginalLabel = null;
+let copyMarkdownResetTimer = null;
+let copyMarkdownOriginalLabel = null;
 let saveKeyResetTimer = null;
 let saveKeyOriginalLabel = null;
 let clearHistoryResetTimer = null;
 let clearHistoryOriginalLabel = null;
 let cachedProviderConfigs = {};
+let activeProviderId = 'perplexity';
+let activeModelName = 'sonar';
+let lastFocusedBeforeSettings = null;
 
 const POPUP_PROVIDERS = {
     perplexity: { name: 'Perplexity', defaultModel: 'sonar', signupURL: 'https://www.perplexity.ai/settings/api', placeholder: 'pplx-...' },
@@ -35,14 +42,247 @@ const POPUP_PROVIDERS = {
     anthropic: { name: 'Anthropic', defaultModel: 'claude-3-5-haiku-latest', signupURL: 'https://console.anthropic.com/settings/keys', placeholder: 'sk-ant-...' },
     google: { name: 'Google Gemini', defaultModel: 'gemini-2.5-flash', signupURL: 'https://aistudio.google.com/apikey', placeholder: 'AIza...' },
     openrouter: { name: 'OpenRouter', defaultModel: 'openai/gpt-4o-mini', signupURL: 'https://openrouter.ai/keys', placeholder: 'sk-or-...' },
-    custom: { name: 'Custom (OpenAI-compatible)', defaultModel: 'gpt-4o-mini', signupURL: '', placeholder: 'Enter API key' }
+    custom: { name: 'Custom (OpenAI-compatible)', defaultModel: '', signupURL: '', placeholder: 'Enter API key' }
 };
+
+const DEFAULT_MODEL_PRESETS = {
+    perplexity: [
+        { id: 'sonar', label: 'Sonar', description: 'Fast web-grounded answers', recommended: true },
+        { id: 'sonar-pro', label: 'Sonar Pro', description: 'Deeper multi-step research' },
+        { id: 'sonar-reasoning-pro', label: 'Sonar Reasoning Pro', description: 'Complex reasoning with search' }
+    ],
+    openai: [
+        { id: 'gpt-4o-mini', label: 'GPT-4o mini', description: 'Fast and cost-effective', recommended: true },
+        { id: 'gpt-4o', label: 'GPT-4o', description: 'Flagship multimodal model' },
+        { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', description: 'Balanced speed and accuracy' },
+        { id: 'o4-mini', label: 'o4-mini', description: 'Fast reasoning model' }
+    ],
+    anthropic: [
+        { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku', description: 'Fast and concise', recommended: true },
+        { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet', description: 'High quality reasoning' },
+        { id: 'claude-sonnet-4-0', label: 'Claude Sonnet 4', description: 'Balanced flagship model' }
+    ],
+    google: [
+        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: 'Fast everyday tasks', recommended: true },
+        { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', description: 'Complex analysis and coding' },
+        { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', description: 'Low latency responses' }
+    ],
+    openrouter: [
+        { id: 'openai/gpt-4o-mini', label: 'GPT-4o mini', description: 'OpenAI via OpenRouter', recommended: true },
+        { id: 'anthropic/claude-3.5-sonnet', label: 'Claude 3.5 Sonnet', description: 'Anthropic via OpenRouter' },
+        { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: 'Google via OpenRouter' },
+        { id: 'meta-llama/llama-3.3-70b-instruct', label: 'Llama 3.3 70B', description: 'Open-weights model' }
+    ],
+    custom: [
+        { id: 'llama3.2', label: 'Llama 3.2', description: 'Local Ollama default', recommended: true },
+        { id: 'qwen2.5:14b', label: 'Qwen 2.5 14B', description: 'Local coding and analysis' },
+        { id: 'gpt-4o-mini', label: 'gpt-4o-mini', description: 'OpenAI-compatible proxy' }
+    ]
+};
+
+let providerModelPresets = DEFAULT_MODEL_PRESETS;
 
 const PAGE_RELATED_QUERY_PATTERN = /\b(this|page|article|site|webpage|here|above|below|summary|summarize|key points?|main topic|main idea|takeaways?|tldr|tl;dr|author)\b/i;
 
 document.addEventListener('DOMContentLoaded', () => {
     initializePopup();
 });
+
+/**
+ * Announces status changes to screen readers through the polite aria-live region.
+ * @param {string} message
+ * @returns {void}
+ */
+function announceStatus(message) {
+    const region = document.getElementById('popupStatus');
+    if (region) {
+        region.textContent = message || '';
+    }
+}
+
+/**
+ * Returns curated model presets for the specified provider.
+ * @param {string} providerId
+ * @returns {Array<{id: string, label: string, description: string, recommended?: boolean}>}
+ */
+function getModelPresets(providerId) {
+    const key = POPUP_PROVIDERS[providerId] ? providerId : 'perplexity';
+    const source = providerModelPresets && Array.isArray(providerModelPresets[key])
+        ? providerModelPresets[key]
+        : DEFAULT_MODEL_PRESETS[key];
+    return Array.isArray(source) ? source : [];
+}
+
+/**
+ * Computes word count and estimated reading time metadata for summary text.
+ * @param {string} text
+ * @returns {{wordCount: number, minutes: number, label: string}}
+ */
+function computeReadingStats(text) {
+    if (typeof text !== 'string' || !text.trim()) {
+        return { wordCount: 0, minutes: 0, label: '' };
+    }
+    const plain = text
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[#*_`~>-]/g, ' ')
+        .trim();
+    const words = plain ? plain.split(/\s+/).filter(Boolean) : [];
+    const wordCount = words.length;
+    if (wordCount === 0) {
+        return { wordCount: 0, minutes: 0, label: '' };
+    }
+    const minutes = Math.max(1, Math.ceil(wordCount / 200));
+    const wordLabel = wordCount === 1 ? '1 word' : `${wordCount} words`;
+    return {
+        wordCount,
+        minutes,
+        label: `${wordLabel} · ${minutes} min read`
+    };
+}
+
+/**
+ * Formats a summary record as portable Markdown.
+ * @param {{title?: string, url?: string, summary?: string, createdAt?: string}} record
+ * @returns {string}
+ */
+function formatSummaryAsMarkdown(record) {
+    if (!record || typeof record !== 'object' || typeof record.summary !== 'string' || !record.summary.trim()) {
+        return '';
+    }
+    const title = (typeof record.title === 'string' && record.title.trim()) || 'Untitled Summary';
+    const lines = [`# ${title}`, ''];
+    const url = typeof record.url === 'string' ? record.url.trim() : '';
+    if (/^https?:\/\//i.test(url)) {
+        lines.push(`- **Source:** ${url}`);
+    }
+    if (typeof record.createdAt === 'string' && record.createdAt.trim()) {
+        lines.push(`- **Saved:** ${record.createdAt.trim()}`);
+    }
+    const stats = computeReadingStats(record.summary);
+    if (stats.label) {
+        lines.push(`- **Reading time:** ${stats.label}`);
+    }
+    lines.push('', '---', '', record.summary.trim(), '');
+    return lines.join('\n');
+}
+
+/**
+ * Formats a collection of saved summaries as a single Markdown document.
+ * @param {Array<{title?: string, url?: string, summary?: string, createdAt?: string}>} summaries
+ * @returns {string}
+ */
+function formatSummariesCollectionAsMarkdown(summaries) {
+    const items = Array.isArray(summaries) ? summaries.filter(item => item && typeof item.summary === 'string' && item.summary.trim()) : [];
+    if (items.length === 0) return '';
+    const sections = items.map(item => formatSummaryAsMarkdown(item).trim());
+    return `# Nova Saved Summaries\n\n${sections.join('\n\n---\n\n')}\n`;
+}
+
+/**
+ * Builds a filesystem-safe `.md` filename from a title.
+ * @param {string} title
+ * @returns {string}
+ */
+function buildMarkdownFilename(title) {
+    const base = typeof title === 'string'
+        ? title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48)
+        : '';
+    return `${base || 'nova-summary'}.md`;
+}
+
+/**
+ * Filters saved summaries by case-insensitive substring across title, URL, and summary body.
+ * @param {Array} summaries
+ * @param {string} query
+ * @returns {Array}
+ */
+function filterSavedSummaries(summaries, query) {
+    const items = Array.isArray(summaries) ? summaries : [];
+    const normalized = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    if (!normalized) return items;
+    return items.filter(item => {
+        if (!item || typeof item !== 'object') return false;
+        const haystack = [item.title, item.url, item.summary]
+            .filter(part => typeof part === 'string')
+            .join('\n')
+            .toLowerCase();
+        return haystack.includes(normalized);
+    });
+}
+
+/**
+ * Updates the active provider/model badge in the popup header and the sharing note.
+ * @param {string} providerId
+ * @param {string} [modelName]
+ * @returns {void}
+ */
+function updateActiveProviderBadge(providerId, modelName) {
+    const key = POPUP_PROVIDERS[providerId] ? providerId : 'perplexity';
+    const meta = POPUP_PROVIDERS[key];
+    const effectiveModel = (typeof modelName === 'string' && modelName.trim())
+        ? modelName.trim()
+        : meta.defaultModel;
+
+    activeProviderId = key;
+    activeModelName = effectiveModel;
+
+    const label = effectiveModel ? `${meta.name} · ${effectiveModel}` : meta.name;
+    const badge = document.getElementById('providerBadge');
+    const badgeText = document.getElementById('providerBadgeText');
+    if (badgeText) {
+        badgeText.textContent = label;
+    } else if (badge) {
+        badge.textContent = label;
+    }
+    if (badge) {
+        badge.setAttribute('aria-label', `Active AI provider: ${label}`);
+    }
+
+    updatePageChoice();
+}
+
+/**
+ * Renders interactive model preset chips for the selected provider in settings.
+ * @param {string} providerId
+ * @param {string} [selectedModel]
+ * @returns {void}
+ */
+function renderModelPresets(providerId, selectedModel = '') {
+    const container = document.getElementById('modelPresetsGroup');
+    if (!container || typeof document.createElement !== 'function') {
+        return;
+    }
+
+    const key = POPUP_PROVIDERS[providerId] ? providerId : 'perplexity';
+    const meta = POPUP_PROVIDERS[key];
+    const presets = getModelPresets(key);
+    const activeValue = (typeof selectedModel === 'string' && selectedModel.trim())
+        ? selectedModel.trim()
+        : meta.defaultModel;
+
+    container.textContent = '';
+    for (const preset of presets) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        const isActive = preset.id === activeValue;
+        chip.className = isActive ? 'model-preset-chip active' : 'model-preset-chip';
+        chip.textContent = preset.label;
+        chip.setAttribute('aria-pressed', String(isActive));
+        chip.setAttribute('aria-label', `Use model ${preset.label} (${preset.id})`);
+        chip.setAttribute('data-model-id', preset.id);
+        chip.title = `${preset.id} — ${preset.description}`;
+        chip.addEventListener('click', () => {
+            const modelInput = document.getElementById('providerModel');
+            if (modelInput) {
+                modelInput.value = preset.id;
+            }
+            renderModelPresets(key, preset.id);
+            announceStatus(`Selected model ${preset.label}`);
+        });
+        container.appendChild(chip);
+    }
+}
 
 /**
  * Initializes the popup interface
@@ -53,6 +293,41 @@ function initializePopup() {
     setupEventListeners();
     loadAPIKey();
     loadSavedSummaries();
+}
+
+/**
+ * Checks whether the settings dialog is currently open.
+ * @returns {boolean}
+ */
+function isSettingsOpen() {
+    const modal = document.getElementById('settingsModal');
+    if (!modal) return false;
+    return Boolean(modal.open || modal.style?.display === 'block');
+}
+
+/**
+ * Global keyboard shortcuts for the popup:
+ * - Cmd/Ctrl+Enter triggers summarize/ask when settings is closed
+ * - Escape closes settings and restores focus to the trigger control
+ * @param {KeyboardEvent} event
+ * @returns {void}
+ */
+function handlePopupKeydown(event) {
+    if (!event) return;
+
+    if (event.key === 'Escape' && isSettingsOpen()) {
+        event.preventDefault?.();
+        hideSettings();
+        return;
+    }
+
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isSettingsOpen()) {
+        const summarizeBtn = document.getElementById('summarizeBtn');
+        if (summarizeBtn && !summarizeBtn.disabled) {
+            event.preventDefault?.();
+            summarizePage();
+        }
+    }
 }
 
 /**
@@ -79,20 +354,59 @@ function setupEventListeners() {
     });
     updatePageChoice();
     document.getElementById('settingsBtn').addEventListener('click', showSettings);
+    const providerBadge = document.getElementById('providerBadge');
+    if (providerBadge) {
+        providerBadge.addEventListener('click', showSettings);
+    }
     document.getElementById('closeSettings').addEventListener('click', hideSettings);
+    const settingsModal = document.getElementById('settingsModal');
+    if (settingsModal && typeof settingsModal.addEventListener === 'function') {
+        settingsModal.addEventListener('close', restoreFocusAfterSettings);
+    }
     document.getElementById('saveApiKey').addEventListener('click', saveAPIKey);
+    const testConnectionBtn = document.getElementById('testConnectionBtn');
+    if (testConnectionBtn) {
+        testConnectionBtn.addEventListener('click', testProviderConnection);
+    }
     document.getElementById('toggleApiKey').addEventListener('click', toggleAPIKeyVisibility);
     const providerSelect = document.getElementById('aiProvider');
     if (providerSelect) {
         providerSelect.addEventListener('change', () => updateProviderUI(providerSelect.value, true));
     }
+    const modelInput = document.getElementById('providerModel');
+    if (modelInput) {
+        modelInput.addEventListener('input', () => {
+            const selectedProvider = providerSelect?.value || activeProviderId;
+            renderModelPresets(selectedProvider, modelInput.value);
+        });
+    }
     document.getElementById('clearHistory').addEventListener('click', clearSearchHistory);
     document.getElementById('copyBtn').addEventListener('click', copySummary);
+    const copyMarkdownBtn = document.getElementById('copyMarkdownBtn');
+    if (copyMarkdownBtn) {
+        copyMarkdownBtn.addEventListener('click', copySummaryAsMarkdown);
+    }
+    const exportMarkdownBtn = document.getElementById('exportMarkdownBtn');
+    if (exportMarkdownBtn) {
+        exportMarkdownBtn.addEventListener('click', () => exportSummaryMarkdown(currentSummaryRecord));
+    }
+    const exportAllBtn = document.getElementById('exportAllSummariesBtn');
+    if (exportAllBtn) {
+        exportAllBtn.addEventListener('click', exportAllSummariesMarkdown);
+    }
+    const searchInput = document.getElementById('savedSummariesSearch');
+    if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+            savedSummariesFilterQuery = e.target.value || '';
+            renderSavedSummaries(savedSummariesCache);
+        });
+    }
     const saveSummaryBtn = document.getElementById('saveSummaryBtn');
     if (saveSummaryBtn) {
         saveSummaryBtn.addEventListener('click', saveCurrentSummary);
     }
     document.getElementById('enableNewTab').addEventListener('click', enableNewTab);
+    document.addEventListener('keydown', handlePopupKeydown);
 }
 
 /**
@@ -123,20 +437,28 @@ async function loadCurrentPageInfo() {
  * @returns {boolean} Whether the next request includes the page
  */
 function updatePageChoice() {
-    const question = document.getElementById('aiQuery').value.trim();
+    const questionEl = document.getElementById('aiQuery');
     const includePage = document.getElementById('includePage');
+    const includePageControl = document.getElementById('includePageControl');
+    const sharingNote = document.getElementById('sharingNote');
+    const question = questionEl ? questionEl.value.trim() : '';
     if (!question) {
         pageChoiceMade = false;
     }
-    if (!pageChoiceMade) {
+    if (!pageChoiceMade && includePage) {
         includePage.checked = PAGE_RELATED_QUERY_PATTERN.test(question);
     }
 
-    const sharesPage = !question || includePage.checked;
-    document.getElementById('includePageControl').style.display = question ? 'flex' : 'none';
-    document.getElementById('sharingNote').textContent = sharesPage
-        ? "Sends this page's title, address and text to Perplexity."
-        : 'Sends only your question to Perplexity.';
+    const sharesPage = !question || Boolean(includePage?.checked);
+    const providerName = POPUP_PROVIDERS[activeProviderId]?.name || 'Perplexity';
+    if (includePageControl) {
+        includePageControl.style.display = question ? 'flex' : 'none';
+    }
+    if (sharingNote) {
+        sharingNote.textContent = sharesPage
+            ? `Sends this page's title, address and text to ${providerName}.`
+            : `Sends only your question to ${providerName}.`;
+    }
     return sharesPage;
 }
 
@@ -188,6 +510,7 @@ async function summarizePage() {
     if (loadingText) {
         loadingText.textContent = userQuery ? 'Processing your question...' : 'Analyzing page content...';
     }
+    announceStatus(userQuery ? 'Processing your question' : 'Summarizing page');
     
     try {
         const tabs = await browser.tabs.query({ active: true, currentWindow: true });
@@ -210,6 +533,7 @@ async function summarizePage() {
             title: tabs[0].title || 'Untitled',
             url: tabs[0].url || ''
         });
+        announceStatus(userQuery ? 'Answer ready' : 'Summary ready');
         
     } catch (error) {
         displayError(error.message);
@@ -301,7 +625,11 @@ function displaySummary(summary, metadata = {}) {
 
     if (summaryMeta) {
         const host = formatSummaryHost(url);
-        const metaLabel = host ? `${title} · ${host}` : title;
+        const reading = computeReadingStats(summary);
+        const parts = [title];
+        if (host) parts.push(host);
+        if (reading.label) parts.push(reading.label);
+        const metaLabel = parts.join(' · ');
         summaryMeta.textContent = metaLabel;
         summaryMeta.style.display = metaLabel ? 'block' : 'none';
     }
@@ -347,10 +675,22 @@ function renderSavedSummaries(summaries) {
     const listEl = document.getElementById('savedSummariesList');
     const emptyEl = document.getElementById('savedSummariesEmpty');
     const countEl = document.getElementById('savedSummariesCount');
-    const items = Array.isArray(summaries) ? summaries : [];
+    const filterWrap = document.getElementById('savedSummariesFilterWrap');
+    const exportAllBtn = document.getElementById('exportAllSummariesBtn');
+    const allItems = Array.isArray(summaries) ? summaries : [];
+    const filterQuery = savedSummariesFilterQuery.trim();
+    const items = filterSavedSummaries(allItems, filterQuery);
 
     if (countEl) {
-        countEl.textContent = String(items.length);
+        countEl.textContent = filterQuery
+            ? `${items.length} / ${allItems.length}`
+            : String(allItems.length);
+    }
+    if (filterWrap) {
+        filterWrap.style.display = allItems.length > 0 ? 'block' : 'none';
+    }
+    if (exportAllBtn) {
+        exportAllBtn.style.display = allItems.length > 0 ? 'inline-block' : 'none';
     }
 
     if (!listEl) {
@@ -362,6 +702,9 @@ function renderSavedSummaries(summaries) {
     if (items.length === 0) {
         listEl.style.display = 'none';
         if (emptyEl) {
+            emptyEl.textContent = filterQuery
+                ? `No saved summaries match "${filterQuery}".`
+                : 'No saved summaries yet.';
             emptyEl.style.display = 'block';
         }
         return;
@@ -394,9 +737,17 @@ function renderSavedSummaries(summaries) {
         hostSpan.className = 'saved-summary-url';
         hostSpan.textContent = formatSummaryHost(item.url);
 
+        const reading = computeReadingStats(item.summary);
+        const readingSpan = document.createElement('span');
+        readingSpan.className = 'saved-summary-reading-time';
+        readingSpan.textContent = reading.label;
+
         openBtn.appendChild(titleSpan);
         if (hostSpan.textContent) {
             openBtn.appendChild(hostSpan);
+        }
+        if (readingSpan.textContent) {
+            openBtn.appendChild(readingSpan);
         }
 
         const deleteBtn = document.createElement('button');
@@ -454,6 +805,7 @@ async function saveCurrentSummary() {
         } else {
             await loadSavedSummaries();
         }
+        announceStatus(`Saved summary for ${recordToSave.title}`);
     } catch (error) {
         displayError(error?.message || 'Could not save summary');
     } finally {
@@ -495,6 +847,7 @@ async function reopenSavedSummary(id) {
         createdAt: target.createdAt,
         isSaved: true
     });
+    announceStatus(`Opened saved summary for ${target.title}`);
 
     return target;
 }
@@ -569,7 +922,7 @@ async function restoreSavedSummary(summary, index) {
     if (currentSummaryRecord?.id === summary.id) {
         updateSaveSummaryButton(true);
     }
-    return document.querySelectorAll('.saved-summary-open')[index] ?? null;
+    return document.querySelectorAll?.('.saved-summary-open')?.[index] ?? null;
 }
 
 /**
@@ -587,7 +940,7 @@ function displayError(message) {
 
 /**
  * Copies the summary text to clipboard
- * @returns {void}
+ * @returns {Promise<void>}
  */
 function copySummary() {
     const summaryText = document.getElementById('summaryText').textContent;
@@ -617,6 +970,7 @@ function copySummary() {
             </svg>
             <span>Copied!</span>
         `;
+        announceStatus('Summary copied to clipboard');
 
         copyResetTimer = setTimeout(() => {
             copyResetTimer = null;
@@ -640,21 +994,153 @@ function copySummary() {
 }
 
 /**
+ * Copies the current summary formatted as Markdown to the clipboard.
+ * @returns {Promise<void>}
+ */
+function copySummaryAsMarkdown() {
+    const markdown = formatSummaryAsMarkdown(currentSummaryRecord);
+    if (!markdown) {
+        displayError('No summary available to copy');
+        return Promise.resolve();
+    }
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        displayError('Clipboard is unavailable');
+        return Promise.resolve();
+    }
+
+    const btn = document.getElementById('copyMarkdownBtn');
+    return navigator.clipboard.writeText(markdown).then(() => {
+        announceStatus('Summary copied as Markdown');
+        if (!btn) return;
+        const labelEl = btn.querySelector('span') || btn;
+        if (copyMarkdownOriginalLabel === null) {
+            copyMarkdownOriginalLabel = labelEl.textContent || 'Copy MD';
+        }
+        const originalText = copyMarkdownOriginalLabel;
+        if (copyMarkdownResetTimer !== null && typeof clearTimeout === 'function') {
+            clearTimeout(copyMarkdownResetTimer);
+        }
+        btn.classList.add('copied');
+        labelEl.textContent = 'Copied MD!';
+        copyMarkdownResetTimer = setTimeout(() => {
+            copyMarkdownResetTimer = null;
+            copyMarkdownOriginalLabel = null;
+            btn.classList.remove('copied');
+            labelEl.textContent = originalText;
+        }, 2000);
+    }).catch(error => {
+        displayError(error?.message || 'Could not copy Markdown');
+    });
+}
+
+/**
+ * Downloads Markdown text as a `.md` file.
+ * @param {string} markdown
+ * @param {string} filename
+ * @returns {boolean}
+ */
+function downloadMarkdownFile(markdown, filename) {
+    if (!markdown) return false;
+    if (typeof Blob !== 'function' || typeof URL?.createObjectURL !== 'function' || typeof document.createElement !== 'function') {
+        displayError('Markdown export is unavailable');
+        return false;
+    }
+
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        link.style.display = 'none';
+        document.body?.appendChild?.(link);
+        link.click?.();
+        link.remove?.();
+        return true;
+    } finally {
+        URL.revokeObjectURL?.(objectUrl);
+    }
+}
+
+/**
+ * Exports a single summary record as a Markdown file.
+ * @param {Object} [record]
+ * @returns {boolean}
+ */
+function exportSummaryMarkdown(record = currentSummaryRecord) {
+    const markdown = formatSummaryAsMarkdown(record);
+    if (!markdown) {
+        displayError('No summary available to export');
+        return false;
+    }
+    const filename = buildMarkdownFilename(record?.title);
+    const ok = downloadMarkdownFile(markdown, filename);
+    if (ok) {
+        announceStatus(`Exported ${filename}`);
+    }
+    return ok;
+}
+
+/**
+ * Exports all currently visible (or saved) summaries as one Markdown file.
+ * @returns {boolean}
+ */
+function exportAllSummariesMarkdown() {
+    const visible = filterSavedSummaries(savedSummariesCache, savedSummariesFilterQuery);
+    const markdown = formatSummariesCollectionAsMarkdown(visible);
+    if (!markdown) {
+        displayError('No saved summaries available to export');
+        return false;
+    }
+    const filename = 'nova-saved-summaries.md';
+    const ok = downloadMarkdownFile(markdown, filename);
+    if (ok) {
+        announceStatus(`Exported ${visible.length} saved summaries`);
+    }
+    return ok;
+}
+
+/**
+ * Restores focus back to the element that opened settings when the dialog closes.
+ * @returns {void}
+ */
+function restoreFocusAfterSettings() {
+    const target = lastFocusedBeforeSettings || document.getElementById('settingsBtn');
+    lastFocusedBeforeSettings = null;
+    if (target && typeof target.focus === 'function') {
+        target.focus();
+    }
+}
+
+/**
  * Shows the settings modal
  * @returns {void}
  */
 function showSettings() {
+    lastFocusedBeforeSettings = (document.activeElement && document.activeElement !== document.body)
+        ? document.activeElement
+        : document.getElementById('settingsBtn');
     showSettingsProblem('');
+    showConnectionStatus('', '');
+    const providerSelect = document.getElementById('aiProvider');
+    const modelInput = document.getElementById('providerModel');
+    renderModelPresets(providerSelect?.value || activeProviderId, modelInput?.value || activeModelName);
     openDialog(document.getElementById('settingsModal'));
     checkNewTabPermission();
 }
 
 /**
- * Hides the settings modal
+ * Hides the settings modal and restores focus.
  * @returns {void}
  */
 function hideSettings() {
-    document.getElementById('settingsModal').close();
+    const modal = document.getElementById('settingsModal');
+    if (modal && typeof modal.close === 'function') {
+        modal.close();
+    } else if (modal && modal.style) {
+        modal.style.display = 'none';
+    }
+    restoreFocusAfterSettings();
 }
 
 /**
@@ -663,7 +1149,23 @@ function hideSettings() {
  * @returns {void}
  */
 function showSettingsProblem(message) {
-    document.getElementById('settingsMessage').textContent = message;
+    const el = document.getElementById('settingsMessage');
+    if (el) {
+        el.textContent = message;
+    }
+}
+
+/**
+ * Updates the inline provider connection status message with accessible styling.
+ * @param {string} message
+ * @param {''|'success'|'error'} state
+ * @returns {void}
+ */
+function showConnectionStatus(message, state = '') {
+    const statusEl = document.getElementById('connectionStatus');
+    if (!statusEl) return;
+    statusEl.textContent = message || '';
+    statusEl.className = state ? `connection-status ${state}` : 'connection-status';
 }
 
 function updateProviderUI(providerId, hydrateFromCache = false) {
@@ -713,7 +1215,10 @@ function updateProviderUI(providerId, hydrateFromCache = false) {
         if (modelInput) {
             modelInput.value = typeof cached.model === 'string' ? cached.model : '';
         }
+        showConnectionStatus('', '');
     }
+
+    renderModelPresets(provider, modelInput?.value || '');
 }
 
 /**
@@ -726,11 +1231,14 @@ async function loadAPIKey() {
         if (providerSelect) {
             const configResp = await browser.runtime.sendMessage({ action: 'getProviderConfig' });
             if (configResp && typeof configResp.provider === 'string') {
+                if (configResp.presets && typeof configResp.presets === 'object') {
+                    providerModelPresets = configResp.presets;
+                }
                 cachedProviderConfigs = configResp.providerConfigs && typeof configResp.providerConfigs === 'object'
                     ? configResp.providerConfigs
                     : {};
-                providerSelect.value = POPUP_PROVIDERS[configResp.provider] ? configResp.provider : 'perplexity';
-                updateProviderUI(providerSelect.value, false);
+                const selectedProvider = POPUP_PROVIDERS[configResp.provider] ? configResp.provider : 'perplexity';
+                providerSelect.value = selectedProvider;
                 if (typeof configResp.apiKey === 'string' && configResp.apiKey.trim()) {
                     document.getElementById('apiKey').value = configResp.apiKey.trim();
                 }
@@ -742,6 +1250,8 @@ async function loadAPIKey() {
                 if (modelInput && typeof configResp.model === 'string') {
                     modelInput.value = configResp.model;
                 }
+                updateProviderUI(selectedProvider, false);
+                updateActiveProviderBadge(selectedProvider, configResp.model);
                 return;
             }
         }
@@ -750,8 +1260,74 @@ async function loadAPIKey() {
         if (response && typeof response.apiKey === 'string' && response.apiKey.trim()) {
             document.getElementById('apiKey').value = response.apiKey.trim();
         }
+        updateActiveProviderBadge(activeProviderId, activeModelName);
     } catch (error) {
         console.error('Error loading API key:', error);
+    }
+}
+
+/**
+ * Tests the currently entered provider configuration without overwriting stored keys.
+ * @returns {Promise<void>}
+ */
+async function testProviderConnection() {
+    if (isTestingConnection) return;
+
+    const apiKeyInput = document.getElementById('apiKey');
+    const apiKey = typeof apiKeyInput?.value === 'string' ? apiKeyInput.value.trim() : '';
+    const providerSelect = document.getElementById('aiProvider');
+    const provider = typeof providerSelect?.value === 'string' && providerSelect.value
+        ? providerSelect.value
+        : activeProviderId;
+    const baseUrlInput = document.getElementById('providerBaseURL');
+    const baseURL = typeof baseUrlInput?.value === 'string' ? baseUrlInput.value.trim() : '';
+    const modelInput = document.getElementById('providerModel');
+    const model = typeof modelInput?.value === 'string' ? modelInput.value.trim() : '';
+
+    if (!apiKey) {
+        showConnectionStatus('Please enter an API key before testing connection', 'error');
+        apiKeyInput?.focus?.();
+        return;
+    }
+
+    const testBtn = document.getElementById('testConnectionBtn');
+    isTestingConnection = true;
+    if (testBtn) {
+        testBtn.disabled = true;
+        testBtn.textContent = 'Testing...';
+    }
+    showSettingsProblem('');
+    showConnectionStatus('Checking connection...', '');
+
+    try {
+        const response = await browser.runtime.sendMessage({
+            action: 'testProviderConnection',
+            provider,
+            apiKey,
+            baseURL,
+            model
+        });
+
+        if (!response || (!response.ok && !response.success) || response.error) {
+            throw new Error(response?.error || 'Connection check failed');
+        }
+
+        const meta = POPUP_PROVIDERS[response.provider || provider] || POPUP_PROVIDERS.perplexity;
+        const resolvedModel = response.model || model || meta.defaultModel;
+        const latencySuffix = typeof response.latencyMs === 'number' ? ` · ${response.latencyMs}ms` : '';
+        const statusMsg = `Connected to ${meta.name} (${resolvedModel})${latencySuffix}`;
+        showConnectionStatus(statusMsg, 'success');
+        announceStatus(statusMsg);
+    } catch (error) {
+        const errMsg = error?.message || 'Connection check failed';
+        showConnectionStatus(errMsg, 'error');
+        announceStatus(`Connection failed: ${errMsg}`);
+    } finally {
+        isTestingConnection = false;
+        if (testBtn) {
+            testBtn.disabled = false;
+            testBtn.textContent = 'Test Connection';
+        }
     }
 }
 
@@ -790,7 +1366,9 @@ async function saveAPIKey() {
 
         apiKeyInput.value = apiKey;
         cachedProviderConfigs[provider] = { apiKey, baseURL, model };
+        updateActiveProviderBadge(provider, model);
         showSettingsProblem('');
+        announceStatus(`Saved settings for ${POPUP_PROVIDERS[provider]?.name || provider}`);
 
         const saveBtn = document.getElementById('saveApiKey');
         if (saveKeyOriginalLabel === null) {
@@ -863,6 +1441,7 @@ async function clearSearchHistory() {
         clearTimeout(clearHistoryResetTimer);
     }
     clearBtn.textContent = 'Cleared!';
+    announceStatus('Search history cleared');
     
     clearHistoryResetTimer = setTimeout(() => {
         clearHistoryResetTimer = null;
