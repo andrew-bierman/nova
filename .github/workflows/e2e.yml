@@ -12,7 +12,8 @@ concurrency:
 jobs:
   e2e:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: macos-15
+    # The Mac mini when CI_MAC_RUNNER names it; fork pull requests always get GitHub's Macs.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
