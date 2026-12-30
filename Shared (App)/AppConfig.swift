@@ -22,13 +22,6 @@ struct AppConfig {
         let privacyPolicy = "https://biermancollective.com/privacy-policy"
         let website = "https://biermancollective.com"
         let apiKeySignup = "https://www.perplexity.ai/settings/api"
-        let providerSignupURLs: [String: String] = [
-            "perplexity": "https://www.perplexity.ai/settings/api",
-            "openai": "https://platform.openai.com/api-keys",
-            "anthropic": "https://console.anthropic.com/settings/keys",
-            "google": "https://aistudio.google.com/apikey",
-            "openrouter": "https://openrouter.ai/keys"
-        ]
     }
     
     struct AppStore {
@@ -37,14 +30,6 @@ struct AppConfig {
         let keywords = "safari, extension, ai, search, perplexity, openai, anthropic, gemini, openrouter, productivity, browser"
         let title = BrandConfig.appName
         let subtitle = BrandConfig.subtitle
-        let supportedProviders = [
-            "Perplexity",
-            "OpenAI",
-            "Anthropic",
-            "Google Gemini",
-            "OpenRouter",
-            "Custom (OpenAI-compatible)"
-        ]
         let description = """
         Nova brings multi-provider AI-powered search directly to Safari with a fast, native experience.
 
