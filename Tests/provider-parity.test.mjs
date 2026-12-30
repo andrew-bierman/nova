@@ -247,15 +247,12 @@ describe('AI provider tables', () => {
         });
     }
 
-    it('offers each default model among the model presets', async (t) => {
+    it('offers each default model among the model presets', async () => {
         // Read dynamically: a static import of a missing export would fail the whole file.
         const { PROVIDER_MODEL_PRESETS: presets } = await import(
             '../Shared (Extension)/Resources/nova-shared.js'
         );
-        if (presets === undefined) {
-            t.skip('nova-shared.js does not export PROVIDER_MODEL_PRESETS');
-            return;
-        }
+        assert.ok(presets, 'nova-shared.js does not export PROVIDER_MODEL_PRESETS');
 
         const problems = Object.keys(presets)
             .filter((id) => !PROVIDER_IDS.includes(id))
