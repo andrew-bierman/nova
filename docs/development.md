@@ -45,6 +45,7 @@ Nova supports six AI providers across both the Safari extension (`AI_PROVIDERS` 
 | `custom` | Custom (OpenAI-compatible) | User-supplied `http(s)://` URL (required) | User-supplied model (required) | Bearer token (`/chat/completions`) |
 
 Credential boundaries:
+- `background.js` caches AI answers for five minutes in `browser.storage.session` under `aiResponseCache`, because Safari unloads the idle background page and its memory. Cache keys hold fingerprints of the API key and prompt, never their text. Changing the provider or its settings clears the cache.
 - The Safari extension stores active provider keys in `browser.storage.session` (cleared when Safari quits) and never writes keys to `browser.storage.local`.
 - The native macOS/iOS app and extension store per-provider keys in the system Keychain (`KeychainHelper`) and keep non-secret base URL / model preferences in `UserDefaults`.
 
