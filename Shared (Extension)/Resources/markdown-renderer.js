@@ -11,7 +11,11 @@ const ESCAPE_HTML_MAP = {
     '"': '&quot;',
     "'": '&#039;'
 };
+const HAS_ESCAPE_HTML_RE = /[&<>"']/;
 const ESCAPE_HTML_RE = /[&<>"']/g;
+const CRLF_RE = /\r\n?/g;
+const NEWLINE_RE = /\n/g;
+const DOUBLE_NEWLINE_RE = /\n\n/g;
 const FENCED_CODE_RE = /```([\s\S]*?)```/g;
 const INLINE_CODE_RE = /`([^`\u0000]+)`/g;
 const LINK_RE = /\[([^\]]+)\]\(([^\)]+)\)/g;
@@ -19,11 +23,30 @@ const SAFE_LANG_RE = /^[a-z0-9_+#.-]{1,32}$/i;
 const HR_LINE_RE = /^[ \t]*(?:---+|\*\*\*+|___+)[ \t]*$/gm;
 const TABLE_SEP_RE = /^\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$|^\|[ \t]*:?-{3,}:?[ \t]*\|[ \t]*$/;
 const BLOCKQUOTE_LINE_RE = /^&gt;(?:[ \t]?(.*))?$/;
+const LIST_MARKER_HINT_RE = /(?:^|\n)[ \t]*(?:\*|-|\d+\.) /;
 const LIST_ITEM_RE = /^([ \t]*)(?:\*|-|\d+\.) (.+)$/;
+const H3_RE = /^### (.*?)$/gm;
+const H2_RE = /^## (.*?)$/gm;
+const H1_RE = /^# (.*?)$/gm;
+const BOLD_ITALIC_RE = /\*\*\*(.*?)\*\*\*/g;
+const BOLD_STAR_RE = /\*\*(.*?)\*\*/g;
+const ITALIC_STAR_RE = /\*(.*?)\*/g;
+const BOLD_UNDER_RE = /__(.*?)__/g;
+const ITALIC_UNDER_RE = /(^|[^\w])_([^_\n]+)_(?!\w)/g;
+const STRIKE_RE = /~~([^\n~]+?)~~/g;
+const DEFAULT_PLACEHOLDER_TOKEN = '\u0000MDPH';
+const DEFAULT_PLACEHOLDER_RE = /\u0000MDPH(\d+)\u0000/g;
+const EMPTY_P_RE = /<p><\/p>/g;
+const OPEN_BLOCK_WRAP_RE = /<p>(<h[1-3]>|<ul>|<pre>|<blockquote>|<hr>|<div class="md-table-wrap">)/g;
+const CLOSE_BLOCK_WRAP_RE = /(<\/h[1-3]>|<\/ul>|<\/pre>|<\/blockquote>|<hr>|<\/table><\/div>)<\/p>/g;
 const UNSAFE_URL_CTRL_RE = /[\u0000-\u0020\u007f]+/g;
 const ALLOWED_HTTP_RE = /^https?:\/\//;
 const ALLOWED_MAILTO_RE = /^mailto:/;
 const SCHEME_RE = /^[a-z][a-z0-9+\-.]*:/;
+
+function escapeHtmlChar(ch) {
+    return ESCAPE_HTML_MAP[ch];
+}
 
 function splitTableRow(line) {
     let trimmed = line.trim();
@@ -156,6 +179,7 @@ function renderNestedListBlock(items) {
 }
 
 function renderLists(input) {
+    if (!LIST_MARKER_HINT_RE.test(input)) return input;
     const lines = input.split('\n');
     const out = [];
 
@@ -187,50 +211,64 @@ function renderMarkdown(text) {
     if (!text) return '';
 
     // Normalize line endings and escape HTML first to prevent XSS
-    let html = escapeHtml(String(text).replace(/\r\n?/g, '\n'));
+    const raw = String(text);
+    let html = escapeHtml(raw.includes('\r') ? raw.replace(CRLF_RE, '\n') : raw);
 
     // Protect code blocks, inline code, and safe links from emphasis/list mangling
-    let placeholderToken = '\u0000MDPH';
-    while (html.includes(placeholderToken)) {
-        placeholderToken += 'X';
-    }
+    let placeholderToken = DEFAULT_PLACEHOLDER_TOKEN;
+    const hasBacktick = html.includes('`');
+    const hasLinkSyntax = html.includes('](');
     const placeholders = [];
-    const stash = (value) => {
-        const index = placeholders.length;
-        placeholders.push(value);
-        return `${placeholderToken}${index}\u0000`;
-    };
 
-    // Fenced code blocks (supports optional sanitized language tag)
-    html = html.replace(FENCED_CODE_RE, (_match, rawBlock) => {
-        const newlineIdx = rawBlock.indexOf('\n');
-        if (newlineIdx > 0) {
-            const langCandidate = rawBlock.slice(0, newlineIdx).trim();
-            if (SAFE_LANG_RE.test(langCandidate)) {
-                const lang = langCandidate.toLowerCase();
-                const codeBody = rawBlock.slice(newlineIdx + 1).replace(/\n$/, '');
-                return stash(`<pre><code class="language-${lang}" data-lang="${lang}">${codeBody.replace(/\n/g, '<br>')}</code></pre>`);
-            }
+    if (hasBacktick || hasLinkSyntax) {
+        while (html.includes(placeholderToken)) {
+            placeholderToken += 'X';
         }
-        return stash('<pre><code>' + rawBlock.replace(/\n/g, '<br>') + '</code></pre>');
-    });
+        const stash = (value) => {
+            const index = placeholders.length;
+            placeholders.push(value);
+            return `${placeholderToken}${index}\u0000`;
+        };
 
-    // Inline code (exclude placeholder delimiter so unmatched backticks cannot swallow fenced blocks)
-    html = html.replace(INLINE_CODE_RE, (_match, code) => {
-        return stash('<code>' + code + '</code>');
-    });
-
-    // Links — only allow safe URL schemes (http, https, mailto).
-    // Stash only the opening tag so URLs stay protected while link text still receives inline formatting.
-    html = html.replace(LINK_RE, (_match, linkText, url) => {
-        if (isSafeURL(url)) {
-            return stash('<a href="' + url + '" target="_blank" rel="noopener">') + linkText + '</a>';
+        // Fenced code blocks (supports optional sanitized language tag)
+        if (hasBacktick && html.includes('```')) {
+            html = html.replace(FENCED_CODE_RE, (_match, rawBlock) => {
+                const newlineIdx = rawBlock.indexOf('\n');
+                if (newlineIdx > 0) {
+                    const langCandidate = rawBlock.slice(0, newlineIdx).trim();
+                    if (SAFE_LANG_RE.test(langCandidate)) {
+                        const lang = langCandidate.toLowerCase();
+                        const codeBody = rawBlock.slice(newlineIdx + 1).replace(/\n$/, '');
+                        return stash(`<pre><code class="language-${lang}" data-lang="${lang}">${codeBody.replace(NEWLINE_RE, '<br>')}</code></pre>`);
+                    }
+                }
+                return stash('<pre><code>' + rawBlock.replace(NEWLINE_RE, '<br>') + '</code></pre>');
+            });
         }
-        return linkText; // render as plain text if scheme is disallowed
-    });
+
+        // Inline code (exclude placeholder delimiter so unmatched backticks cannot swallow fenced blocks)
+        if (hasBacktick && html.includes('`')) {
+            html = html.replace(INLINE_CODE_RE, (_match, code) => {
+                return stash('<code>' + code + '</code>');
+            });
+        }
+
+        // Links — only allow safe URL schemes (http, https, mailto).
+        // Stash only the opening tag so URLs stay protected while link text still receives inline formatting.
+        if (hasLinkSyntax && html.includes('](')) {
+            html = html.replace(LINK_RE, (_match, linkText, url) => {
+                if (isSafeURL(url)) {
+                    return stash('<a href="' + url + '" target="_blank" rel="noopener">') + linkText + '</a>';
+                }
+                return linkText; // render as plain text if scheme is disallowed
+            });
+        }
+    }
 
     // Horizontal rules (before bold/italic and lists)
-    html = html.replace(HR_LINE_RE, '<hr>');
+    if (html.includes('---') || html.includes('***') || html.includes('___')) {
+        html = html.replace(HR_LINE_RE, '<hr>');
+    }
 
     // GFM tables
     html = renderTables(html);
@@ -239,28 +277,40 @@ function renderMarkdown(text) {
     html = renderBlockquotes(html);
 
     // Headers
-    html = html.replace(/^### (.*?)$/gm, '<h3>$1</h3>');
-    html = html.replace(/^## (.*?)$/gm, '<h2>$1</h2>');
-    html = html.replace(/^# (.*?)$/gm, '<h1>$1</h1>');
+    if (html.includes('#')) {
+        html = html.replace(H3_RE, '<h3>$1</h3>');
+        html = html.replace(H2_RE, '<h2>$1</h2>');
+        html = html.replace(H1_RE, '<h1>$1</h1>');
+    }
 
     // Lists (supports flat and nested lists; runs before italic/bold so leading "* " bullets are preserved)
     html = renderLists(html);
 
     // Bold, Italic, and Strikethrough
-    html = html.replace(/\*\*\*(.*?)\*\*\*/g, '<strong><em>$1</em></strong>');
-    html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
-    html = html.replace(/__(.*?)__/g, '<strong>$1</strong>');
-    html = html.replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>');
-    html = html.replace(/~~([^\n~]+?)~~/g, '<del>$1</del>');
+    if (html.includes('*')) {
+        html = html.replace(BOLD_ITALIC_RE, '<strong><em>$1</em></strong>');
+        html = html.replace(BOLD_STAR_RE, '<strong>$1</strong>');
+        html = html.replace(ITALIC_STAR_RE, '<em>$1</em>');
+    }
+    if (html.includes('_')) {
+        html = html.replace(BOLD_UNDER_RE, '<strong>$1</strong>');
+        html = html.replace(ITALIC_UNDER_RE, '$1<em>$2</em>');
+    }
+    if (html.includes('~~')) {
+        html = html.replace(STRIKE_RE, '<del>$1</del>');
+    }
 
     // Line breaks
-    html = html.replace(/\n\n/g, '</p><p>');
-    html = html.replace(/\n/g, '<br>');
+    if (html.includes('\n')) {
+        html = html.replace(DOUBLE_NEWLINE_RE, '</p><p>');
+        html = html.replace(NEWLINE_RE, '<br>');
+    }
 
     // Restore protected code and link tokens before paragraph wrapping (loop defensively for nested tokens)
     if (placeholders.length > 0) {
-        const placeholderRegex = new RegExp(`${placeholderToken}(\\d+)\\u0000`, 'g');
+        const placeholderRegex = placeholderToken === DEFAULT_PLACEHOLDER_TOKEN
+            ? DEFAULT_PLACEHOLDER_RE
+            : new RegExp(`${placeholderToken}(\\d+)\\u0000`, 'g');
         for (let pass = 0; pass <= placeholders.length && html.includes(placeholderToken); pass += 1) {
             html = html.replace(placeholderRegex, (match, index) => {
                 const idx = Number(index);
@@ -275,19 +325,11 @@ function renderMarkdown(text) {
     }
 
     // Clean up empty paragraphs and paragraphs wrapping block elements
-    html = html.replace(/<p><\/p>/g, '');
-    html = html.replace(/<p>(<h[1-3]>)/g, '$1');
-    html = html.replace(/(<\/h[1-3]>)<\/p>/g, '$1');
-    html = html.replace(/<p>(<ul>)/g, '$1');
-    html = html.replace(/(<\/ul>)<\/p>/g, '$1');
-    html = html.replace(/<p>(<pre>)/g, '$1');
-    html = html.replace(/(<\/pre>)<\/p>/g, '$1');
-    html = html.replace(/<p>(<blockquote>)/g, '$1');
-    html = html.replace(/(<\/blockquote>)<\/p>/g, '$1');
-    html = html.replace(/<p>(<hr>)/g, '$1');
-    html = html.replace(/(<hr>)<\/p>/g, '$1');
-    html = html.replace(/<p>(<div class="md-table-wrap">)/g, '$1');
-    html = html.replace(/(<\/table><\/div>)<\/p>/g, '$1');
+    if (html.includes('<p>') || html.includes('</p>')) {
+        html = html.replace(EMPTY_P_RE, '');
+        html = html.replace(OPEN_BLOCK_WRAP_RE, '$1');
+        html = html.replace(CLOSE_BLOCK_WRAP_RE, '$1');
+    }
 
     return html;
 }
@@ -308,5 +350,6 @@ function isSafeURL(url) {
 }
 
 function escapeHtml(text) {
-    return text.replace(ESCAPE_HTML_RE, m => ESCAPE_HTML_MAP[m]);
+    if (!HAS_ESCAPE_HTML_RE.test(text)) return text;
+    return text.replace(ESCAPE_HTML_RE, escapeHtmlChar);
 }
