@@ -9,7 +9,8 @@
     <link rel="stylesheet" href="newtab.css">
 </head>
 <body>
-    <main id="nova-app" class="container"></main>
+    <a href="#searchInput" class="skip-link">Skip to search</a>
+    <main id="nova-app" class="container" aria-label="Nova New Tab"></main>
 
     <dialog id="collectionModal" class="dialog" aria-labelledby="collectionTitle">
         <div class="dialog-body">
@@ -18,6 +19,41 @@
                 <button type="button" class="dialog-close" id="closeCollectionBtn" aria-label="Close">×</button>
             </div>
             <div id="collectionContent" class="dialog-content"></div>
+        </div>
+    </dialog>
+
+    <dialog id="shortcutsDialog" class="dialog" aria-labelledby="shortcutsTitle">
+        <div class="dialog-body">
+            <div class="dialog-header">
+                <h2 id="shortcutsTitle">Keyboard Shortcuts</h2>
+                <button type="button" class="dialog-close" id="closeShortcutsBtn" aria-label="Close">×</button>
+            </div>
+            <dl class="shortcuts-list">
+                <div class="shortcut-row">
+                    <dt><kbd>/</kbd> or <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd></dt>
+                    <dd>Focus search box</dd>
+                </div>
+                <div class="shortcut-row">
+                    <dt><kbd>Alt+1</kbd></dt>
+                    <dd>Switch to Smart mode</dd>
+                </div>
+                <div class="shortcut-row">
+                    <dt><kbd>Alt+2</kbd></dt>
+                    <dd>Switch to AI mode</dd>
+                </div>
+                <div class="shortcut-row">
+                    <dt><kbd>Alt+3</kbd></dt>
+                    <dd>Switch to Web mode</dd>
+                </div>
+                <div class="shortcut-row">
+                    <dt><kbd>?</kbd></dt>
+                    <dd>Open keyboard shortcuts</dd>
+                </div>
+                <div class="shortcut-row">
+                    <dt><kbd>Esc</kbd></dt>
+                    <dd>Dismiss open menu, dialog, or mode and restore focus</dd>
+                </div>
+            </dl>
         </div>
     </dialog>
 
