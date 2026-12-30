@@ -407,6 +407,17 @@ describe('NovaApp (newtab.js)', () => {
         assert.equal(reloads, 1);
     });
 
+    it('saving a Perplexity key replaces the older entry and makes Perplexity active', async () => {
+        sessionStore = { aiProvider: 'openai', providerConfigs: { perplexity: { apiKey: 'old-key' } } };
+        const app = createBareApp();
+        elements.get('apiKeyInput').value = 'new-key';
+        app.attachAPIKeyListeners();
+        await elements.get('apiKeyForm').submit();
+
+        assert.equal(sessionStore.aiProvider, 'perplexity');
+        assert.equal(await app.getAPIKey(), 'new-key');
+    });
+
     it('keeps Add/Manage controls when Favorites or Collections are empty and preserves persisted placeholder', () => {
         const app = createBareApp();
         app.searchMode = 'ai';

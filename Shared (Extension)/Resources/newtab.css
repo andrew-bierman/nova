@@ -13,11 +13,217 @@ body {
     padding: 40px 20px;
 }
 
+/* Skip Link */
+.skip-link {
+    position: absolute;
+    top: -100px;
+    left: 16px;
+    z-index: 100;
+    max-width: calc(100vw - 32px);
+    padding: 10px 16px;
+    border-radius: 8px;
+    background: var(--accent-color);
+    color: var(--text-on-accent);
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    box-shadow: var(--shadow-md);
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+    top: 16px;
+}
+
+/* Top Toolbar & Provider Quick-Switcher */
+.newtab-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.provider-switcher {
+    position: relative;
+    max-width: 100%;
+}
+
+.provider-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    padding: 6px 12px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 9999px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.2s, border-color 0.2s, transform 0.2s;
+}
+
+.provider-badge:hover {
+    background: var(--bg-hover);
+    border-color: var(--accent-color);
+}
+
+.provider-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--border-field);
+}
+
+.provider-status-dot.configured {
+    background: var(--text-success);
+}
+
+.provider-badge-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.provider-badge-chevron {
+    flex-shrink: 0;
+    color: var(--text-secondary);
+}
+
+.provider-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 30;
+    width: min(280px, calc(100vw - 40px));
+    padding: 6px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.provider-menu[hidden] {
+    display: none;
+}
+
+.provider-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+    text-align: start;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.provider-option:hover {
+    background: var(--bg-hover);
+}
+
+.provider-option[aria-checked="true"] {
+    background: var(--bg-active);
+    font-weight: 600;
+}
+
+.provider-option-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+}
+
+.provider-option-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.provider-option-model {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.provider-option-state {
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+.provider-option-state.configured {
+    color: var(--text-success);
+}
+
+.provider-menu-divider {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--border-light);
+}
+
+.provider-menu-configure {
+    width: 100%;
+    padding: 8px 10px;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: var(--text-link);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: start;
+    cursor: pointer;
+}
+
+.provider-menu-configure:hover {
+    background: var(--bg-hover);
+}
+
+.toolbar-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    height: 32px;
+    padding: 0 10px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 9999px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s, border-color 0.2s;
+}
+
+.toolbar-icon-button:hover {
+    background: var(--bg-hover);
+    border-color: var(--accent-color);
+}
+
 /* Header */
 .header {
     text-align: center;
     margin-bottom: 40px;
-    padding-top: 60px;
+    padding-top: 24px;
 }
 
 .logo {
@@ -128,7 +334,35 @@ body {
     color: var(--text-on-accent);
 }
 
-/* Quick Actions */
+/* Quick Actions & History Filter */
+.history-filter-row {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 10px;
+}
+
+.section-filter-input {
+    width: 100%;
+    max-width: 240px;
+    padding: 6px 12px;
+    border: 1px solid var(--border-field);
+    border-radius: 9999px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-size: 13px;
+}
+
+.section-filter-input::placeholder {
+    color: var(--text-secondary);
+}
+
+.filter-empty-state {
+    font-size: 13px;
+    color: var(--text-secondary);
+    text-align: center;
+    padding: 8px 4px;
+}
+
 .quick-actions {
     display: flex;
     gap: 8px;
@@ -158,14 +392,26 @@ body {
 /* Collections */
 .collections-section {
     margin-bottom: 40px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 260px;
 }
 
 .section-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
     margin-bottom: 20px;
     padding: 0 4px;
+}
+
+.section-header-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    max-width: 100%;
 }
 
 .section-title {
@@ -528,6 +774,8 @@ body {
 /* Favorites Section */
 .favorites-section {
     margin-bottom: 40px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 220px;
 }
 
 .favorites-grid {
@@ -631,6 +879,8 @@ body {
 /* Frequently Visited */
 .frequently-visited-section {
     margin-bottom: 40px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 280px;
 }
 
 .site-preview-grid {
@@ -740,6 +990,8 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
     margin-bottom: 16px;
 }
 
@@ -750,6 +1002,78 @@ body {
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+.result-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.result-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-light);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+
+.result-action-btn:hover {
+    background: var(--accent-color);
+    border-color: var(--accent-color);
+    color: var(--text-on-accent);
+}
+
+/* Keyboard Shortcuts Dialog */
+.shortcuts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.shortcut-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg-secondary);
+    border-radius: 8px;
+    font-size: 13px;
+}
+
+.shortcut-row dt {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    color: var(--text-primary);
+    font-weight: 500;
+}
+
+.shortcut-row dd {
+    color: var(--text-secondary);
+}
+
+kbd {
+    display: inline-block;
+    padding: 2px 6px;
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.3;
 }
 
 .result-error {
@@ -833,3 +1157,32 @@ body {
 .opacity-50 { opacity: 0.5; }
 .opacity-75 { opacity: 0.75; }
 .hover\:opacity-100:hover { opacity: 1; }
+
+/* content-visibility clips painting to the section, so leave room for card shadows and focus rings */
+.collections-section,
+.favorites-section,
+.frequently-visited-section {
+    margin: 0 -12px 28px;
+    padding: 0 12px 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    .result-card,
+    .loading-spinner,
+    .favorites-grid.edit-mode .favorite-item {
+        animation: none !important;
+    }
+
+    .quick-action:hover,
+    .collection-card:hover,
+    .source-card:hover,
+    .favorite-item:hover,
+    .site-preview:hover,
+    .provider-badge:hover {
+        transform: none !important;
+    }
+}
