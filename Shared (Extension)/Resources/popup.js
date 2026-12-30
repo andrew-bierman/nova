@@ -929,8 +929,8 @@ function copySummaryAsMarkdown() {
             if (markdownBtn) {
                 markdownBtn.classList.remove('copied');
                 const labelSpan = markdownBtn.querySelector('span');
-                if (labelSpan) labelSpan.textContent = 'MD';
-                else markdownBtn.textContent = 'MD';
+                if (labelSpan) labelSpan.textContent = 'Markdown';
+                else markdownBtn.textContent = 'Markdown';
             }
         }, 2000);
     }).catch(error => {

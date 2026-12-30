@@ -114,7 +114,7 @@ function createPopupUxHarness(options = {}) {
     saveSummaryBtn.appendChild(saveSpan);
 
     const copyMdSpan = createDomNode('span', 'copyMdSpan');
-    copyMdSpan.textContent = 'MD';
+    copyMdSpan.textContent = 'Markdown';
     const copyMarkdownBtn = createDomNode('button', 'copyMarkdownBtn');
     copyMarkdownBtn.appendChild(copyMdSpan);
 
