@@ -6,6 +6,7 @@
 //
 
 import Combine
+import Foundation
 import SwiftUI
 #if os(macOS)
 import SafariServices
@@ -81,6 +82,11 @@ final class ExtensionStatus: ObservableObject {
 
     nonisolated static func askSafari() async -> Bool? {
         #if os(macOS)
+        // Safari's XPC extension service can raise an uncaught NSInvalidArgumentException
+        // in headless macOS XCTest hosts, aborting the test runner during launch.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return nil
+        }
         return await withCheckedContinuation { continuation in
             SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: extensionBundleIdentifier) { state, error in
                 continuation.resume(returning: error == nil ? state?.isEnabled : nil)
