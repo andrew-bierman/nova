@@ -6,15 +6,22 @@
 | --- | --- |
 | First platform and channel | macOS via TestFlight & App Store Connect (`NovaWave Search`, App ID `6751020702`, bundle ID `andrewbierman.nova`). [Roadmap](ROADMAP.md) |
 | Verified baseline | `343da4f8ac18b1b2d7f171f3294eb2c49f166ecb`, inventoried December 7, 2026 UTC. Four portable tests passed. [Baseline](https://github.com/andrew-bierman/nova/tree/343da4f8ac18b1b2d7f171f3294eb2c49f166ecb) |
-| Release-source candidate | Pending. Pin the full SHA after launch fixes merge and the exact source passes portable and native verification, green CI (`NovaTests`, `NovaExtensionTests`, `NovaUITests`, `Tests/*.test.mjs`), and the Release build. Record the merged PRs, check URLs, test results, and toolchain. A later documentation-only merge may retain that source SHA after comparing the trees. Requalify when release source or signing settings change. |
-| Build and upload | The version is the tag; see [Versions](#versions). Record the actual archive and uploaded versions because Xcode and App Store Connect can manage build numbers at distribution time. |
-| Automation | Qualification is gated by automated CI (`Tests/*.test.mjs`, `NovaTests`, `NovaExtensionTests`, `NovaUITests`) and Release build checks; no manual Safari or tester QA smoke gates are required. |
+| Release-source candidate | Pending. Pin the full SHA after launch fixes merge and the exact source passes portable and native verification, green CI (`NovaTests`, `NovaExtensionTests`, `NovaUITests`, `Tests/*.test.mjs`, `Tests/e2e/extension.e2e.mjs`), and the Release build. Record the merged PRs, check URLs, test results, and toolchain. A later documentation-only merge may retain that source SHA after comparing the trees. Requalify when release source or signing settings change. |
+| Build and upload | The version is the tag; see [Versions](#versions). Build numbers (`CFBundleVersion`) auto-increment via [`scripts/resolve-asc-build-number.mjs`](../scripts/resolve-asc-build-number.mjs) (overridable with the `build_number` workflow input). Record the actual archive and uploaded versions. |
+| Automation | Qualification is gated by automated CI (`Tests/*.test.mjs`, `Tests/e2e/extension.e2e.mjs`, `NovaTests`, `NovaExtensionTests`, `NovaUITests`) and Release build checks; no manual Safari or tester QA smoke gates are required. |
 
 ## Versions
 
-Nobody edits a version number. A merge to `main` tags the next one (`vX.Y.Z`) once the release checks and E2E pass on that commit, using [`version.yml`](https://github.com/andrew-bierman/.github#versionyml). On `main`, `MARKETING_VERSION` and the extension manifest read `0.0.0`, which marks a development build. The tag points at a child of the merged commit where they hold the number, so build release candidates from the tag. To choose the next number yourself, raise `start` in [`.github/version.json`](../.github/version.json).
+Nobody edits a version number by hand. A merge to `main` tags the next version (`vX.Y.Z`) once release checks and E2E pass on that commit, using [`.github/workflows/version.yml`](../.github/workflows/version.yml). On `main`, `MARKETING_VERSION` and the extension manifest read `0.0.0`, which marks a development build. The tag points at a child of the merged `main` commit that modifies only [`Nova.xcodeproj/project.pbxproj`](../Nova.xcodeproj/project.pbxproj) and [`Shared (Extension)/Resources/manifest.json`](../Shared%20%28Extension%29/Resources/manifest.json) to stamp `X.Y.Z`. To choose the next number yourself, raise `start` in [`.github/version.json`](../.github/version.json).
 
-A new tag uploads nothing. To send one to TestFlight, run `gh workflow run testflight.yml --ref vX.Y.Z`. The run refuses a branch, a tag not made from `main`, and an archive whose version differs from the tag.
+### TestFlight workflow rules ([`testflight.yml`](../.github/workflows/testflight.yml))
+
+`testflight.yml` runs on pushed `v*` tags or manual `gh workflow run testflight.yml --ref vX.Y.Z` dispatch and enforces these automated guards before archiving:
+
+1. **Strict tag format & lineage:** `$GITHUB_REF` must match `refs/tags/vX.Y.Z` (`X.Y.Z != 0.0.0`), the tagged commit (or its first parent, when it is a version-bump child commit touching only `Nova.xcodeproj/project.pbxproj` and `Shared (Extension)/Resources/manifest.json`) must be an ancestor of `origin/main`, and `Nova.xcodeproj/project.pbxproj` must contain `MARKETING_VERSION = X.Y.Z;`.
+2. **Pre-upload `verify` gate:** runs `node --test --test-concurrency=2 Tests/*.test.mjs`, Chromium Playwright E2E (`Tests/e2e/extension.e2e.mjs`), and `xcodebuild test` for `Nova (macOS)` before the `testflight` upload job begins.
+3. **Build number & export compliance:** resolves `CURRENT_PROJECT_VERSION` via [`scripts/resolve-asc-build-number.mjs`](../scripts/resolve-asc-build-number.mjs) (or optional `build_number` input), validates numeric `CFBundleVersion` format, and checks that the archived `CFBundleShortVersionString` equals `${GITHUB_REF_NAME#v}` before `xcodebuild -exportArchive`.
+4. **Required repository secrets:** `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_BASE64` (plus optional `APPLE_TEAM_ID`, defaulting to `666HGMV2LU`). Temporary `.p8` key material is removed in an `if: always()` cleanup step.
 
 ## Targets and prerequisites
 
@@ -25,47 +32,56 @@ Use the shared `Nova (macOS)` scheme in `Nova.xcodeproj`. Its archive action use
 | `Nova (macOS)` → `Nova.app` | `andrewbierman.nova` | [Host entitlement file](../macOS%20%28App%29/NovaExtension.entitlements) |
 | `Nova Extension (macOS)` → `Nova Extension.appex` | `andrewbierman.nova.Extension` | [Extension entitlement file](../macOS%20%28Extension%29/NovaExtension.entitlements) |
 
-Both targets use automatic signing. Their checked-in entitlements enable App Sandbox, outgoing network connections, and read-only access to user-selected files. App Store Connect app record `6751020702` (`andrewbierman.nova`) is active; confirm that the signing team resolves App Store distribution signing and provisioning for both `andrewbierman.nova` and `andrewbierman.nova.Extension`, and check Xcode against Apple's current upload requirements. Keep credentials and test keys out of the evidence. [Safari extension distribution](https://developer.apple.com/documentation/safariservices/distributing-your-safari-web-extension) · [Apple upload requirements and roles](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/) · [App record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
+Both targets use automatic signing (`DEVELOPMENT_TEAM = 666HGMV2LU`). Their checked-in entitlements enable App Sandbox (`com.apple.security.app-sandbox`), outgoing network connections (`com.apple.security.network.client`), and read-only access to user-selected files. Both bundles declare non-exempt encryption export compliance (`INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO` on the app target and `ITSAppUsesNonExemptEncryption = false` in [`macOS (Extension)/Info.plist`](../macOS%20%28Extension%29/Info.plist)). App Store Connect app record `6751020702` (`andrewbierman.nova`) is active; confirm that the signing team resolves App Store distribution signing and provisioning for both `andrewbierman.nova` and `andrewbierman.nova.Extension`, and check Xcode against Apple's current upload requirements. Keep credentials and test keys out of the evidence. [Safari extension distribution](https://developer.apple.com/documentation/safariservices/distributing-your-safari-web-extension) · [Apple upload requirements and roles](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/) · [App record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
 
 ## Qualify the candidate
 
 In a clean, isolated checkout from current `origin/main`, record `git rev-parse HEAD` and run the portable checks. Repeat them on the reviewed roadmap PR and when the release source differs.
 
 ```bash
-node --test Tests/agent-search.test.mjs
+node --test --test-concurrency=2 Tests/*.test.mjs
 git diff --check origin/main...HEAD
 ```
 
-The portable suite also carries the release preflight, `Tests/release-preflight.test.mjs`. It reads the shipped files rather than a live build: the macOS bundle IDs and signing team in the project, the extension manifest version against the app version, the App Store Connect export options, the sandbox and network entitlements, and the canonical privacy policy and support URLs in the app config and these docs. A failure means the source no longer matches the configuration the archive needs, so run it before an archive and keep the credential-gated steps for the qualified SHA.
+### Automated release preflight checklist ([`Tests/release-preflight.test.mjs`](../Tests/release-preflight.test.mjs))
 
-On an authorized Mac, record `xcodebuild -version` and confirm the shared scheme appears in the project listing. Run the focused test on PR #41's reviewed head and confirm its test source is in `NovaTests`. The baseline excludes `PageSummaryTests.swift` from target membership. Require the Xcode log or `.xcresult` to show the eight actual cases, including `testPageSummaryCodableRoundTrip` and `testPageSummaryDecodingFromJSON`. The reported Linux Swift results are model evidence. The historical Actions job failed before Xcode ran. [PR #41 disposition](https://github.com/andrew-bierman/nova/pull/41#issuecomment-7464802228) · [Failed Actions job](https://github.com/andrew-bierman/nova/actions/runs/45557021671/job/139011419491)
+`Tests/release-preflight.test.mjs` verifies the shipped configuration files on every PR and `main` build so drift fails before archiving:
+
+- [ ] **Bundle IDs:** `Nova (macOS)` = `andrewbierman.nova`, `Nova Extension (macOS)` = `andrewbierman.nova.Extension` (consistent across Debug & Release).
+- [ ] **Signing:** `CODE_SIGN_STYLE = Automatic` and `DEVELOPMENT_TEAM = 666HGMV2LU` on both macOS targets.
+- [ ] **Version parity:** `Shared (Extension)/Resources/manifest.json` `version` matches `MARKETING_VERSION` on both macOS targets and matches `^\d+\.\d+\.\d+$`; [`.github/version.json`](../.github/version.json) declares both `Nova.xcodeproj/project.pbxproj` and `Shared (Extension)/Resources/manifest.json`.
+- [ ] **Export options:** [`macOS (App)/ExportOptions-AppStore.plist`](../macOS%20%28App%29/ExportOptions-AppStore.plist) sets `destination = upload`, `method = app-store-connect`, `signingStyle = automatic`, `teamID = 666HGMV2LU`, `uploadSymbols = true`, `stripSwiftSymbols = true`.
+- [ ] **Extension Info.plist:** [`macOS (Extension)/Info.plist`](../macOS%20%28Extension%29/Info.plist) sets `SFSafariWebExtension.BundleIdentifier = $(PRODUCT_BUNDLE_IDENTIFIER)` and `NSExtensionPointIdentifier = com.apple.Safari.web-extension`.
+- [ ] **Export compliance:** `INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO` on `Nova (macOS)` and `ITSAppUsesNonExemptEncryption = false` in `macOS (Extension)/Info.plist`.
+- [ ] **Entitlements:** both [`macOS (App)/NovaExtension.entitlements`](../macOS%20%28App%29/NovaExtension.entitlements) and [`macOS (Extension)/NovaExtension.entitlements`](../macOS%20%28Extension%29/NovaExtension.entitlements) enable `com.apple.security.app-sandbox` and `com.apple.security.network.client`.
+- [ ] **Metadata parity:** [`Shared (App)/AppConfig.swift`](../Shared%20%28App%29/AppConfig.swift), `docs/RELEASING.md`, and `docs/ROADMAP.md` agree on `andrewbierman.nova`, `andrewbierman.nova.Extension`, `666HGMV2LU`, `https://biermancollective.com/privacy-policy`, and `https://github.com/andrew-bierman/nova/issues`.
+
+### Native macOS verification
+
+On an authorized Mac, record `xcodebuild -version` and confirm the shared scheme appears in the project listing. Run the focused `PageSummaryTests` check as well as the full `Nova (macOS)` suite (`NovaTests` + `NovaExtensionTests`) and Release build:
 
 ```bash
 xcodebuild -list -project Nova.xcodeproj
 xcodebuild test -project Nova.xcodeproj -scheme 'Nova (macOS)' \
   -destination 'platform=macOS' -only-testing:NovaTests/PageSummaryTests \
   CODE_SIGNING_ALLOWED=NO
-```
-
-Run the full suite and a Release build on the actual candidate. Review any candidate changes to the project, both entitlement files, the bundle IDs and [the PageSummary model](../Shared%20%28Extension%29/Models/PageSummary.swift) for archive and stored-ID compatibility. Record evaluated CI checks and the effective merge rules alongside the results for the tested SHA. If an authorized Mac supplies independent native evidence while hosted CI is blocked, attach it with the SHA, Xcode version, commands and results, and leave the green CI gate open. Andrew owns any Actions billing follow-up. [Main ruleset](https://github.com/andrew-bierman/nova/rules/13639811)
-
-```bash
-xcodebuild test -project Nova.xcodeproj -scheme 'Nova (macOS)' \
-  -destination 'platform=macOS' -only-testing:NovaTests CODE_SIGNING_ALLOWED=NO
-xcodebuild build -project Nova.xcodeproj -scheme 'Nova (macOS)' \
+xcodebuild test -jobs 3 -parallel-testing-enabled NO \
+  -project Nova.xcodeproj -scheme 'Nova (macOS)' \
+  -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+xcodebuild build -jobs 3 -project Nova.xcodeproj -scheme 'Nova (macOS)' \
   -configuration Release -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
 ```
 
-Qualification relies on automated CI (`NovaTests`, `NovaExtensionTests`, `NovaUITests`, and `Tests/*.test.mjs`) and Release build verification. Manual Safari or tester QA smoke gates are not required.
+Review any candidate changes to the project, both entitlement files, the bundle IDs, and [the PageSummary model](../Shared%20%28Extension%29/Models/PageSummary.swift) for archive and stored-ID compatibility. Record evaluated CI checks and the effective merge rules alongside the results for the tested SHA. [Main ruleset](https://github.com/andrew-bierman/nova/rules/13639811)
 
 ## Archive and distribute
 
-Andrew handles authenticated actions or expressly authorizes a delegate. Record each checkpoint against the qualified SHA and keep signing, validation, upload and processing evidence together.
+Andrew handles authenticated actions or expressly authorizes a delegate. Record each checkpoint against the qualified SHA and keep signing, validation, upload, and processing evidence together.
 
 | Action | Checkpoint |
 | --- | --- |
-| Check out the version tag made from the pinned SHA and open `Nova.xcodeproj`. Select `Nova (macOS)` and a Mac archive destination. In the scheme verify Archive uses Release. In both targets verify the signing team, bundle IDs and matching version/build. Compare the build number with App Store Connect. | The source matches the verified SHA, both signing configurations resolve and the team has an available version/build. |
-| Choose **Product > Archive** and select the result in Organizer. In the archive inspect `Products/Applications/Nova.app` and its `Contents/PlugIns/Nova Extension.appex`. Verify their bundle IDs, version/build and signatures. Compare the signed entitlements with the project files. Use Organizer's **Validate App** and resolve its findings. | Organizer recognizes a macOS app archive. The signed host and extension are present with the expected identities and entitlements, and validation succeeds. |
+| Check out the version tag made from the pinned SHA and open `Nova.xcodeproj`. Select `Nova (macOS)` and a Mac archive destination. In the scheme verify Archive uses Release. In both targets verify the signing team, bundle IDs, and matching version/build. Compare the build number with App Store Connect. | The source matches the verified SHA, both signing configurations resolve, and the team has an available version/build. |
+| Choose **Product > Archive** and select the result in Organizer. In the archive inspect `Products/Applications/Nova.app` and its `Contents/PlugIns/Nova Extension.appex`. Verify their bundle IDs, version/build, and signatures. Compare the signed entitlements with the project files. Use Organizer's **Validate App** and resolve its findings. | Organizer recognizes a macOS app archive. The signed host and extension are present with the expected identities and entitlements, and validation succeeds. |
 | Select **Distribute App** in Organizer. Choose **TestFlight & App Store** if the build may go to App Review later. Choose **TestFlight Internal Only** if Andrew confirms the build is restricted to internal testers. Confirm signing and the final version/build in the upload flow. | Xcode confirms delivery. Once processing finishes, App Store Connect shows the expected macOS build under Nova. Record the uploaded version/build and delivery evidence. |
 | In App Store Connect, open **Apps > Nova > TestFlight**. Resolve processing findings and any export-compliance prompt. Under **Internal Testing**, select or create the authorized group, add the build and its `What to Test` notes, and confirm intended testers have access. | The processed build is available in TestFlight for the configured tester group. |
 
