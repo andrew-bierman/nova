@@ -33,37 +33,68 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
 
         self.webView.configuration.userContentController.add(self, name: "controller")
 
-        self.webView.loadFileURL(Bundle.main.url(forResource: "Main", withExtension: "html")!, allowingReadAccessTo: Bundle.main.resourceURL!)
+        if let mainURL = Bundle.main.url(forResource: "Main", withExtension: "html"),
+           let resourceURL = Bundle.main.resourceURL {
+            self.webView.loadFileURL(mainURL, allowingReadAccessTo: resourceURL)
+        }
+    }
+
+    /// Builds the JavaScript invocation that updates the host WebView platform and extension status.
+    nonisolated static func statusScript(platform: String, enabled: Bool?, useSettings: Bool) -> String {
+        let safePlatform = platform == "ios" ? "ios" : "mac"
+        let enabledLiteral: String
+        switch enabled {
+        case true?: enabledLiteral = "true"
+        case false?: enabledLiteral = "false"
+        case nil: enabledLiteral = "null"
+        }
+        let settingsLiteral = useSettings ? "true" : "false"
+        return "show('\(safePlatform)', \(enabledLiteral), \(settingsLiteral))"
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
 #if os(iOS)
-        webView.evaluateJavaScript("show('ios')")
+        webView.evaluateJavaScript(Self.statusScript(platform: "ios", enabled: nil, useSettings: false))
 #elseif os(macOS)
-        webView.evaluateJavaScript("show('mac')")
-
-        Task { @MainActor in
-            guard let isEnabled = await ExtensionStatus.askSafari() else { return }
-            webView.evaluateJavaScript("show('mac', \(isEnabled), true)", completionHandler: nil)
-        }
+        webView.evaluateJavaScript(Self.statusScript(platform: "mac", enabled: nil, useSettings: true))
+        refreshExtensionStatus()
 #endif
     }
 
+#if os(macOS)
+    private func refreshExtensionStatus() {
+        Task { @MainActor [weak self] in
+            let isEnabled = await ExtensionStatus.askSafari()
+            guard let self, let webView = self.webView else { return }
+            let script = Self.statusScript(platform: "mac", enabled: isEnabled, useSettings: true)
+            webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+#endif
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
 #if os(macOS)
-        guard let messageBody = message.body as? String, messageBody == "open-preferences" else {
+        guard let messageBody = message.body as? String else {
             return
         }
 
-        SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionBundleIdentifier) { error in
-            guard error == nil else {
-                // Insert code to inform the user that something went wrong.
-                return
+        switch messageBody {
+        case "open-preferences":
+            SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionBundleIdentifier) { error in
+                guard error == nil else {
+                    return
+                }
+
+                DispatchQueue.main.async {
+                    NSApp.terminate(self)
+                }
             }
 
-            DispatchQueue.main.async {
-                NSApp.terminate(self)
-            }
+        case "refresh-status":
+            refreshExtensionStatus()
+
+        default:
+            break
         }
 #endif
     }
