@@ -16,7 +16,7 @@ Nobody edits a version number by hand. A merge to `main` tags the next version (
 
 ### TestFlight workflow rules ([`testflight.yml`](../.github/workflows/testflight.yml))
 
-`testflight.yml` runs on pushed `v*` tags or manual `gh workflow run testflight.yml --ref vX.Y.Z` dispatch and enforces these automated guards before archiving:
+A new tag from the Version workflow uploads nothing, because a tag pushed by that workflow does not start another one. To send it to TestFlight, run `gh workflow run testflight.yml --ref vX.Y.Z`. A `v*` tag pushed by hand also starts `testflight.yml`. Either way the workflow enforces these automated guards before archiving:
 
 1. **Strict tag format & lineage:** `$GITHUB_REF` must match `refs/tags/vX.Y.Z` (`X.Y.Z != 0.0.0`), the tagged commit (or its first parent, when it is a version-bump child commit touching only `Nova.xcodeproj/project.pbxproj` and `Shared (Extension)/Resources/manifest.json`) must be an ancestor of `origin/main`, and `Nova.xcodeproj/project.pbxproj` must contain `MARKETING_VERSION = X.Y.Z;`.
 2. **Pre-upload `verify` gate:** runs `node --test --test-concurrency=2 Tests/*.test.mjs`, Chromium Playwright E2E (`Tests/e2e/extension.e2e.mjs`), and `xcodebuild test` for `Nova (macOS)` before the `testflight` upload job begins.

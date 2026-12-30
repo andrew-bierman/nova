@@ -18,7 +18,7 @@ Recent merged work on `main`:
 
 ## Current CI and E2E matrix on `main`
 
-`main` is gated across five GitHub Actions workflows:
+CI and releases run through five GitHub Actions workflows:
 
 | Workflow | File | Runners | Scope |
 | --- | --- | --- | --- |
