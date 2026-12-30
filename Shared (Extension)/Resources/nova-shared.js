@@ -550,18 +550,20 @@ function clonePlainValue(value, depth) {
     if (value === null || typeof value !== 'object') return value;
     if (depth > 8) return undefined;
     if (Array.isArray(value)) {
-        const len = value.length;
-        const out = new Array(len);
-        for (let i = 0; i < len; i += 1) {
-            const item = value[i];
+        const out = [];
+        // Iterate own keys only: preserves sparse holes and extra named
+        // properties, unlike an index loop over `length`.
+        for (const key of Object.keys(value)) {
+            const item = value[key];
             if (item === null || typeof item !== 'object') {
-                out[i] = item;
+                out[key] = item;
             } else {
                 const cloned = clonePlainValue(item, depth + 1);
                 if (cloned === undefined) return undefined;
-                out[i] = cloned;
+                out[key] = cloned;
             }
         }
+        out.length = value.length;
         return out;
     }
     if (Object.getPrototypeOf(value) !== Object.prototype) return undefined;
@@ -570,11 +572,15 @@ function clonePlainValue(value, depth) {
     for (let i = 0; i < keys.length; i += 1) {
         const key = keys[i];
         const prop = value[key];
-        if (prop === null || typeof prop !== 'object') {
-            out[key] = prop;
+        const cloned = prop === null || typeof prop !== 'object'
+            ? prop
+            : clonePlainValue(prop, depth + 1);
+        if (cloned === undefined) return undefined;
+        // Plain assignment would set the prototype for an own __proto__
+        // key instead of storing it as data.
+        if (key === '__proto__') {
+            Object.defineProperty(out, key, { value: cloned, enumerable: true, writable: true, configurable: true });
         } else {
-            const cloned = clonePlainValue(prop, depth + 1);
-            if (cloned === undefined) return undefined;
             out[key] = cloned;
         }
     }
@@ -1806,13 +1812,8 @@ export class NovaStorage {
             }
 
             // Keep only top 20 most visited
-            visited.sort((a, b) => {
-                const visitDiff = b.visits - a.visits;
-                if (visitDiff !== 0) return visitDiff;
-                const aTime = String(a.lastVisit);
-                const bTime = String(b.lastVisit);
-                return aTime < bTime ? 1 : (aTime > bTime ? -1 : 0);
-            });
+            visited.sort((a, b) =>
+                (b.visits - a.visits) || String(b.lastVisit).localeCompare(String(a.lastVisit)));
             const topVisited = visited.slice(0, 20);
 
             await browser.storage.local.set({ frequentlyVisited: topVisited });

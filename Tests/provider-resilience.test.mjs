@@ -92,6 +92,28 @@ describe('LRUCache / createLRUCache', () => {
         assert.equal(cache.stats().evictions, 1);
     });
 
+    it('preserves __proto__ as data, sparse holes, and extra array properties when cloning', () => {
+        const cache = createLRUCache({ maxEntries: 5, ttlMs: 10_000, now: () => 1000 });
+
+        const withProto = JSON.parse('{"__proto__":{"polluted":"yes"},"answer":"x"}');
+        cache.set('proto', withProto);
+        const protoClone = cache.get('proto');
+        assert.equal(Object.getPrototypeOf(protoClone), Object.prototype);
+        assert.equal(Object.prototype.hasOwnProperty.call(protoClone, '__proto__'), true);
+        assert.deepEqual(protoClone.__proto__, { polluted: 'yes' });
+        assert.equal({}.polluted, undefined);
+
+        const sparse = [1, , 3];
+        sparse.extra = 'kept';
+        cache.set('sparse', sparse);
+        const sparseClone = cache.get('sparse');
+        assert.equal(sparseClone.length, 3);
+        assert.equal(1 in sparseClone, false);
+        assert.equal(sparseClone[0], 1);
+        assert.equal(sparseClone[2], 3);
+        assert.equal(sparseClone.extra, 'kept');
+    });
+
     it('expires entries after TTL and supports invalidateWhere/clear', () => {
         let nowMs = 5000;
         const cache = createLRUCache({ maxEntries: 5, ttlMs: 1000, now: () => nowMs });
