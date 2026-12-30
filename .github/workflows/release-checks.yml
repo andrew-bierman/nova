@@ -37,7 +37,12 @@ jobs:
       - name: Validate extension JS syntax and manifest JSON
         run: |
           for file in "Shared (Extension)/Resources/"*.js "Shared (App)/Resources/"*.js; do
-            node --check "$file"
+            # `node --check file.js` passes a broken ES module, so modules go through stdin
+            if grep -qE '^(import|export) ' "$file"; then
+              node --check --input-type=module < "$file" || { echo "::error file=$file::Syntax error"; exit 1; }
+            else
+              node --check "$file"
+            fi
           done
           node -e "JSON.parse(require('node:fs').readFileSync('Shared (Extension)/Resources/manifest.json', 'utf8'))"
       - run: nice -n 10 node --test --test-concurrency=2 Tests/*.test.mjs
