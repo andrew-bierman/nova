@@ -483,8 +483,9 @@ describe('NovaStorage', () => {
         assert.equal((await storage.addFavorite({ title: 'B', url: 'https://b.example' })).at(-1).title, 'B');
     });
 
-    it('extractDomain strips www. and falls back on invalid URLs', () => {
+    it('extractDomain strips leading www. only and falls back on invalid URLs', () => {
         assert.equal(storage.extractDomain('https://www.apple.com/safari/'), 'apple.com');
+        assert.equal(storage.extractDomain('https://mywww.example.com/path'), 'mywww.example.com');
         assert.equal(storage.extractDomain('https://docs.swift.org/guide'), 'docs.swift.org');
         assert.equal(storage.extractDomain('not-a-url'), 'not-a-url');
     });
