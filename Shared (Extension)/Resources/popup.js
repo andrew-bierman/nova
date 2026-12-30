@@ -23,11 +23,18 @@ let isSavingSummary = false;
 const deletingSummaryIds = new Set();
 let copyResetTimer = null;
 let copyOriginalLabel = null;
+let copyMarkdownResetTimer = null;
+let exportSummariesResetTimer = null;
 let saveKeyResetTimer = null;
 let saveKeyOriginalLabel = null;
 let clearHistoryResetTimer = null;
 let clearHistoryOriginalLabel = null;
 let cachedProviderConfigs = {};
+let activeProviderId = 'perplexity';
+let activeModelName = 'sonar';
+let summaryFilterQuery = '';
+let isTestingConnection = false;
+let providerPresetsMap = null;
 
 const POPUP_PROVIDERS = {
     perplexity: { name: 'Perplexity', defaultModel: 'sonar', signupURL: 'https://www.perplexity.ai/settings/api', placeholder: 'pplx-...' },
@@ -36,6 +43,41 @@ const POPUP_PROVIDERS = {
     google: { name: 'Google Gemini', defaultModel: 'gemini-2.5-flash', signupURL: 'https://aistudio.google.com/apikey', placeholder: 'AIza...' },
     openrouter: { name: 'OpenRouter', defaultModel: 'openai/gpt-4o-mini', signupURL: 'https://openrouter.ai/keys', placeholder: 'sk-or-...' },
     custom: { name: 'Custom (OpenAI-compatible)', defaultModel: 'gpt-4o-mini', signupURL: '', placeholder: 'Enter API key' }
+};
+
+const POPUP_MODEL_PRESETS = {
+    perplexity: [
+        { id: 'sonar', label: 'Sonar', description: 'Fast web-grounded answers', recommended: true },
+        { id: 'sonar-pro', label: 'Sonar Pro', description: 'Deeper multi-step research' },
+        { id: 'sonar-reasoning-pro', label: 'Sonar Reasoning Pro', description: 'Complex reasoning with search' }
+    ],
+    openai: [
+        { id: 'gpt-4o-mini', label: 'GPT-4o mini', description: 'Fast and cost-effective', recommended: true },
+        { id: 'gpt-4o', label: 'GPT-4o', description: 'Flagship multimodal model' },
+        { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', description: 'Balanced speed and accuracy' },
+        { id: 'o4-mini', label: 'o4-mini', description: 'Fast reasoning model' }
+    ],
+    anthropic: [
+        { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', description: 'Fast and concise', recommended: true },
+        { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', description: 'High quality reasoning' },
+        { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', description: 'Most capable' }
+    ],
+    google: [
+        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: 'Fast everyday tasks', recommended: true },
+        { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', description: 'Complex analysis and coding' },
+        { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', description: 'Low latency responses' }
+    ],
+    openrouter: [
+        { id: 'openai/gpt-4o-mini', label: 'GPT-4o mini', description: 'OpenAI via OpenRouter', recommended: true },
+        { id: 'anthropic/claude-3.5-sonnet', label: 'Claude 3.5 Sonnet', description: 'Anthropic via OpenRouter' },
+        { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: 'Google via OpenRouter' },
+        { id: 'meta-llama/llama-3.3-70b-instruct', label: 'Llama 3.3 70B', description: 'Open-weights model' }
+    ],
+    custom: [
+        { id: 'llama3.2', label: 'Llama 3.2', description: 'Local Ollama default', recommended: true },
+        { id: 'qwen2.5:14b', label: 'Qwen 2.5 14B', description: 'Local coding and analysis' },
+        { id: 'gpt-4o-mini', label: 'gpt-4o-mini', description: 'OpenAI-compatible proxy' }
+    ]
 };
 
 const PAGE_RELATED_QUERY_PATTERN = /\b(this|page|article|site|webpage|here|above|below|summary|summarize|key points?|main topic|main idea|takeaways?|tldr|tl;dr|author)\b/i;
@@ -62,7 +104,7 @@ function initializePopup() {
 function setupEventListeners() {
     document.getElementById('summarizeBtn').addEventListener('click', summarizePage);
     
-    // Update button text based on input
+    // Update button text based on input & support Cmd/Ctrl+Enter submission
     const aiQuery = document.getElementById('aiQuery');
     if (aiQuery) {
         aiQuery.addEventListener('input', (e) => {
@@ -72,25 +114,71 @@ function setupEventListeners() {
             }
             updatePageChoice();
         });
+        aiQuery.addEventListener('keydown', handleQueryKeydown);
     }
     document.getElementById('includePage').addEventListener('change', () => {
         pageChoiceMade = true;
         updatePageChoice();
     });
     updatePageChoice();
+    updateActiveProviderBadge(activeProviderId, activeModelName);
+    const activeProviderBadge = document.getElementById('activeProviderBadge');
+    if (activeProviderBadge) {
+        activeProviderBadge.addEventListener('click', showSettings);
+    }
     document.getElementById('settingsBtn').addEventListener('click', showSettings);
     document.getElementById('closeSettings').addEventListener('click', hideSettings);
+    const settingsModal = document.getElementById('settingsModal');
+    if (settingsModal) {
+        settingsModal.addEventListener('keydown', handleSettingsKeydown);
+    }
     document.getElementById('saveApiKey').addEventListener('click', saveAPIKey);
+    const testConnectionBtn = document.getElementById('testConnectionBtn');
+    if (testConnectionBtn) {
+        testConnectionBtn.addEventListener('click', testProviderConnection);
+    }
     document.getElementById('toggleApiKey').addEventListener('click', toggleAPIKeyVisibility);
     const providerSelect = document.getElementById('aiProvider');
     if (providerSelect) {
         providerSelect.addEventListener('change', () => updateProviderUI(providerSelect.value, true));
     }
+    const providerModelInput = document.getElementById('providerModel');
+    if (providerModelInput) {
+        providerModelInput.addEventListener('input', () => {
+            renderModelPresets(providerSelect?.value || activeProviderId);
+        });
+    }
     document.getElementById('clearHistory').addEventListener('click', clearSearchHistory);
     document.getElementById('copyBtn').addEventListener('click', copySummary);
+    const copyMarkdownBtn = document.getElementById('copyMarkdownBtn');
+    if (copyMarkdownBtn) {
+        copyMarkdownBtn.addEventListener('click', copySummaryAsMarkdown);
+    }
     const saveSummaryBtn = document.getElementById('saveSummaryBtn');
     if (saveSummaryBtn) {
         saveSummaryBtn.addEventListener('click', saveCurrentSummary);
+    }
+    const exportSummariesBtn = document.getElementById('exportSummariesBtn');
+    if (exportSummariesBtn) {
+        exportSummariesBtn.addEventListener('click', exportSavedSummaries);
+    }
+    const savedSummariesFilter = document.getElementById('savedSummariesFilter');
+    if (savedSummariesFilter) {
+        savedSummariesFilter.addEventListener('input', (e) => {
+            summaryFilterQuery = typeof e.target?.value === 'string' ? e.target.value : '';
+            renderSavedSummaries(savedSummariesCache);
+        });
+    }
+    const clearSummariesFilter = document.getElementById('clearSummariesFilter');
+    if (clearSummariesFilter) {
+        clearSummariesFilter.addEventListener('click', () => {
+            summaryFilterQuery = '';
+            if (savedSummariesFilter) {
+                savedSummariesFilter.value = '';
+                savedSummariesFilter.focus?.();
+            }
+            renderSavedSummaries(savedSummariesCache);
+        });
     }
     document.getElementById('enableNewTab').addEventListener('click', enableNewTab);
 }
@@ -133,11 +221,144 @@ function updatePageChoice() {
     }
 
     const sharesPage = !question || includePage.checked;
+    const providerName = POPUP_PROVIDERS[activeProviderId]?.name || 'Perplexity';
     document.getElementById('includePageControl').style.display = question ? 'flex' : 'none';
     document.getElementById('sharingNote').textContent = sharesPage
-        ? "Sends this page's title, address and text to Perplexity."
-        : 'Sends only your question to Perplexity.';
+        ? `Sends this page's title, address and text to ${providerName}.`
+        : `Sends only your question to ${providerName}.`;
     return sharesPage;
+}
+
+/**
+ * Estimates word count and reading time at 200 words per minute.
+ * @param {string} text
+ * @returns {{words: number, minutes: number, label: string}}
+ */
+function estimateReadingTime(text) {
+    if (typeof text !== 'string') return { words: 0, minutes: 0, label: '' };
+    const trimmed = text.trim();
+    if (!trimmed) return { words: 0, minutes: 0, label: '' };
+    const words = trimmed.split(/\s+/).length;
+    const minutes = Math.max(1, Math.ceil(words / 200));
+    return { words, minutes, label: `${minutes} min read` };
+}
+
+/**
+ * Filters saved summaries case-insensitively by title, URL, or body text.
+ * @param {Array} summaries
+ * @param {string} query
+ * @returns {Array}
+ */
+function filterSavedSummaries(summaries, query) {
+    const items = Array.isArray(summaries) ? summaries.filter(item => item && typeof item === 'object') : [];
+    const needle = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    if (!needle) return items;
+    return items.filter(item => {
+        const title = String(item.title || '').toLowerCase();
+        const url = String(item.url || '').toLowerCase();
+        const body = String(item.summary || '').toLowerCase();
+        return title.includes(needle) || url.includes(needle) || body.includes(needle);
+    });
+}
+
+/**
+ * Formats a summary record as a standalone Markdown document.
+ * @param {Object} record
+ * @returns {string}
+ */
+function formatSummaryMarkdown(record) {
+    if (!record || typeof record !== 'object') return '';
+    const title = (typeof record.title === 'string' && record.title.trim())
+        ? record.title.trim()
+        : ((typeof record.url === 'string' && record.url.trim()) ? record.url.trim() : 'Untitled');
+    const url = typeof record.url === 'string' ? record.url.trim() : '';
+    const body = typeof record.summary === 'string' ? record.summary.trim() : '';
+    const reading = estimateReadingTime(body);
+
+    const lines = [`# ${title}`];
+    if (url) lines.push(`- **Source:** ${url}`);
+    if (typeof record.createdAt === 'string' && record.createdAt.trim()) {
+        lines.push(`- **Saved:** ${record.createdAt.trim()}`);
+    }
+    if (reading.label) {
+        lines.push(`- **Length:** ${reading.words} words (${reading.label})`);
+    }
+    lines.push('', body);
+    return lines.join('\n');
+}
+
+/**
+ * Formats multiple saved summary records into one Markdown export document.
+ * @param {Array} summaries
+ * @returns {string}
+ */
+function exportSummariesMarkdown(summaries) {
+    if (!Array.isArray(summaries) || summaries.length === 0) return '';
+    return summaries.map(formatSummaryMarkdown).filter(Boolean).join('\n\n---\n\n');
+}
+
+/**
+ * Announces status text to assistive technology via the live region.
+ * @param {string} message
+ * @returns {void}
+ */
+function announcePopupStatus(message) {
+    const live = document.getElementById('popupLiveStatus');
+    if (live) {
+        live.textContent = String(message || '');
+    }
+}
+
+/**
+ * Submits the active query on Cmd+Enter or Ctrl+Enter.
+ * @param {KeyboardEvent} event
+ * @returns {void}
+ */
+function handleQueryKeydown(event) {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        const summarizeBtn = document.getElementById('summarizeBtn');
+        if (summarizeBtn && summarizeBtn.disabled) return;
+        event.preventDefault?.();
+        summarizePage();
+    }
+}
+
+/**
+ * Handles Escape inside the settings modal to close and restore focus cleanly.
+ * @param {KeyboardEvent} event
+ * @returns {void}
+ */
+function handleSettingsKeydown(event) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault?.();
+    hideSettings();
+    document.getElementById('settingsBtn')?.focus?.();
+}
+
+/**
+ * Updates the active provider & model badge in the popup header.
+ * @param {string} providerId
+ * @param {string} [model]
+ * @returns {void}
+ */
+function updateActiveProviderBadge(providerId, model = '') {
+    const provider = POPUP_PROVIDERS[providerId] ? providerId : 'perplexity';
+    const meta = POPUP_PROVIDERS[provider];
+    const effectiveModel = (typeof model === 'string' && model.trim())
+        ? model.trim()
+        : (meta.defaultModel || '');
+    activeProviderId = provider;
+    activeModelName = effectiveModel;
+
+    const badge = document.getElementById('activeProviderBadge');
+    if (badge) {
+        const label = effectiveModel ? `${meta.name} · ${effectiveModel}` : meta.name;
+        badge.textContent = label;
+        badge.setAttribute('aria-label', `Active AI provider: ${label}`);
+    }
+    if (document.getElementById('aiQuery') && document.getElementById('includePage')) {
+        updatePageChoice();
+    }
 }
 
 /**
@@ -307,7 +528,11 @@ function displaySummary(summary, metadata = {}) {
 
     if (summaryMeta) {
         const host = formatSummaryHost(url);
-        const metaLabel = host ? `${title} · ${host}` : title;
+        const reading = estimateReadingTime(summary);
+        const parts = [title];
+        if (host) parts.push(host);
+        if (reading.label) parts.push(reading.label);
+        const metaLabel = parts.join(' · ');
         summaryMeta.textContent = metaLabel;
         summaryMeta.style.display = metaLabel ? 'block' : 'none';
     }
@@ -353,10 +578,25 @@ function renderSavedSummaries(summaries) {
     const listEl = document.getElementById('savedSummariesList');
     const emptyEl = document.getElementById('savedSummariesEmpty');
     const countEl = document.getElementById('savedSummariesCount');
-    const items = Array.isArray(summaries) ? summaries : [];
+    const searchWrapEl = document.getElementById('savedSummariesSearchWrap');
+    const clearFilterBtn = document.getElementById('clearSummariesFilter');
+    const exportBtn = document.getElementById('exportSummariesBtn');
+
+    const allItems = Array.isArray(summaries) ? summaries.filter(item => item && typeof item === 'object') : [];
+    const activeQuery = typeof summaryFilterQuery === 'string' ? summaryFilterQuery.trim() : '';
+    const items = activeQuery ? filterSavedSummaries(allItems, activeQuery) : allItems;
 
     if (countEl) {
-        countEl.textContent = String(items.length);
+        countEl.textContent = activeQuery ? `${items.length} / ${allItems.length}` : String(allItems.length);
+    }
+    if (searchWrapEl) {
+        searchWrapEl.style.display = allItems.length > 0 ? 'flex' : 'none';
+    }
+    if (clearFilterBtn) {
+        clearFilterBtn.style.display = activeQuery ? 'flex' : 'none';
+    }
+    if (exportBtn) {
+        exportBtn.style.display = items.length > 0 ? 'inline-flex' : 'none';
     }
 
     if (!listEl) {
@@ -368,6 +608,9 @@ function renderSavedSummaries(summaries) {
     if (items.length === 0) {
         listEl.style.display = 'none';
         if (emptyEl) {
+            emptyEl.textContent = allItems.length > 0 && activeQuery
+                ? 'No matching summaries.'
+                : 'No saved summaries yet.';
             emptyEl.style.display = 'block';
         }
         return;
@@ -378,11 +621,11 @@ function renderSavedSummaries(summaries) {
         emptyEl.style.display = 'none';
     }
 
-    for (const item of items) {
-        if (!item || typeof item !== 'object') {
-            continue;
-        }
+    const fragment = typeof document.createDocumentFragment === 'function'
+        ? document.createDocumentFragment()
+        : listEl;
 
+    for (const item of items) {
         const li = document.createElement('li');
         li.className = 'saved-summary-item';
 
@@ -396,9 +639,15 @@ function renderSavedSummaries(summaries) {
         titleSpan.dir = 'auto';
         titleSpan.textContent = item.title || item.url || 'Untitled';
 
+        const host = formatSummaryHost(item.url);
+        const reading = estimateReadingTime(item.summary);
+        const subMetaParts = [];
+        if (host) subMetaParts.push(host);
+        if (reading.label) subMetaParts.push(reading.label);
+
         const hostSpan = document.createElement('span');
         hostSpan.className = 'saved-summary-url';
-        hostSpan.textContent = formatSummaryHost(item.url);
+        hostSpan.textContent = subMetaParts.join(' · ');
 
         openBtn.appendChild(titleSpan);
         if (hostSpan.textContent) {
@@ -414,7 +663,11 @@ function renderSavedSummaries(summaries) {
 
         li.appendChild(openBtn);
         li.appendChild(deleteBtn);
-        listEl.appendChild(li);
+        fragment.appendChild(li);
+    }
+
+    if (fragment !== listEl) {
+        listEl.appendChild(fragment);
     }
 }
 
@@ -646,11 +899,95 @@ function copySummary() {
 }
 
 /**
+ * Copies the current summary formatted as Markdown to the clipboard.
+ * @returns {Promise<void>}
+ */
+function copySummaryAsMarkdown() {
+    if (!currentSummaryRecord || !currentSummaryRecord.summary) {
+        return Promise.resolve();
+    }
+    const markdownBtn = document.getElementById('copyMarkdownBtn');
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        displayError('Clipboard is unavailable');
+        return Promise.resolve();
+    }
+
+    const markdown = formatSummaryMarkdown(currentSummaryRecord);
+    return navigator.clipboard.writeText(markdown).then(() => {
+        if (copyMarkdownResetTimer !== null && typeof clearTimeout === 'function') {
+            clearTimeout(copyMarkdownResetTimer);
+        }
+        if (markdownBtn) {
+            markdownBtn.classList.add('copied');
+            const labelSpan = markdownBtn.querySelector('span');
+            if (labelSpan) labelSpan.textContent = 'Copied!';
+            else markdownBtn.textContent = 'Copied!';
+        }
+        announcePopupStatus('Copied summary as Markdown');
+        copyMarkdownResetTimer = setTimeout(() => {
+            copyMarkdownResetTimer = null;
+            if (markdownBtn) {
+                markdownBtn.classList.remove('copied');
+                const labelSpan = markdownBtn.querySelector('span');
+                if (labelSpan) labelSpan.textContent = 'MD';
+                else markdownBtn.textContent = 'MD';
+            }
+        }, 2000);
+    }).catch(error => {
+        displayError(error?.message || 'Could not copy summary');
+    });
+}
+
+/**
+ * Exports currently visible (or all) saved summaries as Markdown to the clipboard.
+ * @returns {Promise<void>}
+ */
+function exportSavedSummaries() {
+    const visible = filterSavedSummaries(savedSummariesCache, summaryFilterQuery);
+    const markdown = exportSummariesMarkdown(visible);
+    if (!markdown) {
+        return Promise.resolve();
+    }
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        displayError('Clipboard is unavailable');
+        return Promise.resolve();
+    }
+
+    const exportBtn = document.getElementById('exportSummariesBtn');
+    return navigator.clipboard.writeText(markdown).then(() => {
+        if (exportSummariesResetTimer !== null && typeof clearTimeout === 'function') {
+            clearTimeout(exportSummariesResetTimer);
+        }
+        if (exportBtn) {
+            exportBtn.classList.add('exported');
+            const labelSpan = exportBtn.querySelector('span');
+            if (labelSpan) labelSpan.textContent = 'Exported!';
+            else exportBtn.textContent = 'Exported!';
+        }
+        announcePopupStatus(`Exported ${visible.length} ${visible.length === 1 ? 'summary' : 'summaries'} as Markdown`);
+        exportSummariesResetTimer = setTimeout(() => {
+            exportSummariesResetTimer = null;
+            if (exportBtn) {
+                exportBtn.classList.remove('exported');
+                const labelSpan = exportBtn.querySelector('span');
+                if (labelSpan) labelSpan.textContent = 'Export';
+                else exportBtn.textContent = 'Export';
+            }
+        }, 2000);
+    }).catch(error => {
+        displayError(error?.message || 'Could not export summaries');
+    });
+}
+
+/**
  * Shows the settings modal
  * @returns {void}
  */
 function showSettings() {
     showSettingsProblem('');
+    setConnectionStatus('', '');
+    const providerSelect = document.getElementById('aiProvider');
+    renderModelPresets(providerSelect?.value || activeProviderId);
     openDialog(document.getElementById('settingsModal'));
     checkNewTabPermission();
 }
@@ -670,6 +1007,128 @@ function hideSettings() {
  */
 function showSettingsProblem(message) {
     document.getElementById('settingsMessage').textContent = message;
+}
+
+/**
+ * Updates the inline provider connection-check status message.
+ * @param {string} message
+ * @param {'ok'|'error'|''} tone
+ * @returns {void}
+ */
+function setConnectionStatus(message, tone = '') {
+    const statusEl = document.getElementById('connectionStatus');
+    if (!statusEl) return;
+    statusEl.textContent = message;
+    statusEl.classList.remove('status-ok', 'status-error');
+    if (tone === 'ok') statusEl.classList.add('status-ok');
+    if (tone === 'error') statusEl.classList.add('status-error');
+}
+
+/**
+ * Returns curated model presets for a provider id.
+ * @param {string} providerId
+ * @returns {Array<{id: string, label: string, description?: string, recommended?: boolean}>}
+ */
+function getPresetsForProvider(providerId) {
+    const provider = POPUP_PROVIDERS[providerId] ? providerId : 'perplexity';
+    const source = (providerPresetsMap && Array.isArray(providerPresetsMap[provider]))
+        ? providerPresetsMap[provider]
+        : POPUP_MODEL_PRESETS[provider];
+    return Array.isArray(source) ? source : [];
+}
+
+/**
+ * Renders clickable curated model preset chips for the selected provider.
+ * @param {string} providerId
+ * @returns {void}
+ */
+function renderModelPresets(providerId) {
+    const container = document.getElementById('modelPresets');
+    if (!container || typeof document.createElement !== 'function') return;
+
+    const provider = POPUP_PROVIDERS[providerId] ? providerId : 'perplexity';
+    const meta = POPUP_PROVIDERS[provider];
+    const presets = getPresetsForProvider(provider);
+    const modelInput = document.getElementById('providerModel');
+    const currentModel = typeof modelInput?.value === 'string' ? modelInput.value.trim() : '';
+
+    container.textContent = '';
+
+    for (const preset of presets) {
+        if (!preset || typeof preset.id !== 'string') continue;
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'model-preset-chip';
+        chip.textContent = preset.label || preset.id;
+        const isSelected = currentModel
+            ? currentModel === preset.id
+            : Boolean(preset.id === meta.defaultModel || preset.recommended);
+        chip.setAttribute('aria-pressed', String(isSelected));
+        if (preset.description) {
+            chip.title = `${preset.id} — ${preset.description}`;
+        }
+        chip.addEventListener('click', () => {
+            if (modelInput) {
+                modelInput.value = preset.id;
+            }
+            renderModelPresets(provider);
+        });
+        container.appendChild(chip);
+    }
+}
+
+/**
+ * Tests the currently entered or stored provider connection through background.js.
+ * @returns {Promise<void>}
+ */
+async function testProviderConnection() {
+    if (isTestingConnection) return;
+
+    const testBtn = document.getElementById('testConnectionBtn');
+    const providerSelect = document.getElementById('aiProvider');
+    const apiKeyInput = document.getElementById('apiKey');
+    const baseUrlInput = document.getElementById('providerBaseURL');
+    const modelInput = document.getElementById('providerModel');
+
+    const provider = typeof providerSelect?.value === 'string' && providerSelect.value
+        ? providerSelect.value
+        : activeProviderId;
+    const providerName = POPUP_PROVIDERS[provider]?.name || 'Provider';
+    const apiKey = typeof apiKeyInput?.value === 'string' ? apiKeyInput.value.trim() : '';
+    const baseURL = typeof baseUrlInput?.value === 'string' ? baseUrlInput.value.trim() : '';
+    const model = typeof modelInput?.value === 'string' ? modelInput.value.trim() : '';
+
+    const request = { action: 'testProviderConnection', provider, baseURL, model };
+    if (apiKey) {
+        request.apiKey = apiKey;
+    }
+
+    isTestingConnection = true;
+    if (testBtn) {
+        testBtn.disabled = true;
+        testBtn.textContent = 'Testing...';
+    }
+    setConnectionStatus(`Checking ${providerName} connection...`, '');
+
+    try {
+        const response = await browser.runtime.sendMessage(request);
+        if (!response || !response.ok) {
+            const errorMsg = response?.error || `Could not connect to ${providerName}`;
+            setConnectionStatus(errorMsg, 'error');
+            return;
+        }
+        const modelSuffix = response.model ? ` (${response.model})` : '';
+        const latencySuffix = typeof response.latencyMs === 'number' ? ` in ${response.latencyMs}ms` : '';
+        setConnectionStatus(`Connected to ${providerName}${modelSuffix}${latencySuffix}`, 'ok');
+    } catch (error) {
+        setConnectionStatus(error?.message || `Could not connect to ${providerName}`, 'error');
+    } finally {
+        isTestingConnection = false;
+        if (testBtn) {
+            testBtn.disabled = false;
+            testBtn.textContent = 'Test Connection';
+        }
+    }
 }
 
 function updateProviderUI(providerId, hydrateFromCache = false) {
@@ -719,7 +1178,10 @@ function updateProviderUI(providerId, hydrateFromCache = false) {
         if (modelInput) {
             modelInput.value = typeof cached.model === 'string' ? cached.model : '';
         }
+        setConnectionStatus('', '');
     }
+
+    renderModelPresets(provider);
 }
 
 /**
@@ -735,8 +1197,11 @@ async function loadAPIKey() {
                 cachedProviderConfigs = configResp.providerConfigs && typeof configResp.providerConfigs === 'object'
                     ? configResp.providerConfigs
                     : {};
-                providerSelect.value = POPUP_PROVIDERS[configResp.provider] ? configResp.provider : 'perplexity';
-                updateProviderUI(providerSelect.value, false);
+                if (configResp.presets && typeof configResp.presets === 'object') {
+                    providerPresetsMap = configResp.presets;
+                }
+                const resolvedProvider = POPUP_PROVIDERS[configResp.provider] ? configResp.provider : 'perplexity';
+                providerSelect.value = resolvedProvider;
                 if (typeof configResp.apiKey === 'string' && configResp.apiKey.trim()) {
                     document.getElementById('apiKey').value = configResp.apiKey.trim();
                 }
@@ -748,6 +1213,8 @@ async function loadAPIKey() {
                 if (modelInput && typeof configResp.model === 'string') {
                     modelInput.value = configResp.model;
                 }
+                updateProviderUI(resolvedProvider, false);
+                updateActiveProviderBadge(resolvedProvider, configResp.model || '');
                 return;
             }
         }
@@ -796,6 +1263,7 @@ async function saveAPIKey() {
 
         apiKeyInput.value = apiKey;
         cachedProviderConfigs[provider] = { apiKey, baseURL, model };
+        updateActiveProviderBadge(provider, model);
         showSettingsProblem('');
 
         const saveBtn = document.getElementById('saveApiKey');
