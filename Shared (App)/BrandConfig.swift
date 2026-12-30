@@ -12,6 +12,7 @@ struct BrandConfig {
     static let appNameShort = "Nova Wave"
     static let tagline = "AI-Powered Safari Extension"
     static let subtitle = "Smart search for Safari"
+    static let accessibilityDescription = "\(appName) — \(tagline)"
 
     // For potential variations during review process
     struct Alternatives {

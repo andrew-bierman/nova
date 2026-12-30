@@ -22,6 +22,13 @@ struct AppConfig {
         let privacyPolicy = "https://biermancollective.com/privacy-policy"
         let website = "https://biermancollective.com"
         let apiKeySignup = "https://www.perplexity.ai/settings/api"
+        let providerSignupURLs: [String: String] = [
+            "perplexity": "https://www.perplexity.ai/settings/api",
+            "openai": "https://platform.openai.com/api-keys",
+            "anthropic": "https://console.anthropic.com/settings/keys",
+            "google": "https://aistudio.google.com/apikey",
+            "openrouter": "https://openrouter.ai/keys"
+        ]
     }
     
     struct AppStore {
@@ -30,29 +37,36 @@ struct AppConfig {
         let keywords = "safari, extension, ai, search, perplexity, openai, anthropic, gemini, openrouter, productivity, browser"
         let title = BrandConfig.appName
         let subtitle = BrandConfig.subtitle
+        let supportedProviders = [
+            "Perplexity",
+            "OpenAI",
+            "Anthropic",
+            "Google Gemini",
+            "OpenRouter",
+            "Custom (OpenAI-compatible)"
+        ]
         let description = """
-        Nova brings AI-powered search directly to Safari with a beautiful, native experience.
+        Nova brings multi-provider AI-powered search directly to Safari with a fast, native experience.
 
         Key Features:
-        • Smart AI search using advanced language models
-        • Beautiful new tab page with instant search
-        • Quick access to favorites and collections
-        • Three search modes: Smart, AI, and Web
-        • Privacy-focused - your data stays on device
-        • Native macOS app with full system integration
+        • Bring your own API key across Perplexity, OpenAI, Anthropic, Google Gemini, OpenRouter, or custom OpenAI-compatible endpoints
+        • Clean new tab page with instant Smart, AI, and Web search modes
+        • Toolbar page summarizer and Q&A with persistent saved summaries
+        • Favorites and collections with Undo support
+        • Privacy-first architecture — credentials stay on device in Keychain/session storage
+        • Native macOS app with full Safari extension status integration
 
-        Nova seamlessly integrates with Safari to enhance your browsing experience with intelligent search capabilities. Whether you need quick answers, in-depth research, or simple web navigation, Nova adapts to your needs.
+        Nova seamlessly integrates with Safari to enhance your browsing experience with intelligent search capabilities. Whether you need quick answers, page summaries, in-depth research, or simple web navigation, Nova adapts to your needs.
 
-        Perfect for students, researchers, professionals, and anyone who wants a smarter way to search the web.
+        Perfect for students, researchers, professionals, and anyone who wants a smarter, privacy-respecting way to search the web.
         """
         let whatsNew = """
-        • Initial release
-        • AI-powered search
-        • Beautiful new tab experience
-        • Favorites and collections
-        • Privacy-focused design
+        • Multi-provider AI support (Perplexity, OpenAI, Anthropic, Google Gemini, OpenRouter, and custom OpenAI-compatible endpoints)
+        • Toolbar page summarization and saved summaries with Undo
+        • Collections, favorites, and keyboard-first new tab experience
+        • Live Safari extension status checks and privacy-first controls
         """
-        let promotionalText = "Transform Safari with AI-powered search"
+        let promotionalText = "Multi-provider AI search and page summaries for Safari"
     }
     
     struct Instructions {

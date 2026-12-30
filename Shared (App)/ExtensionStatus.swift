@@ -51,9 +51,15 @@ final class ExtensionStatus: ObservableObject {
             case .unknown: return "Safari didn't say whether Nova is on. To check, follow these steps:"
             }
         }
+
+        var accessibilityAnnouncement: String {
+            "\(title). \(advice)"
+        }
     }
 
     @Published private(set) var state = State.unknown
+    @Published private(set) var isRefreshing = false
+    @Published private(set) var lastCheckedAt: Date?
 
     private let isEnabled: () async -> Bool?
     private var activation: AnyCancellable?
@@ -72,6 +78,11 @@ final class ExtensionStatus: ObservableObject {
     }
 
     func refresh() async {
+        isRefreshing = true
+        defer {
+            isRefreshing = false
+            lastCheckedAt = Date()
+        }
         switch await isEnabled() {
         case true?: state = .enabled
         case false?: state = .disabled

@@ -137,6 +137,46 @@ enum KeychainHelper {
         }
     }
 
+    /// Checks whether a Keychain entry exists for `key` without decoding its secret payload.
+    static func exists(
+        forKey key: String,
+        service: String = defaultService,
+        accessGroup: String? = defaultAccessGroup
+    ) -> Bool {
+        var query = baseQuery(forKey: key, service: service, accessGroup: accessGroup)
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        return status == errSecSuccess
+    }
+
+    /// Returns the subset of `keys` currently present in the Keychain.
+    static func existingKeys(
+        in keys: [String],
+        service: String = defaultService,
+        accessGroup: String? = defaultAccessGroup
+    ) -> Set<String> {
+        var present = Set<String>()
+        for key in keys where exists(forKey: key, service: service, accessGroup: accessGroup) {
+            present.insert(key)
+        }
+        return present
+    }
+
+    /// Deletes each key in `keys`, returning a status map keyed by each requested key.
+    @discardableResult
+    static func deleteBatch(
+        _ keys: [String],
+        service: String = defaultService,
+        accessGroup: String? = defaultAccessGroup
+    ) -> [String: OSStatus] {
+        var statuses: [String: OSStatus] = [:]
+        statuses.reserveCapacity(keys.count)
+        for key in keys {
+            statuses[key] = delete(key, service: service, accessGroup: accessGroup)
+        }
+        return statuses
+    }
+
     // MARK: - Private Helpers
 
     private static func baseQuery(

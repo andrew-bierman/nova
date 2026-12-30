@@ -1,39 +1,30 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
-
-    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Nova</title>
     <link rel="stylesheet" href="../Style.css">
     <script src="../Script.js" defer></script>
-    <style>
-        body {
-            background: linear-gradient(135deg, rgba(255,255,255,0.95) 0%, rgba(240,240,245,0.95) 100%);
-        }
-        @media (prefers-color-scheme: dark) {
-            body {
-                background: linear-gradient(135deg, rgba(28,28,30,0.98) 0%, rgba(44,44,46,0.98) 100%);
-            }
-        }
-        .nova-icon {
-            animation: float 3s ease-in-out infinite;
-        }
-        @keyframes float {
-            0%, 100% { transform: translateY(0); }
-            50% { transform: translateY(-10px); }
-        }
-    </style>
 </head>
 <body>
-    <img src="../Icon.png" width="128" height="128" alt="Nova Icon" class="nova-icon">
-    <h1 style="font-size: 32px; margin: 20px 0 10px; font-weight: 600;">Nova</h1>
-    <p style="color: #666; margin-bottom: 30px;">AI-powered search for Safari</p>
-    <p class="platform-ios">You can turn on Nova's Safari extension in Settings.</p>
-    <p class="platform-mac state-unknown">You can turn on Nova's extension in Safari Extensions preferences.</p>
-    <p class="platform-mac state-on">Nova's extension is currently on. You can turn it off in Safari Extensions preferences.</p>
-    <p class="platform-mac state-off">Nova's extension is currently off. You can turn it on in Safari Extensions preferences.</p>
-    <button class="platform-mac open-preferences">Quit and Open Safari Extensions Preferences…</button>
+    <main class="host-card">
+        <img src="../Icon.png" width="128" height="128" alt="Nova Icon" class="nova-icon">
+        <h1 class="host-title">Nova</h1>
+        <p class="host-tagline">AI-powered search for Safari</p>
+
+        <div class="status-region" role="status" aria-live="polite" aria-atomic="true">
+            <p class="platform-ios">You can turn on Nova's Safari extension in Settings.</p>
+            <p class="platform-mac state-unknown">You can turn on Nova's extension in Safari Extensions preferences.</p>
+            <p class="platform-mac state-on">Nova's extension is currently on. You can turn it off in Safari Extensions preferences.</p>
+            <p class="platform-mac state-off">Nova's extension is currently off. You can turn it on in Safari Extensions preferences.</p>
+        </div>
+
+        <div class="host-actions platform-mac">
+            <button type="button" class="open-preferences">Quit and Open Safari Extensions Preferences…</button>
+            <button type="button" class="secondary-action refresh-status">Refresh Status</button>
+        </div>
+    </main>
 </body>
 </html>
