@@ -92,6 +92,95 @@ describe('LRUCache / createLRUCache', () => {
         assert.equal(cache.stats().evictions, 1);
     });
 
+    it('preserves __proto__ as data, sparse holes, and extra array properties when cloning', () => {
+        const cache = createLRUCache({ maxEntries: 5, ttlMs: 10_000, now: () => 1000 });
+
+        const withProto = JSON.parse('{"__proto__":{"polluted":"yes"},"answer":"x"}');
+        cache.set('proto', withProto);
+        const protoClone = cache.get('proto');
+        assert.equal(Object.getPrototypeOf(protoClone), Object.prototype);
+        assert.equal(Object.prototype.hasOwnProperty.call(protoClone, '__proto__'), true);
+        assert.deepEqual(protoClone.__proto__, { polluted: 'yes' });
+        assert.equal({}.polluted, undefined);
+
+        const sparse = [1, , 3];
+        sparse.extra = 'kept';
+        cache.set('sparse', sparse);
+        const sparseClone = cache.get('sparse');
+        assert.equal(sparseClone.length, 3);
+        assert.equal(1 in sparseClone, false);
+        assert.equal(sparseClone[0], 1);
+        assert.equal(sparseClone[2], 3);
+        assert.equal(sparseClone.extra, 'kept');
+    });
+
+    it('preserves an own __proto__ data property on arrays without changing the prototype', () => {
+        const cache = createLRUCache({ maxEntries: 5, ttlMs: 10_000, now: () => 1000 });
+        const arr = [1, 2, 3];
+        Object.defineProperty(arr, '__proto__', {
+            value: { polluted: 'yes' }, enumerable: true, writable: true, configurable: true
+        });
+        cache.set('arr', arr);
+        const clone = cache.get('arr');
+        assert.equal(Object.getPrototypeOf(clone), Array.prototype);
+        assert.equal(Object.prototype.hasOwnProperty.call(clone, '__proto__'), true);
+        assert.deepEqual(clone.__proto__, { polluted: 'yes' });
+        assert.deepEqual([...clone], [1, 2, 3]);
+        assert.equal({}.polluted, undefined);
+        // The stored entry itself (seen by invalidateWhere) must keep Array.prototype.
+        const seen = [];
+        cache.invalidateWhere((_key, value) => { seen.push(value); return true; });
+        assert.equal(Object.getPrototypeOf(seen[0]), Array.prototype);
+        assert.equal(Object.prototype.hasOwnProperty.call(seen[0], '__proto__'), true);
+    });
+
+    it('keeps undefined-valued properties on the fast path without falling back to structuredClone', () => {
+        const cache = createLRUCache({ maxEntries: 5, ttlMs: 10_000, now: () => 1000 });
+        const original = globalThis.structuredClone;
+        let calls = 0;
+        globalThis.structuredClone = (...args) => { calls += 1; return original(...args); };
+        try {
+            cache.set('undef', { a: 1, b: undefined, c: { d: undefined, e: 2 } });
+            const clone = cache.get('undef');
+            assert.equal(calls, 0);
+            assert.equal(Object.prototype.hasOwnProperty.call(clone, 'b'), true);
+            assert.equal(clone.b, undefined);
+            assert.equal(clone.c.d, undefined);
+            assert.equal(clone.c.e, 2);
+            assert.equal(clone.a, 1);
+        } finally {
+            globalThis.structuredClone = original;
+        }
+    });
+
+    it('preserves shared references and cycles like structuredClone', () => {
+        const cache = createLRUCache({ maxEntries: 5, ttlMs: 10_000, now: () => 1000 });
+        const shared = { inner: 1 };
+        cache.set('shared', { x: shared, y: shared });
+        const clone = cache.get('shared');
+        assert.equal(clone.x, clone.y);
+        assert.notEqual(clone.x, shared);
+        assert.equal(clone.x.inner, 1);
+
+        const cyclic = { name: 'root' };
+        cyclic.self = cyclic;
+        cache.set('cyclic', cyclic);
+        const cyclicClone = cache.get('cyclic');
+        assert.equal(cyclicClone.self, cyclicClone);
+        assert.notEqual(cyclicClone, cyclic);
+    });
+
+    it('falls back to a shallow copy for values containing functions, as structuredClone throws', () => {
+        const cache = createLRUCache({ maxEntries: 5, ttlMs: 10_000, now: () => 1000 });
+        const inner = { deep: true };
+        const fn = () => 42;
+        cache.set('fn', { inner, fn });
+        const clone = cache.get('fn');
+        assert.equal(clone.fn, fn);
+        // Origin fallback was `{ ...value }`: nested objects are shared, not deep-copied.
+        assert.equal(clone.inner, inner);
+    });
+
     it('expires entries after TTL and supports invalidateWhere/clear', () => {
         let nowMs = 5000;
         const cache = createLRUCache({ maxEntries: 5, ttlMs: 1000, now: () => nowMs });

@@ -483,8 +483,23 @@ describe('NovaStorage', () => {
         assert.equal((await storage.addFavorite({ title: 'B', url: 'https://b.example' })).at(-1).title, 'B');
     });
 
-    it('extractDomain strips www. and falls back on invalid URLs', () => {
+    it('orders equal-visit sites by most recent lastVisit first', async () => {
+        store.frequentlyVisited = [
+            { url: 'https://older.example/', title: 'older', visits: 1, lastVisit: '2023-01-01T00:00:00.000Z' },
+            { url: 'https://newer.example/', title: 'newer', visits: 1, lastVisit: '2024-01-01T00:00:00.000Z' }
+        ];
+        await storage.trackVisit('https://fresh.example/');
+        const urls = (await storage.getFrequentlyVisited()).map(v => v.url);
+        assert.deepEqual(urls, [
+            'https://fresh.example/',
+            'https://newer.example/',
+            'https://older.example/'
+        ]);
+    });
+
+    it('extractDomain strips leading www. only and falls back on invalid URLs', () => {
         assert.equal(storage.extractDomain('https://www.apple.com/safari/'), 'apple.com');
+        assert.equal(storage.extractDomain('https://mywww.example.com/path'), 'mywww.example.com');
         assert.equal(storage.extractDomain('https://docs.swift.org/guide'), 'docs.swift.org');
         assert.equal(storage.extractDomain('not-a-url'), 'not-a-url');
     });

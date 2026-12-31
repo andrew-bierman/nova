@@ -223,6 +223,15 @@ describe('NovaApp (newtab.js)', () => {
         return app;
     }
 
+    it('extractDomain strips a leading www. only, matching nova-shared', () => {
+        const app = createBareApp();
+        assert.equal(app.extractDomain('https://www.apple.com/safari/'), 'apple.com');
+        assert.equal(app.extractDomain('https://mywww.example.com/path'), 'mywww.example.com');
+        assert.equal(app.extractDomain('https://foo.www.bar.com/'), 'foo.www.bar.com');
+        assert.equal(app.extractDomain('https://docs.swift.org/guide'), 'docs.swift.org');
+        assert.equal(app.extractDomain('not-a-url'), 'not-a-url');
+    });
+
     it('escapes HTML and attribute payloads in renderFavorites, renderFrequentlyVisited, and renderCollections', () => {
         const app = createBareApp();
         app.favorites = [{

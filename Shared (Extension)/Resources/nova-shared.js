@@ -44,21 +44,124 @@ export const HOST_ENDINGS = new Set(`
 /** Real endings that are far more often file names, so a bare host needs a path as well. */
 const FILE_LIKE_ENDINGS = new Set(['md', 'py', 'rs', 'sh']);
 
+const WHITESPACE_RE = /\s/;
+const LAST_WORD_RE = /\S+$/;
+const HTTP_SCHEME_RE = /^https?:\/\//i;
+const ADDRESS_PARTS_RE = /^([^/?#:@\\]+)(?::(\d{1,5}))?([/?#].*)?$/;
+const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const WWW_ENDING_RE = /^[a-z]{2,}$/;
+const LOOKUP_PREFIX_RE = /^(?:https?:\/\/|www\.|localhost|\d{1,3}(?:\.\d{1,3}){3})/;
+const EMAIL_RE = /^\S*@\S+\.\S+$/;
+const NAV_PHRASE_RE = /^(?:go to|navigate to|open|visit|browse to)\b/;
+const SEARCH_OPERATOR_RE = /\b(?:site|filetype|inurl|intitle):|".*"/;
+const QUESTION_PATTERN_RE = /^(?:what|when|where|who|why|how|is|are|can|could|should|would|will|do|does|did)\b|\?$|\b(?:explain|describe|tell me|help|guide|tutorial|definition|meaning)\b/;
+const TRAILING_SLASHES_RE = /\/+$/;
+const RETRY_AFTER_NUMBER_RE = /^-?\d+(?:\.\d+)?$/;
+
+const DEFAULT_COMMON_SITES = Object.freeze({
+    // Search engines
+    'google': 'https://www.google.com',
+    'bing': 'https://www.bing.com',
+    'duckduckgo': 'https://duckduckgo.com',
+    'ddg': 'https://duckduckgo.com',
+
+    // Social media
+    'facebook': 'https://www.facebook.com',
+    'fb': 'https://www.facebook.com',
+    'twitter': 'https://twitter.com',
+    'x': 'https://x.com',
+    'instagram': 'https://www.instagram.com',
+    'ig': 'https://www.instagram.com',
+    'linkedin': 'https://www.linkedin.com',
+    'reddit': 'https://www.reddit.com',
+    'youtube': 'https://www.youtube.com',
+    'yt': 'https://www.youtube.com',
+    'tiktok': 'https://www.tiktok.com',
+
+    // Developer
+    'github': 'https://github.com',
+    'gh': 'https://github.com',
+    'gitlab': 'https://gitlab.com',
+    'stackoverflow': 'https://stackoverflow.com',
+    'so': 'https://stackoverflow.com',
+    'npm': 'https://www.npmjs.com',
+    'mdn': 'https://developer.mozilla.org',
+
+    // Productivity
+    'gmail': 'https://mail.google.com',
+    'drive': 'https://drive.google.com',
+    'notion': 'https://www.notion.so',
+    'slack': 'https://slack.com',
+    'figma': 'https://www.figma.com',
+
+    // Shopping
+    'amazon': 'https://www.amazon.com',
+    'ebay': 'https://www.ebay.com',
+    'etsy': 'https://www.etsy.com',
+
+    // News
+    'cnn': 'https://www.cnn.com',
+    'bbc': 'https://www.bbc.com',
+    'nytimes': 'https://www.nytimes.com',
+    'nyt': 'https://www.nytimes.com',
+
+    // AI/Tech
+    'openai': 'https://openai.com',
+    'chatgpt': 'https://chat.openai.com',
+    'perplexity': 'https://www.perplexity.ai',
+    'anthropic': 'https://www.anthropic.com',
+    'claude': 'https://claude.ai',
+
+    // Entertainment
+    'netflix': 'https://www.netflix.com',
+    'spotify': 'https://www.spotify.com',
+    'twitch': 'https://www.twitch.tv',
+
+    // Apple
+    'apple': 'https://www.apple.com',
+    'icloud': 'https://www.icloud.com',
+    'appstore': 'https://apps.apple.com'
+});
+
 function isIPv4(host) {
-    const octets = host.split('.');
-    return octets.length === 4 && octets.every(octet => /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255);
+    const len = host.length;
+    if (len < 7 || len > 15) return false;
+    let dots = 0;
+    let start = 0;
+    for (let i = 0; i <= len; i += 1) {
+        if (i === len || host.charCodeAt(i) === 46) {
+            const segLen = i - start;
+            if (segLen === 0 || segLen > 3) return false;
+            if (segLen > 1 && host.charCodeAt(start) === 48) return false;
+            let val = 0;
+            for (let j = start; j < i; j += 1) {
+                const digit = host.charCodeAt(j) - 48;
+                if (digit < 0 || digit > 9) return false;
+                val = val * 10 + digit;
+            }
+            if (val > 255) return false;
+            if (i < len) {
+                dots += 1;
+                if (dots > 3) return false;
+            }
+            start = i + 1;
+        }
+    }
+    return dots === 3;
 }
 
 function isNamedHost(host, hasPath) {
+    if (!host.includes('.')) return false;
     const labels = host.toLowerCase().split('.');
-    if (labels.length < 2 || !labels.every(label => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label))) {
-        return false;
+    if (labels.length < 2) return false;
+    for (let i = 0; i < labels.length; i += 1) {
+        if (!HOST_LABEL_RE.test(labels[i])) return false;
     }
-    const ending = labels.at(-1);
+    const ending = labels[labels.length - 1];
     return HOST_ENDINGS.has(ending)
         || ending.startsWith('xn--')
         || (FILE_LIKE_ENDINGS.has(ending) && hasPath)
-        || (labels[0] === 'www' && labels.length > 2 && /^[a-z]{2,}$/.test(ending));
+        || (labels[0] === 'www' && labels.length > 2 && WWW_ENDING_RE.test(ending));
 }
 
 /**
@@ -69,90 +172,32 @@ function isNamedHost(host, hasPath) {
  */
 export function addressURL(input, mode = 'smart') {
     const text = input.trim();
-    if (!text || /\s/.test(text)) return null;
+    if (!text || WHITESPACE_RE.test(text)) return null;
 
-    const scheme = text.match(/^https?:\/\//i)?.[0];
-    if (scheme) {
+    const schemeMatch = HTTP_SCHEME_RE.exec(text);
+    if (schemeMatch) {
+        const scheme = schemeMatch[0];
         const url = scheme.toLowerCase() + text.slice(scheme.length);
         return isSafeHttpUrl(url) ? url : null;
     }
     if (mode !== 'smart') return null;
 
-    const [, host, port, rest] = text.match(/^([^/?#:@\\]+)(?::(\d{1,5}))?([/?#].*)?$/) ?? [];
-    if (!host || Number(port ?? 0) > 65535) return null;
+    const parts = ADDRESS_PARTS_RE.exec(text);
+    if (!parts) return null;
+    const host = parts[1];
+    const port = parts[2];
+    const rest = parts[3];
+    if (!host || (port !== undefined && Number(port) > 65535)) return null;
 
     if (host.toLowerCase() === 'localhost' || isIPv4(host)) return `http://${text}`;
-    return isNamedHost(host, Boolean(rest?.startsWith('/'))) ? `https://${text}` : null;
+    return isNamedHost(host, Boolean(rest && rest.charCodeAt(0) === 47)) ? `https://${text}` : null;
 }
 
 /** @class NovaSearch - Handles search logic and routing */
 export class NovaSearch {
     constructor() {
         /** @type {Object.<string, string>} Map of site shortcuts to URLs */
-        this.commonSites = {
-            // Search engines
-            'google': 'https://www.google.com',
-            'bing': 'https://www.bing.com',
-            'duckduckgo': 'https://duckduckgo.com',
-            'ddg': 'https://duckduckgo.com',
-            
-            // Social media
-            'facebook': 'https://www.facebook.com',
-            'fb': 'https://www.facebook.com',
-            'twitter': 'https://twitter.com',
-            'x': 'https://x.com',
-            'instagram': 'https://www.instagram.com',
-            'ig': 'https://www.instagram.com',
-            'linkedin': 'https://www.linkedin.com',
-            'reddit': 'https://www.reddit.com',
-            'youtube': 'https://www.youtube.com',
-            'yt': 'https://www.youtube.com',
-            'tiktok': 'https://www.tiktok.com',
-            
-            // Developer
-            'github': 'https://github.com',
-            'gh': 'https://github.com',
-            'gitlab': 'https://gitlab.com',
-            'stackoverflow': 'https://stackoverflow.com',
-            'so': 'https://stackoverflow.com',
-            'npm': 'https://www.npmjs.com',
-            'mdn': 'https://developer.mozilla.org',
-            
-            // Productivity
-            'gmail': 'https://mail.google.com',
-            'drive': 'https://drive.google.com',
-            'notion': 'https://www.notion.so',
-            'slack': 'https://slack.com',
-            'figma': 'https://www.figma.com',
-            
-            // Shopping
-            'amazon': 'https://www.amazon.com',
-            'ebay': 'https://www.ebay.com',
-            'etsy': 'https://www.etsy.com',
-            
-            // News
-            'cnn': 'https://www.cnn.com',
-            'bbc': 'https://www.bbc.com',
-            'nytimes': 'https://www.nytimes.com',
-            'nyt': 'https://www.nytimes.com',
-            
-            // AI/Tech
-            'openai': 'https://openai.com',
-            'chatgpt': 'https://chat.openai.com',
-            'perplexity': 'https://www.perplexity.ai',
-            'anthropic': 'https://www.anthropic.com',
-            'claude': 'https://claude.ai',
-            
-            // Entertainment
-            'netflix': 'https://www.netflix.com',
-            'spotify': 'https://www.spotify.com',
-            'twitch': 'https://www.twitch.tv',
-            
-            // Apple
-            'apple': 'https://www.apple.com',
-            'icloud': 'https://www.icloud.com',
-            'appstore': 'https://apps.apple.com'
-        };
+        this.commonSites = { ...DEFAULT_COMMON_SITES };
     }
 
     /**
@@ -165,59 +210,43 @@ export class NovaSearch {
         if (addressURL(query, mode)) return 'direct';
         if (mode === 'web') return 'web';
         if (mode === 'ai') return 'ai';
-        
+
         const trimmedQuery = query.trim().toLowerCase();
-        
+
         // Check if it's a known site shortcut
         if (Object.prototype.hasOwnProperty.call(this.commonSites, trimmedQuery)) {
             return 'direct';
         }
-        
+
+        const hasWhitespace = WHITESPACE_RE.test(trimmedQuery);
+
         // Words around an address, an email address or a URL we do not open are a lookup
-        if (/^(https?:\/\/|www\.|localhost|\d{1,3}(\.\d{1,3}){3})/.test(trimmedQuery)
-            || /^\S*@\S+\.\S+$/.test(trimmedQuery)
-            || (!trimmedQuery.endsWith('?') && addressURL(trimmedQuery.split(/\s+/).at(-1)))) {
+        if (LOOKUP_PREFIX_RE.test(trimmedQuery)
+            || EMAIL_RE.test(trimmedQuery)
+            || (hasWhitespace && !trimmedQuery.endsWith('?') && addressURL(LAST_WORD_RE.exec(trimmedQuery)[0]))) {
             return 'web';
         }
-        
+
         // Navigation commands
-        const navigationPhrases = [
-            /^(go to|navigate to|open|visit|browse to)\b/i
-        ];
-        
-        if (navigationPhrases.some(pattern => pattern.test(trimmedQuery))) {
+        if (NAV_PHRASE_RE.test(trimmedQuery)) {
             return 'web';
         }
-        
+
         // Check for search operators (indicates web search intent)
-        const searchOperators = [
-            /\bsite:/i,
-            /\bfiletype:/i,
-            /\binurl:/i,
-            /\bintitle:/i,
-            /".*"/  // Quoted search
-        ];
-        
-        if (searchOperators.some(pattern => pattern.test(trimmedQuery))) {
+        if (SEARCH_OPERATOR_RE.test(trimmedQuery)) {
             return 'web';
         }
-        
+
         // Question patterns - use AI
-        const questionPatterns = [
-            /^(what|when|where|who|why|how|is|are|can|could|should|would|will|do|does|did)\b/i,
-            /\?$/,  // Ends with question mark
-            /\b(explain|describe|tell me|help|guide|tutorial|definition|meaning)\b/i
-        ];
-        
-        if (questionPatterns.some(pattern => pattern.test(trimmedQuery))) {
+        if (QUESTION_PATTERN_RE.test(trimmedQuery)) {
             return 'ai';
         }
-        
+
         // One word that is not an address, such as Node.js, is likely a web search
-        if (!/\s/.test(trimmedQuery)) {
+        if (!hasWhitespace) {
             return 'web';
         }
-        
+
         // Default to AI for complex queries
         return 'ai';
     }
@@ -230,25 +259,26 @@ export class NovaSearch {
      */
     async performSearch(query, mode = 'smart') {
         const searchType = this.determineSearchType(query, mode);
-        
+        const trimmed = query.trim();
+
         switch (searchType) {
             case 'direct':
                 return {
                     type: 'navigate',
-                    url: addressURL(query, mode) ?? this.commonSites[query.trim().toLowerCase()]
+                    url: addressURL(trimmed, mode) ?? this.commonSites[trimmed.toLowerCase()]
                 };
-                
+
             case 'web':
                 return {
                     type: 'search',
-                    url: `https://www.google.com/search?q=${encodeURIComponent(query.trim())}`
+                    url: `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`
                 };
-                
+
             case 'ai':
-                return { type: 'ai', query: query.trim() };
-                
+                return { type: 'ai', query: trimmed };
+
             default:
-                return { type: 'ai', query: query.trim() };
+                return { type: 'ai', query: trimmed };
         }
     }
 
@@ -265,21 +295,29 @@ export class NovaSearch {
     }
 }
 
+function parseSafeHttpUrl(url) {
+    if (typeof url !== 'string') return null;
+    const trimmed = url.trim();
+    if (trimmed.length < 6) return null;
+    const first = trimmed.charCodeAt(0);
+    if (first !== 104 && first !== 72) return null; // 'h' / 'H'
+    try {
+        const parsed = new URL(trimmed);
+        return Boolean(parsed.hostname) && (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+            ? parsed
+            : null;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Validates that a URL uses an explicit http: or https: scheme with a non-empty hostname.
  * @param {string} url - The URL to validate
  * @returns {boolean} True if safe http/https URL
  */
 export function isSafeHttpUrl(url) {
-    if (typeof url !== 'string') return false;
-    const trimmed = url.trim();
-    if (!trimmed) return false;
-    try {
-        const parsed = new URL(trimmed);
-        return Boolean(parsed.hostname) && (parsed.protocol === 'http:' || parsed.protocol === 'https:');
-    } catch {
-        return false;
-    }
+    return parseSafeHttpUrl(url) !== null;
 }
 
 /**
@@ -289,9 +327,8 @@ export function isSafeHttpUrl(url) {
  * @returns {string} The shareable URL, or an empty string
  */
 function shareableURL(url) {
-    if (!isSafeHttpUrl(url)) return '';
-    const { origin, pathname } = new URL(url);
-    return origin + pathname;
+    const parsed = parseSafeHttpUrl(url);
+    return parsed ? parsed.origin + parsed.pathname : '';
 }
 
 /**
@@ -452,25 +489,31 @@ export function redactSecrets(value, secrets = []) {
     let text = value instanceof Error ? value.message : String(value ?? '');
     if (!text) return '';
 
-    const candidates = new Set();
-    for (const secret of Array.isArray(secrets) ? secrets : []) {
-        if (typeof secret !== 'string') continue;
-        const trimmed = secret.trim();
-        if (!trimmed) continue;
-        candidates.add(secret);
-        candidates.add(trimmed);
-        try {
-            const encoded = encodeURIComponent(trimmed);
-            if (encoded && encoded !== trimmed) candidates.add(encoded);
-        } catch {
-            // Ignore malformed surrogate sequences
+    if (Array.isArray(secrets) && secrets.length > 0) {
+        const candidates = new Set();
+        for (let i = 0; i < secrets.length; i += 1) {
+            const secret = secrets[i];
+            if (typeof secret !== 'string') continue;
+            const trimmed = secret.trim();
+            if (!trimmed) continue;
+            candidates.add(secret);
+            candidates.add(trimmed);
+            try {
+                const encoded = encodeURIComponent(trimmed);
+                if (encoded && encoded !== trimmed) candidates.add(encoded);
+            } catch {
+                // Ignore malformed surrogate sequences
+            }
         }
-    }
 
-    const sorted = [...candidates].sort((a, b) => b.length - a.length);
-    for (const token of sorted) {
-        if (text.includes(token)) {
-            text = text.split(token).join('[REDACTED]');
+        if (candidates.size > 0) {
+            const sorted = [...candidates].sort((a, b) => b.length - a.length);
+            for (let i = 0; i < sorted.length; i += 1) {
+                const token = sorted[i];
+                if (text.includes(token)) {
+                    text = text.split(token).join('[REDACTED]');
+                }
+            }
         }
     }
 
@@ -503,8 +546,63 @@ export function fingerprintSecret(value) {
     ].join('');
 }
 
+// Sentinel for "not a plain value": a legitimate `undefined` property
+// must survive the fast path, so it cannot double as the bail signal.
+const CLONE_BAIL = Symbol('clone-bail');
+
+function clonePlainValue(value, depth, seen) {
+    if (typeof value === 'function') return CLONE_BAIL;
+    if (value === null || typeof value !== 'object') return value;
+    if (seen.has(value)) return seen.get(value);
+    if (depth > 8) return CLONE_BAIL;
+    if (Array.isArray(value)) {
+        const out = [];
+        seen.set(value, out);
+        // Iterate own keys only: preserves sparse holes and extra named
+        // properties, unlike an index loop over `length`.
+        for (const key of Object.keys(value)) {
+            const item = value[key];
+            const cloned = item === null || (typeof item !== 'object' && typeof item !== 'function')
+                ? item
+                : clonePlainValue(item, depth + 1, seen);
+            if (cloned === CLONE_BAIL) return CLONE_BAIL;
+            // Plain assignment would set the prototype for an own __proto__
+            // key instead of storing it as data.
+            if (key === '__proto__') {
+                Object.defineProperty(out, key, { value: cloned, enumerable: true, writable: true, configurable: true });
+            } else {
+                out[key] = cloned;
+            }
+        }
+        out.length = value.length;
+        return out;
+    }
+    if (Object.getPrototypeOf(value) !== Object.prototype) return CLONE_BAIL;
+    const keys = Object.keys(value);
+    const out = {};
+    seen.set(value, out);
+    for (let i = 0; i < keys.length; i += 1) {
+        const key = keys[i];
+        const prop = value[key];
+        const cloned = prop === null || (typeof prop !== 'object' && typeof prop !== 'function')
+            ? prop
+            : clonePlainValue(prop, depth + 1, seen);
+        if (cloned === CLONE_BAIL) return CLONE_BAIL;
+        // Plain assignment would set the prototype for an own __proto__
+        // key instead of storing it as data.
+        if (key === '__proto__') {
+            Object.defineProperty(out, key, { value: cloned, enumerable: true, writable: true, configurable: true });
+        } else {
+            out[key] = cloned;
+        }
+    }
+    return out;
+}
+
 function cloneCacheValue(value) {
     if (value === null || typeof value !== 'object') return value;
+    const fast = clonePlainValue(value, 0, new Map());
+    if (fast !== CLONE_BAIL) return fast;
     if (typeof structuredClone === 'function') {
         try {
             return structuredClone(value);
@@ -900,7 +998,7 @@ export function normalizeProviderConfig(input, { requireApiKey = true } = {}) {
         if (!isSafeHttpUrl(rawBaseURL)) {
             throw new Error(`Invalid base URL for ${meta.name}: must be a valid http(s) URL`);
         }
-        baseURL = rawBaseURL.replace(/\/+$/, '');
+        baseURL = rawBaseURL.replace(TRAILING_SLASHES_RE, '');
     } else if (providerId === 'custom') {
         throw new Error('Base URL is required for custom provider');
     }
@@ -1039,10 +1137,13 @@ export function parseProviderResponse(provider, operation, data) {
         if (!Array.isArray(data?.content)) {
             throw new Error('Invalid API response format');
         }
-        const answer = data.content
-            .filter(part => part?.type === 'text' && typeof part.text === 'string')
-            .map(part => part.text)
-            .join('');
+        let answer = '';
+        for (let i = 0; i < data.content.length; i += 1) {
+            const part = data.content[i];
+            if (part?.type === 'text' && typeof part.text === 'string') {
+                answer += part.text;
+            }
+        }
         if (!answer.trim()) {
             throw new Error('Invalid API response format');
         }
@@ -1055,18 +1156,22 @@ export function parseProviderResponse(provider, operation, data) {
         if (!Array.isArray(parts)) {
             throw new Error('Invalid API response format');
         }
-        const answer = parts
-            .filter(part => typeof part?.text === 'string')
-            .map(part => part.text)
-            .join('');
+        let answer = '';
+        for (let i = 0; i < parts.length; i += 1) {
+            const part = parts[i];
+            // Skip Gemini 2.5 internal thinking blocks so reasoning never leaks into the answer.
+            if (!part?.thought && typeof part?.text === 'string') {
+                answer += part.text;
+            }
+        }
         if (!answer.trim()) {
             throw new Error('Invalid API response format');
         }
         const sources = new Set();
         const chunks = candidate?.groundingMetadata?.groundingChunks;
         if (Array.isArray(chunks)) {
-            for (const chunk of chunks) {
-                const uri = chunk?.web?.uri;
+            for (let i = 0; i < chunks.length; i += 1) {
+                const uri = chunks[i]?.web?.uri;
                 if (isSafeHttpUrl(uri)) {
                     sources.add(uri);
                 }
@@ -1121,7 +1226,7 @@ export function parseRetryAfter(headerValue, nowMs = Date.now()) {
     const trimmed = headerValue.trim();
     if (!trimmed) return null;
 
-    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    if (RETRY_AFTER_NUMBER_RE.test(trimmed)) {
         const seconds = Number(trimmed);
         if (!Number.isFinite(seconds) || seconds < 0) return null;
         return Math.round(seconds * 1000);
@@ -1703,17 +1808,18 @@ export class NovaStorage {
     async trackVisit(url, title) {
         return serialized(async () => {
             const visited = await this.getFrequentlyVisited();
+            const nowIso = new Date().toISOString();
             const existing = visited.find(v => v.url === url);
             if (existing) {
                 existing.visits = (existing.visits || 0) + 1;
-                existing.lastVisit = new Date().toISOString();
+                existing.lastVisit = nowIso;
             } else {
                 visited.unshift({
                     url,
                     title: title || this.extractDomain(url),
                     visits: 1,
-                    firstVisit: new Date().toISOString(),
-                    lastVisit: new Date().toISOString()
+                    firstVisit: nowIso,
+                    lastVisit: nowIso
                 });
             }
 
@@ -1734,8 +1840,8 @@ export class NovaStorage {
      */
     extractDomain(url) {
         try {
-            const u = new URL(url);
-            return u.hostname.replace('www.', '');
+            const { hostname } = new URL(url);
+            return hostname.startsWith('www.') ? hostname.slice(4) : hostname;
         } catch {
             return url;
         }

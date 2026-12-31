@@ -2264,7 +2264,7 @@ export class NovaApp {
     extractDomain(url) {
         try {
             const u = new URL(url);
-            return u.hostname.replace('www.', '');
+            return u.hostname.startsWith('www.') ? u.hostname.slice(4) : u.hostname;
         } catch {
             return url;
         }

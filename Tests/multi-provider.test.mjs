@@ -169,6 +169,45 @@ describe('multi-provider requestAISearch', () => {
         assert.equal(req.headers['x-goog-api-key'], 'AIza-test-key');
     });
 
+    it('skips Gemini 2.5 internal thought parts in non-streaming responses and rejects thought-only replies', async t => {
+        t.mock.method(globalThis, 'fetch', async () =>
+            Response.json({
+                candidates: [{
+                    content: {
+                        parts: [
+                            { text: 'internal chain of thought', thought: true },
+                            { text: 'Visible ' },
+                            { text: 'more hidden reasoning', thought: true },
+                            { text: 'answer' }
+                        ]
+                    }
+                }]
+            })
+        );
+
+        const result = await requestAISearch('What is WebGPU?', {
+            provider: 'google',
+            apiKey: 'AIza-test-key'
+        });
+        assert.deepEqual(result, { answer: 'Visible answer', sources: [] });
+
+        t.mock.restoreAll();
+        t.mock.method(globalThis, 'fetch', async () =>
+            Response.json({
+                candidates: [{
+                    content: {
+                        parts: [{ text: 'only thinking, no reply', thought: true }]
+                    }
+                }]
+            })
+        );
+
+        await assert.rejects(
+            requestAISearch('What is WebGPU?', { provider: 'google', apiKey: 'AIza-test-key' }),
+            /Invalid API response format/
+        );
+    });
+
     it('sends OpenRouter requests with X-Title header and filters citations', async t => {
         const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
             Response.json({
