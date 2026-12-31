@@ -546,36 +546,48 @@ export function fingerprintSecret(value) {
     ].join('');
 }
 
-function clonePlainValue(value, depth) {
+// Sentinel for "not a plain value": a legitimate `undefined` property
+// must survive the fast path, so it cannot double as the bail signal.
+const CLONE_BAIL = Symbol('clone-bail');
+
+function clonePlainValue(value, depth, seen) {
+    if (typeof value === 'function') return CLONE_BAIL;
     if (value === null || typeof value !== 'object') return value;
-    if (depth > 8) return undefined;
+    if (seen.has(value)) return seen.get(value);
+    if (depth > 8) return CLONE_BAIL;
     if (Array.isArray(value)) {
         const out = [];
+        seen.set(value, out);
         // Iterate own keys only: preserves sparse holes and extra named
         // properties, unlike an index loop over `length`.
         for (const key of Object.keys(value)) {
             const item = value[key];
-            if (item === null || typeof item !== 'object') {
-                out[key] = item;
+            const cloned = item === null || (typeof item !== 'object' && typeof item !== 'function')
+                ? item
+                : clonePlainValue(item, depth + 1, seen);
+            if (cloned === CLONE_BAIL) return CLONE_BAIL;
+            // Plain assignment would set the prototype for an own __proto__
+            // key instead of storing it as data.
+            if (key === '__proto__') {
+                Object.defineProperty(out, key, { value: cloned, enumerable: true, writable: true, configurable: true });
             } else {
-                const cloned = clonePlainValue(item, depth + 1);
-                if (cloned === undefined) return undefined;
                 out[key] = cloned;
             }
         }
         out.length = value.length;
         return out;
     }
-    if (Object.getPrototypeOf(value) !== Object.prototype) return undefined;
+    if (Object.getPrototypeOf(value) !== Object.prototype) return CLONE_BAIL;
     const keys = Object.keys(value);
     const out = {};
+    seen.set(value, out);
     for (let i = 0; i < keys.length; i += 1) {
         const key = keys[i];
         const prop = value[key];
-        const cloned = prop === null || typeof prop !== 'object'
+        const cloned = prop === null || (typeof prop !== 'object' && typeof prop !== 'function')
             ? prop
-            : clonePlainValue(prop, depth + 1);
-        if (cloned === undefined) return undefined;
+            : clonePlainValue(prop, depth + 1, seen);
+        if (cloned === CLONE_BAIL) return CLONE_BAIL;
         // Plain assignment would set the prototype for an own __proto__
         // key instead of storing it as data.
         if (key === '__proto__') {
@@ -589,8 +601,8 @@ function clonePlainValue(value, depth) {
 
 function cloneCacheValue(value) {
     if (value === null || typeof value !== 'object') return value;
-    const fast = clonePlainValue(value, 0);
-    if (fast !== undefined) return fast;
+    const fast = clonePlainValue(value, 0, new Map());
+    if (fast !== CLONE_BAIL) return fast;
     if (typeof structuredClone === 'function') {
         try {
             return structuredClone(value);
