@@ -171,6 +171,96 @@ const focusedId = (page) => page.evaluate(() => document.activeElement.id);
 
 const SUMMARY_ANSWER = '## Summary\n\n- **Reliable** testing across Chromium.\n- Fast feedback loop.';
 
+// One entry per non-Perplexity provider: the URL, auth header and reply shape the
+// shipped code in nova-shared.js expects. `entry` is what session storage holds.
+const PROVIDER_CASES = [
+    {
+        id: 'openai',
+        key: 'sk-openai-e2e-123456',
+        url: 'https://api.openai.com/v1/chat/completions',
+        entry: { apiKey: 'sk-openai-e2e-123456' },
+        reply: { choices: [{ message: { role: 'assistant', content: 'OpenAI answer.' } }] },
+        check(request) {
+            assert.equal(request.headers.authorization, 'Bearer sk-openai-e2e-123456');
+            assert.equal(request.body.model, 'gpt-4o-mini');
+            assert.equal(request.body.messages.at(-1).role, 'user');
+            assert.match(request.body.messages.at(-1).content, /Playwright enables reliable/);
+        }
+    },
+    {
+        id: 'anthropic',
+        key: 'sk-ant-e2e-123456',
+        url: 'https://api.anthropic.com/v1/messages',
+        entry: { apiKey: 'sk-ant-e2e-123456' },
+        reply: { content: [{ type: 'text', text: 'Anthropic answer.' }] },
+        check(request) {
+            assert.equal(request.headers['x-api-key'], 'sk-ant-e2e-123456');
+            assert.equal(request.headers['anthropic-version'], '2023-06-01');
+            assert.equal(request.body.model, 'claude-haiku-5-5');
+            assert.equal(request.body.messages.at(-1).role, 'user');
+            assert.match(request.body.messages.at(-1).content, /Playwright enables reliable/);
+        }
+    },
+    {
+        id: 'google',
+        key: 'AIza-e2e-123456789012',
+        url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        entry: { apiKey: 'AIza-e2e-123456789012' },
+        reply: { candidates: [{ content: { parts: [{ text: 'Gemini answer.' }] }, finishReason: 'STOP' }] },
+        check(request) {
+            assert.equal(request.headers['x-goog-api-key'], 'AIza-e2e-123456789012');
+            assert.equal(request.body.contents[0].parts[0].text.includes('Playwright enables reliable'), true);
+        }
+    },
+    {
+        id: 'openrouter',
+        key: 'sk-or-e2e-123456',
+        url: 'https://openrouter.ai/api/v1/chat/completions',
+        entry: { apiKey: 'sk-or-e2e-123456' },
+        reply: { choices: [{ message: { role: 'assistant', content: 'OpenRouter answer.' } }] },
+        check(request) {
+            assert.equal(request.headers.authorization, 'Bearer sk-or-e2e-123456');
+            assert.equal(request.headers['x-title'], 'Nova');
+            assert.equal(request.body.model, 'openai/gpt-4o-mini');
+            assert.match(request.body.messages.at(-1).content, /Playwright enables reliable/);
+        }
+    },
+    {
+        id: 'custom',
+        key: 'custom-e2e-key-123456',
+        url: 'https://custom.example/v1/chat/completions',
+        entry: { apiKey: 'custom-e2e-key-123456', baseURL: 'https://custom.example/v1', model: 'llama3.2' },
+        reply: { choices: [{ message: { role: 'assistant', content: 'Custom answer.' } }] },
+        check(request) {
+            assert.equal(request.headers.authorization, 'Bearer custom-e2e-key-123456');
+            assert.equal(request.body.model, 'llama3.2');
+            assert.match(request.body.messages.at(-1).content, /Playwright enables reliable/);
+        }
+    }
+];
+
+/** Seeds one provider in session storage and mocks only its endpoint. Returns captured requests. */
+async function mockProvider(context, spec, { status = 200, reply } = {}) {
+    const captured = [];
+    await context.route((url) => url.toString() === spec.url, async (route) => {
+        const request = route.request();
+        captured.push({ url: request.url(), headers: request.headers(), body: request.postDataJSON() });
+        await route.fulfill({
+            status,
+            contentType: 'application/json',
+            body: JSON.stringify(reply ?? spec.reply)
+        });
+    });
+    return captured;
+}
+
+function providerSession(spec) {
+    return {
+        aiProvider: spec.id,
+        providerConfigs: { [spec.id]: spec.entry }
+    };
+}
+
 describe('Nova Safari extension Playwright E2E', () => {
     let server;
     let browserInstance;
@@ -1825,4 +1915,50 @@ describe('Nova Safari extension Playwright E2E', () => {
         assert.deepEqual(merged.favorites, [favorite]);
         await context.close();
     });
+
+    for (const spec of PROVIDER_CASES) {
+        it(`popup: ${spec.id} summarize sends its own auth/model shape and renders the answer`, async () => {
+            const context = await createExtensionContext(browserInstance, {
+                initialSessionStorage: providerSession(spec)
+            });
+            const captured = await mockProvider(context, spec);
+            const page = await context.newPage();
+            await page.goto(`${baseUrl}/popup.html`);
+            await page.click('#summarizeBtn');
+            await page.waitForSelector('#summaryContainer', { state: 'visible' });
+            await eventually(async () => assert.match(await page.locator('#summaryText').textContent(), /answer\./));
+            await eventually(() => assert.equal(captured.length, 1));
+            spec.check(captured[0]);
+            // The key goes to the provider, not into the page
+            assert.doesNotMatch(await page.locator('body').textContent(), new RegExp(spec.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+            await context.close();
+        });
+    }
+
+    for (const [status, message, attempts] of [
+        [401, 'Invalid or expired API key (401)', 1],
+        [429, 'Rate limit exceeded. Please try again later (429)', 3],
+        [500, 'OpenAI service unavailable (500)', 1]
+    ]) {
+        it(`popup: OpenAI ${status} shows its own error and never leaks the key`, async () => {
+            const spec = PROVIDER_CASES[0];
+            const context = await createExtensionContext(browserInstance, {
+                initialSessionStorage: providerSession(spec)
+            });
+            // Even a provider error body echoing the key must not surface it
+            const captured = await mockProvider(context, spec, {
+                status,
+                reply: { error: { message: `bad key ${spec.key}` } }
+            });
+            const page = await context.newPage();
+            await page.goto(`${baseUrl}/popup.html`);
+            await page.click('#summarizeBtn');
+            await page.waitForSelector('#errorContainer', { state: 'visible' });
+            await eventually(async () => assert.equal(await page.locator('#errorMessage').textContent(), message));
+            await eventually(() => assert.equal(captured.length, attempts));
+            assert.doesNotMatch(await page.locator('body').textContent(), /sk-openai-e2e-123456/);
+            assert.equal(await page.locator('#summarizeBtn').isDisabled(), false);
+            await context.close();
+        });
+    }
 });
