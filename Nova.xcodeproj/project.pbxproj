@@ -150,6 +150,9 @@
 		};
 		8FA98F4A2E4C219F0011A58A /* Shared (Extension) */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				Resources/images,
+			);
 			path = "Shared (Extension)";
 			sourceTree = "<group>";
 		};
